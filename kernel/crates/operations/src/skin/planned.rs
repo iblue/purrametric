@@ -23,7 +23,7 @@ use super::plan::{EdgePlan, Image, Plan, VertexPlan};
 use super::reach::used_up;
 use super::step::step_plan;
 use super::swept::swept_faces;
-use super::vertex::{SIDES_OF_A_BAND, VertexPoints, met_with, vertex_plan, vertex_points};
+use super::vertex::{Met, SIDES_OF_A_BAND, VertexPoints, met_with, vertex_plan, vertex_points};
 use super::{SkinError, split};
 
 /// The plan of the skin of `faces`, each under its image in `images` (same index, [`FaceImage`]), read from the world
@@ -263,12 +263,14 @@ pub(super) enum Stop {
 /// [`Stop::Drawn`] where an edge collapses at a vertex that carries no shape, and [`Stop::Collapsed`] where one
 /// collapses between two corners and each of its faces keeps a region. [`Stop::Parted`]
 /// where the faces across the rings of a band do not meet where it was ([`images_meet`]); where that is not known,
-/// [`Stop::Fails`] with what showed the band. [`Stop::Met`] where two vertices have met and are gone ([`met_with`]),
-/// before any new edge; where a ring of a met pair is dropped by one face and kept by the other, [`Stop::Fails`] with
-/// what showed the pair. [`Stop::Banded`] where the faces around a node have no corner and two of them each a loop
-/// wholly on the gap; where a face has such a loop at a node where no face has a corner otherwise, [`Stop::Fails`]
-/// with what showed the first gap. [`Stop::Cut`] with every crease whose image is not planned within what a plan may
-/// hold ([`exceeds_local_tolerance`]), or whose curve on a face is not found, where no other edge fails.
+/// [`Stop::Fails`] with what showed the band. Where two vertices have met ([`met_with`]), before any new edge,
+/// [`Stop::Met`] if every edge at them runs between the two, else [`Stop::Collapsed`] with the one edge between them
+/// that is gone, or [`Stop::Gone`] with the face between two that are. Where a ring of a met pair is dropped by one
+/// face and kept by the other, [`Stop::Fails`] with what showed the pair. [`Stop::Banded`] where the faces around a
+/// node have no corner and two of them each a loop wholly on the gap; where a face has such a loop at a node where no
+/// face has a corner otherwise, [`Stop::Fails`] with what showed the first gap. [`Stop::Cut`] with every crease whose
+/// image is not planned within what a plan may hold ([`exceeds_local_tolerance`]), or whose curve on a face is not
+/// found, where no other edge fails.
 pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &Gaps) -> Result<Plan, Stop> {
     // A failure at the node `node` of a gap is the failure that showed the gap.
     let at_node = |node: VertexId, error: SkinError| gaps.cause(world, node).unwrap_or(error);
@@ -450,7 +452,7 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                         needed[index[&face]].hold(uv);
                     }
                     if let Some(around) = &at.around {
-                        for (face, uv) in split::held_across(around, &index, &moving) {
+                        for (face, uv) in split::held_across(&gaps.node(world, id), gaps, around, &index, &moving) {
                             needed[index[&face]].hold(uv);
                         }
                     }
@@ -458,12 +460,22 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                 }
                 (needed, places, drawn_places, grown, vertex_points_of)
             });
-        // Two vertices whose images have no point near them have met and are gone: their edges close to rings.
+        // Two vertices whose images have no point near them have met: what they leave is a gap of the next plan.
         let by_node: BTreeMap<VertexId, &VertexPoints<'_>> =
             vertex_points_of.iter().map(|(id, at)| (*id, at)).collect();
-        for &(id, _) in &vertex_points_of {
-            if let Some(other) = met_with(world.vertex(id), &by_node, &index, gaps, &kinds) {
-                return Err(Stop::Met(id, other));
+        for &id in by_node.keys() {
+            let known = KnownEdges {
+                kinds: &kinds,
+                places: &places,
+                grown: &grown,
+            };
+            // The lower of the two IDs: the vertices are asked in their order.
+            let splits = SkinError::VertexSplits(id);
+            match met_with(world.vertex(id), &by_node, &index, &moving, gaps, known) {
+                Some(Met::Rings(other)) => return Err(Stop::Met(id, other)),
+                Some(Met::Edge(edge)) => return Err(Stop::Collapsed(edge, splits)),
+                Some(Met::Face(face)) => return Err(Stop::Gone(vec![face], Vec::new(), splits)),
+                None => {}
             }
         }
         // 2. The offsets of the faces, over what their new edges and vertices need.

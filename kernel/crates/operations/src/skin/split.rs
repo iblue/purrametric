@@ -46,7 +46,7 @@ use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
     larger_tolerance, part_bound, smaller_exact,
 };
-use pm_topology::{Direction, EdgeId, FaceId, LaneRef, LoopId, VertexId};
+use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, LaneRef, LoopId, VertexId};
 
 use super::beside::Beside;
 use super::corner::CornerPoint;
@@ -755,17 +755,22 @@ fn edge_meets(
 /// feet on its base surface of the places of the ring of the other cycle ([`Layout::ring`], [`EDGE_PLACES`] parts of
 /// each lane with both ends, at their images under their own faces). The new edges between the faces of the two
 /// cycles run between the rings, as the edge between the faces across a band runs between its rings, which hold the
-/// points beside the other ring. Empty around a fan, and for a place without a foot.
+/// points beside the other ring. Around a fan those of the faces joined to themselves across the gap ([`held_in_fan`]).
+/// A place without a foot is not held.
 ///
 /// # Cost
-/// Per face and place of the lanes of the other ring one foot on its base surface.
+/// Per face and place of the lanes of the other ring one foot on its base surface; around a fan that of
+/// [`held_in_fan`].
 pub(super) fn held_across(
+    node: &Node<'_>,
+    gaps: &Gaps,
     around: &Around<'_>,
     index: &BTreeMap<FaceId, usize>,
     moving: &[Moving],
 ) -> Vec<(FaceId, Vec2)> {
-    let Around::Annulus(cycles) = around else {
-        return Vec::new();
+    let cycles = match around {
+        Around::Annulus(cycles) => cycles,
+        Around::Fan(corners, _) => return held_in_fan(node, gaps, corners, index, moving),
     };
     let layout = Layout::of_annulus(cycles);
     let of = |i: usize| &moving[index[&layout.faces[i].face]];
@@ -795,6 +800,75 @@ pub(super) fn held_across(
             for &position in &places[1 - c] {
                 if let Ok(uv) = surface.foot(position, layout.near(i, of(i), position), region, PROJECTION_TARGET) {
                     held.push((layout.faces[i].face, uv));
+                }
+            }
+        }
+    }
+    held
+}
+
+/// The places the faces of the fan `corners` around the gap `node` need their offsets over beyond their own boxes: a
+/// face with several corners there is joined to itself across the gap, and the new edges that run on into each other
+/// run on it past the edges the gap draws to the node, which are none of its own. It holds the feet on its base surface
+/// of the places of those edges ([`EDGE_PLACES`] parts of each, with both ends), each sought from the nearest end of
+/// its lanes at the gap and taken in the turn of a periodic surface there. A place without a foot is not held. Every
+/// other face has one of those edges or runs beside the gap, where the points of the node are held.
+///
+/// # Cost
+/// Per face with several corners and place of the edges one foot on its base surface.
+fn held_in_fan(
+    node: &Node<'_>,
+    gaps: &Gaps,
+    corners: &[Corner<'_>],
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+) -> Vec<(FaceId, Vec2)> {
+    if !node.is_drawn() {
+        return Vec::new();
+    }
+    let mut ends: BTreeMap<FaceId, Vec<Vec2>> = BTreeMap::new();
+    for corner in corners {
+        let at = [corner.place(), place_of(corner.out, false)];
+        ends.entry(corner.face).or_default().extend(at);
+    }
+    let twice: BTreeSet<FaceId> = ends
+        .keys()
+        .copied()
+        .filter(|&face| corners.iter().filter(|c| c.face == face).count() > 1)
+        .collect();
+    if twice.is_empty() {
+        return Vec::new();
+    }
+    let drawn: BTreeMap<EdgeId, EdgeRef<'_>> = node
+        .vertices()
+        .iter()
+        .flat_map(|vertex| vertex.edges())
+        .filter(|edge| gaps.holds_edge(edge.id()) && edge.vertices().all(|end| node.holds(end.id())))
+        .map(|edge| (edge.id(), edge))
+        .collect();
+    let mut held = Vec::new();
+    for face in twice {
+        let of = &moving[index[&face]];
+        let region = of.surface.domain(Box2::unbounded()).range;
+        let ends: Vec<(Vec2, Vec3)> = ends[&face]
+            .iter()
+            .map(|&uv| of.carry.point(uv))
+            .map(|uv| (uv, of.surface.eval(uv.x, uv.y)))
+            .collect();
+        for edge in drawn.values() {
+            for place in 0..=EDGE_PLACES {
+                let point = edge.curve().eval(part_bound(edge.t0(), edge.t1(), EDGE_PLACES, place));
+                let nearest = ends.iter().min_by(|(_, a), (_, b)| {
+                    compare_exact(
+                        a.dist(point),
+                        b.dist(point),
+                        "distances of the ends of the lanes of a face at a gap from a place of it, the nearest of which \
+                         a foot is sought from; a tie keeps the first",
+                    )
+                });
+                let Some(&(near, _)) = nearest else { continue };
+                if let Ok(foot) = of.surface.foot(point, near, region, PROJECTION_TARGET) {
+                    held.push((face, of.surface.unrolled(foot, near)));
                 }
             }
         }

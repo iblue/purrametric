@@ -1,13 +1,15 @@
 //! The new points of a vertex of a skin: first those its corners end at, from the old geometry alone
 //! ([`vertex_points`]), then its place on the new edges ([`vertex_plan`]).
 
+use pm_geometric_algorithms::PROJECTION_TARGET;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, Surface, SurfaceEval};
+use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3, classify, compare_exact,
-    exceeds_local_tolerance, larger_tolerance,
+    exceeds_local_tolerance, larger_tolerance, part_bound,
 };
-use pm_topology::{EdgeId, FaceId, LaneRef, VertexId, VertexRef, World};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef, World};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,13 +19,14 @@ use super::drawn::reach_around;
 use super::edge::lever;
 use super::gap::{Gaps, Node};
 use super::kind::{EdgeKind, FACES_OF_A_JOIN, free_crease_end};
-use super::lanes::{Corner, corners_at, lanes_in, place_of};
+use super::lanes::{Corner, corners_at, lanes_in, lanes_of_new_edge, place_of};
+use super::loops::is_lens_between;
 use super::mitre::{FanEnds, end_in_one_point, mitred_plan, rim_ends, step_ends};
 use super::moving::Moving;
 use super::plan::{EdgePlan, FacePlan, Image, VertexPlan, at_point, passes};
 use super::split::split_vertex_plan;
 use super::step::step_vertex_plan;
-use super::{SkinError, split};
+use super::{EDGE_PLACES, SkinError, split};
 
 /// The place of `point` among `points` (each with its tolerance): that of one it coincides with within both
 /// tolerances, which takes the larger of them, or a new one.
@@ -215,8 +218,9 @@ pub(super) fn one_image(node: &Node<'_>, mut images: impl Iterator<Item = Vec3>)
 /// without a step the points where the edge at each corner of a cycle meets each face of the other cycle
 /// ([`split::triples`]). At a node of several vertices a point sought around the node counts only within the reach of
 /// each of its faces: the image of the box of the face in the parameter plane of its base surface with the feet of the
-/// vertices of the node on it, and the room of the longest distance around the node beside it. A point of an annulus
-/// is where an edge grows to from its end along its curve, the nearest place it meets the face, and needs no reach.
+/// vertices of the node on it and of the points beside the ends of its edges there, and the room of the longest
+/// distance around the node beside it. A point of an annulus is where an edge grows to from its end along its curve,
+/// the nearest place it meets the face, and needs no reach.
 ///
 /// # Cost
 /// Per corner the image of the vertex; where they differ one point problem per corner, and for a closed fan that may
@@ -321,7 +325,21 @@ pub(super) fn vertex_points<'w>(
                     };
                     (vertex.point(), near)
                 });
-                (corner.face, &face.surface, reach_around(face, feet, reach))
+                // Beside the ends of its own sharp edges the face reaches to the points found there: along a face that
+                // meets the next at a small angle they lie farther from the old edge than any face moves.
+                let lanes = [corner.into, corner.out];
+                let beside = corner.ends(&BTreeSet::new(), gaps).into_iter().zip(lanes).zip(ends);
+                let beside = beside.filter_map(|(((image, end), lane), near)| {
+                    let found = places.get(&image.edge())?[end * EDGE_PLACES]?;
+                    let on = lanes_of_new_edge(lane.edge(), index, gaps);
+                    let k = on.iter().position(|of| of.face().id() == corner.face)?;
+                    Some((found.position, face.surface.unrolled(found.uv[k], near)))
+                });
+                (
+                    corner.face,
+                    &face.surface,
+                    reach_around(face, feet.chain(beside), reach),
+                )
             })
             .collect()
     } else {
@@ -408,22 +426,52 @@ const SIDES_OF_A_LENS: usize = 2;
 /// The rings of a band, each the loop of one face around it: two.
 pub(super) const SIDES_OF_A_BAND: usize = 2;
 
-/// The vertex that met `vertex` and is gone with it, by the rule of [`super::gap`]: the images of the faces at each
-/// have no point near it (`points`, by node: no image, no corner that ends at a point, no point of three faces,
-/// [`VertexPoints`]); the two are vertices of no gap and different; every edge at either runs between the two,
-/// [`FACES_OF_A_MET_PAIR`] of them, each between two faces of the skin (`index` by their IDs), no step (`kinds`) and no
-/// edge of the gaps; the two have the same [`FACES_OF_A_MET_PAIR`] faces, each with a loop of exactly two lanes between
-/// them. None otherwise.
+/// What two vertices that have met leave ([`met_with`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Met {
+    /// Every edge at the two runs between them, and closes to a ring: the other vertex.
+    Rings(VertexId),
+    /// This edge between them is gone, and every other runs on: to a ring, or into the edge between the same two faces
+    /// at the other vertex.
+    Edge(EdgeId),
+    /// Two edges between them are gone, and this face, whose loop they are, keeps no region.
+    Face(FaceId),
+}
+
+/// The vertex that met `vertex`, and what the two leave, by the rule of [`super::gap`]. Two different vertices have met
+/// where the images of the faces at each have no point near it (`points`, by node: no image, no corner that ends at a
+/// point, no point of three faces, [`VertexPoints`]), where they are vertices of no gap, have the same
+/// [`FACES_OF_A_MET_PAIR`] faces and as many edges each, one per two of the faces, and where an edge runs between
+/// them. Every edge at the two lies between two faces of the skin (`index` by their IDs) and is no step
+/// (`known.kinds`) and no edge of the gaps.
+///
+/// | The edges between the two | What is asked | Left |
+/// |---|---|---|
+/// | all three | whether every face has a loop of two lanes between the two | [`Met::Rings`] |
+/// | one or two, an edge at the two is smooth | nothing: its faces touch, no side is told | none |
+/// | one or two, none is smooth | the side of the third face each new curve is on ([`side_kept`]) | below |
+///
+/// Which ring of [`Met::Rings`] bounds is read on the plan.
+///
+/// | New curves on the other side of the third face than the edge, or empty | Left |
+/// |---|---|
+/// | one | [`Met::Edge`] with that edge |
+/// | two, and the face between them is a lens ([`is_lens_between`]) | [`Met::Face`] with it |
+/// | none; two around which a face lies; or the side of one is not told | none |
+///
+/// None where no vertex met `vertex`, or more than one could have.
 ///
 /// # Cost
-/// O(edges and faces at the two vertices · lanes of those faces).
+/// O(edges and faces at the vertices · lanes of those faces); where not every edge runs between the two, a foot per
+/// place of the new curve of each that does.
 pub(super) fn met_with(
     vertex: VertexRef<'_>,
     points: &BTreeMap<VertexId, &VertexPoints<'_>>,
     index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
     gaps: &Gaps,
-    kinds: &BTreeMap<EdgeId, EdgeKind>,
-) -> Option<VertexId> {
+    known: KnownEdges<'_>,
+) -> Option<Met> {
     let world = vertex.world();
     let no_point = |id: VertexId| {
         !gaps.is_met(id)
@@ -435,48 +483,127 @@ pub(super) fn met_with(
                     && at.triples.is_empty()
             })
     };
-    if !no_point(vertex.id()) {
+    // The faces and the edges at a vertex that may have met another: one edge per two of three faces.
+    let around = |at: VertexRef<'_>| {
+        let faces: BTreeSet<FaceId> = at.faces().map(|face| face.id()).collect();
+        let edges: BTreeSet<EdgeId> = at.edges().map(|edge| edge.id()).collect();
+        let pairs: BTreeSet<BTreeSet<FaceId>> = edges
+            .iter()
+            .map(|&id| world.edge(id).faces().map(|face| face.id()).collect())
+            .collect();
+        let whole = faces.len() == FACES_OF_A_MET_PAIR
+            && faces.iter().all(|face| index.contains_key(face))
+            && edges.len() == FACES_OF_A_MET_PAIR
+            && pairs.len() == FACES_OF_A_MET_PAIR
+            && edges.iter().all(|&id| {
+                let held = gaps.holds_edge(id) || gaps.kept_of(id) != id || gaps.drawn_into(id).is_some();
+                !held
+                    && lanes_in(world.edge(id), index).len() == FACES_OF_A_JOIN
+                    && known.kinds.get(&id).is_some_and(|&kind| kind != EdgeKind::Step)
+            });
+        (whole && no_point(at.id())).then_some((faces, edges))
+    };
+    let (faces, edges) = around(vertex)?;
+    let others: BTreeSet<VertexId> = edges
+        .iter()
+        .flat_map(|&id| world.edge(id).vertices())
+        .map(|end| end.id())
+        .filter(|&end| end != vertex.id())
+        .filter(|&end| around(world.vertex(end)).is_some_and(|(at, _)| at == faces))
+        .collect();
+    let mut others = others.into_iter();
+    let (Some(other), None) = (others.next(), others.next()) else {
+        return None;
+    };
+    let at_other: BTreeSet<EdgeId> = world.vertex(other).edges().map(|edge| edge.id()).collect();
+    let between: Vec<EdgeId> = edges.intersection(&at_other).copied().collect();
+    if between.len() == FACES_OF_A_MET_PAIR {
+        let is_lens = |face: FaceId| {
+            world.face(face).loops().any(|lane_loop| {
+                let lanes: Vec<LaneRef<'_>> = lane_loop.lanes().collect();
+                lanes.len() == SIDES_OF_A_LENS && lanes.iter().all(|lane| edges.contains(&lane.edge().id()))
+            })
+        };
+        return faces.iter().all(|&face| is_lens(face)).then_some(Met::Rings(other));
+    }
+    // Along a smooth edge the images of its two faces touch: a curve on the one lies on no side of the other there.
+    if edges.union(&at_other).any(|&id| world.edge(id).is_smooth()) {
         return None;
     }
-    let edges: BTreeSet<EdgeId> = vertex.edges().map(|edge| edge.id()).collect();
-    let mut other = None;
-    for &id in &edges {
+    let mut gone = Vec::new();
+    for &id in &between {
         let edge = world.edge(id);
-        let (Some(start), Some(end)) = (edge.start(), edge.end()) else {
-            return None;
+        let third = faces
+            .iter()
+            .copied()
+            .find(|&face| edge.faces().all(|of| of.id() != face))
+            .expect("one of three faces is none of the two of an edge");
+        let near = points[&vertex.id()]
+            .corners
+            .iter()
+            .find(|corner| corner.face == third)?
+            .place();
+        let places: Vec<Vec3> = match known.places.get(&id) {
+            Some(found) => found.iter().flatten().map(|place| place.position).collect(),
+            // An image: its places are the images of those of the edge.
+            None => {
+                let lane = lanes_in(edge, index)[0];
+                let of = &moving[index[&lane.face().id()]];
+                (0..=EDGE_PLACES)
+                    .map(|place| part_bound(edge.t0(), edge.t1(), EDGE_PLACES, place))
+                    .map(|t| of.image_of(lane.pcurve().eval(t)))
+                    .collect()
+            }
         };
-        let far = if start.id() == vertex.id() {
-            end.id()
-        } else {
-            start.id()
-        };
-        let held = gaps.holds_edge(id) || gaps.kept_of(id) != id || gaps.drawn_into(id).is_some();
-        if far == vertex.id()
-            || other.is_some_and(|other| other != far)
-            || held
-            || lanes_in(edge, index).len() != FACES_OF_A_JOIN
-            || kinds.get(&id).is_none_or(|&kind| kind == EdgeKind::Step)
-        {
+        if !side_kept(edge, &places, world.face(third), &moving[index[&third]], near)? {
+            gone.push(id);
+        }
+    }
+    match gone[..] {
+        [edge] => Some(Met::Edge(edge)),
+        [a, b] => world
+            .edge(a)
+            .faces()
+            .find(|&face| is_lens_between(face, [a, b]) == Some(true))
+            .map(|face| Met::Face(face.id())),
+        _ => None,
+    }
+}
+
+/// Whether the new curve of `edge` lies on the side of the image `moving` of `face`, a face it is no edge of, on which
+/// the edge lies of the face: by the heights of the known places of its new curve (`places`) over the image and of the
+/// middle of the edge over the face. `near` is a place of the face near the edge.
+///
+/// Where the images of the two faces of the edge meet beside none of its places, the new curve is empty, and lies on no
+/// side: false. None where the side is not told: a height is zero within the sum of the linear resolution and the
+/// tolerance of the edge, a place has no foot, or the places lie on both sides.
+///
+/// # Cost
+/// A foot on the surface per place.
+fn side_kept(edge: EdgeRef<'_>, places: &[Vec3], face: FaceRef<'_>, moving: &Moving, near: Vec2) -> Option<bool> {
+    let tol = LINEAR_RESOLUTION + edge.tolerance();
+    // The side of `p` at `distance` from `surface` along its normal, which `sign` turns to where the face faces.
+    let side = |surface: &Surface, near: Vec2, distance: f64, sign: f64, p: Vec3| {
+        let region = surface.domain(Box2::unbounded()).range;
+        let uv = surface.foot(p, near, region, PROJECTION_TARGET).ok()?;
+        let height = (p - surface.eval(uv.x, uv.y)).dot(surface.normal(uv.x, uv.y)) - distance;
+        match classify(height * sign, tol) {
+            Comparison::Greater => Some(Ordering::Greater),
+            Comparison::Less => Some(Ordering::Less),
+            Comparison::Within => None,
+        }
+    };
+    let was = side(face.surface(), near, 0.0, face.facing().normal_sign(), edge.middle())?;
+    let near = moving.carry.point(near);
+    let mut kept = None;
+    for &place in places {
+        let is = side(&moving.surface, near, moving.signed, moving.facing.normal_sign(), place)?;
+        if kept.is_some_and(|kept| kept != (is == was)) {
             return None;
         }
-        other = Some(far);
+        kept = Some(is == was);
     }
-    let other = world.vertex(other?);
-    let faces_of = |at: VertexRef<'_>| at.faces().map(|face| face.id()).collect::<BTreeSet<FaceId>>();
-    let faces = faces_of(vertex);
-    let between = |face: FaceId| {
-        world.face(face).loops().any(|lane_loop| {
-            let lanes: Vec<LaneRef<'_>> = lane_loop.lanes().collect();
-            lanes.len() == SIDES_OF_A_LENS && lanes.iter().all(|lane| edges.contains(&lane.edge().id()))
-        })
-    };
-    let pair = edges.len() == FACES_OF_A_MET_PAIR
-        && other.edges().map(|edge| edge.id()).collect::<BTreeSet<EdgeId>>() == edges
-        && faces.len() == FACES_OF_A_MET_PAIR
-        && faces_of(other) == faces
-        && faces.iter().all(|face| index.contains_key(face) && between(*face))
-        && no_point(other.id());
-    pair.then(|| other.id())
+    Some(kept.unwrap_or(false))
 }
 
 /// The new place of `vertex` ([`VertexPlan`]) from the points its corners end at (`at`, [`vertex_points`]) and its new

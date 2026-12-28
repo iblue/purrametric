@@ -699,7 +699,8 @@ pub(super) fn new_direction(lane: LaneRef<'_>, image: Image, edge: &EdgePlan) ->
 }
 
 /// The range of the new edge `image` of `edge` between its new vertices, in the direction of its new curve: the
-/// parameters of its old start and of its old end on the new curve, in the order the new curve runs through them.
+/// parameters of its old start and of its old end on the new curve, in the order the new curve runs through them, one
+/// turn apart for an edge that closes, also where a gap draws its two vertices to one point.
 /// Over it the new curve and the curve of every lane are defined, and the curve of every lane lies in the domain of
 /// the offset of its face (`faces`, `index` by their IDs) within the tolerance of the edge
 /// ([`Surface::holds_pcurve`]): an edge that runs on beyond its old end along its curve in the parameter plane runs
@@ -730,7 +731,20 @@ pub(super) fn new_range(
     if closed {
         ends.1 = ends.0 + (plan.at[1] - plan.at[0]);
     }
-    let (lo, hi) = plan.ordered_range(ends).ok_or(SkinError::Collapses(edge.id()))?;
+    // So does an edge on a closed branch whose two vertices a gap draws to one point: it runs from there through the
+    // point it was followed from back to there.
+    let drawn_to_one = match (start, end) {
+        (Some(a), Some(b)) if a.id() != b.id() && gaps.node_of(a.id()) == gaps.node_of(b.id()) => {
+            let on = &vertices[&gaps.node_of(a.id())].on;
+            on[&(image, 0)].0 == on[&(image, 1)].0
+        }
+        _ => false,
+    };
+    let first = if plan.reversed { ends.1 } else { ends.0 };
+    let once_around = plan.once_around(first).filter(|_| drawn_to_one);
+    let (lo, hi) = once_around
+        .or_else(|| plan.ordered_range(ends))
+        .ok_or(SkinError::Collapses(edge.id()))?;
     let defined = |range: Option<Range>| {
         range.is_some_and(|r| {
             compare_parameters(r.lo(), lo) != Comparison::Greater && compare_parameters(r.hi(), hi) != Comparison::Less
