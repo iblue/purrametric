@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 
 use pm_geometry::{Circle, Continuity, Curve, Frame, Line};
 
-use super::super::MeowEdge;
+use super::super::{MeowEdge, MeowEdgeKind};
 use super::*;
 
 /// A circle of `radius` about the z axis at the height `z`, as an edge without a face beside, its parameter starting
@@ -17,7 +17,7 @@ fn circle(radius: f64, z: f64, start: f64) -> MeowEdge {
         curve: Curve::Circle(Circle::new(frame, radius)),
         t0: 0.0,
         t1: TAU,
-        beside: None,
+        kind: MeowEdgeKind::Chosen { beside: None },
     }
 }
 
@@ -38,7 +38,7 @@ fn square(side: f64, z: f64) -> Vec<MeowEdge> {
                 curve: Curve::Line(Line::new(a, (b - a).normalize())),
                 t0: 0.0,
                 t1: side,
-                beside: None,
+                kind: MeowEdgeKind::Chosen { beside: None },
             }
         })
         .collect()

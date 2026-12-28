@@ -217,7 +217,7 @@ At a wall Vertex shared by two cuts on different bands, both cuts must establish
 (w′ − (w · n) n′) · (n × t).
 ```
 
-The two normal velocities come from the second derivatives of the Surfaces. Reverse the sign at the upper end of the interval to measure departure into the retained span. The shorter of the chord and the radius bounds the lever. Multiply the rate by its square for a length and compare with the cut deviation plus linear resolution.
+The two normal velocities come from the second derivatives of the Surfaces, for the direction `t` has in the tangent plane. The cut lies on both Surfaces only within its tolerance, so `t` itself leaves that plane, by up to the tolerance over the lever. Between the last node of a traced branch and its end nothing corrects the points: where a curvature-continuous round of 1.5 mm passes a post whose top line lies in the top of the block, the cut climbs 3.4·10⁻⁹ mm over the last 3.5·10⁻³ mm, and `t` stands 6·10⁻⁸ rad out of the plane at the joint. A tangent that leaves the plane by more than the tolerance belongs to no cut of the two Surfaces. Reverse the sign at the upper end of the interval to measure departure into the retained span. The shorter of the chord and the radius bounds the lever. Multiply the rate by its square for a length and compare with the cut deviation plus linear resolution.
 
 | At a joint on the selected wall path | Decision |
 | --- | --- |
@@ -227,6 +227,8 @@ The two normal velocities come from the second derivatives of the Surfaces. Reve
 | The ball of the band crosses the wall at the joint: it lies beyond a centre of curvature of the wall | Refuse the wall path. The ball cannot roll on there. |
 
 The ball touches the wall at such a joint as well as the band does. In the end of a plate 10 thick whose rim carries a round of 2.5, both Edges are rounded with 5. The two bands meet on the round of the rim, in the middle of the end. There the ball lies in the material and is larger than the round it touches from inside. The bands do not close on that wall, and the older round is built again around the new one.
+
+Behind a curvature-continuous round the rate along the exact cut is zero. The round leaves the wall to the third order, and the cut, an arm of a cusp, leaves the joint in the one direction in which the other Surface does not bend either. What `t` tells there is the side from which the cut comes in over its last piece. Where the last node lies beside the joint within the rounding of the Surfaces, the sign of that is rounding as well, and the path can be refused although it closes. It is never accepted on the other side, since the middle of the cut has to agree.
 
 This test concerns an already selected path. It cannot choose between competing branches or provide incidence to construct a new seam between walls. Its cost is constant per end.
 

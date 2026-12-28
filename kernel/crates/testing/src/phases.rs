@@ -4,7 +4,7 @@
 //!
 //! The kernel brackets every phase in a span of the trace from [`pm_trace::TraceLevel::Spans`]
 //! ([`Span::recorded_from`]) and nests them as the work nests. A path is the names of the spans open at a place,
-//! outermost first, e.g. `Feature / Blend / BlendGeometry / BlendPiece`; the same span under two different parents
+//! outermost first, e.g. `Feature / Blend / BlendSew`; the same span under two different parents
 //! gives two paths. The data of a span is not part of its name ([`Span::name`]), so every slot of a parallel phase has
 //! the path `… / Slot`.
 //!

@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use pm_cache::Memo;
 use pm_numerics::{
-    Comparison, LowerBound, Range, SolveError, StableHasher, UpperBound, Vec3, classify, compare_exact, dot_of_ranges,
-    is_sliver, part_bound, total_order_key,
+    Comparison, Range, SolveError, StableHasher, UpperBound, Vec3, classify, compare_exact, is_sliver, part_bound,
+    total_order_key,
 };
 
 use super::{CurvatureStation, G2_JET};
@@ -177,15 +177,12 @@ impl SectionResidual {
             "section comparisons use quintic pieces"
         );
         let mut forward = true;
-        let errors = p[0].compare_polynomial_controls_over::<G2_JET>(&q[0], part, |k, x, y| {
+        let errors = p[0].compare_polynomial_controls_over::<G2_JET>(&q[0], part, |k, both| {
             if k == 1 {
-                forward = x.iter().all(|&s| {
-                    y.iter()
-                        .all(|&t| LowerBound::new(dot_of_ranges(s, t).lo()).exceeds(UpperBound::ZERO))
-                });
+                forward = both.point_the_same_way();
             }
         });
-        let [velocity] = p[1].compare_polynomial_controls_over::<1>(&q[1], part, |_, _, _| {});
+        let [velocity] = p[1].compare_polynomial_controls_over::<1>(&q[1], part, |_, _| {});
         let [position, tangent, second] = errors.map(UpperBound::value);
         self.combine(&Self {
             position,

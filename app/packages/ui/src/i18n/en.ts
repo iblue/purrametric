@@ -905,6 +905,9 @@ export const en = {
     'helix, the profile stays upright to this direction. Without one the profile does not turn about such a curve. ' +
     'Curves in a plane and helices keep their own.',
   'sweep.twist': 'Twist',
+  'sweep.orientation': 'Orientation',
+  'sweep.orientation.followsPath': 'Turns with the path',
+  'sweep.orientation.kept': 'Keeps its direction',
   'loft.sections': 'Sections',
   'loft.sectionsHint': 'Pick planar faces or sketch regions in loft order. Each face or sketch makes one section.',
   'loft.contourSectionsHint':
@@ -2061,6 +2064,12 @@ export const en = {
   'warning.Freeform.NetBound':
     'The held edges bind every control point of the net of {o0}: none is left to move. Use more spans, or hold the edges with a lower continuity.',
   'warning.Freeform.EditsReplaced': 'Entry {n0} was made on another net and is applied approximately.',
+  'warning.Meow.GapClosedAlongRim':
+    'The chosen boundary was open by {n0} mm, from an end of {o0} to an end of {o1}. The fill closes it along the rim between them.',
+  'warning.Meow.GapClosedByLine':
+    'The chosen boundary was open by {n0} mm, from an end of {o0} to an end of {o1}. A straight line closes it, and the fill follows that line. For a smooth fill, let the two ends meet.',
+  'warning.Meow.GapClosedByVertex':
+    'The chosen boundary was open by {n0} mm, from an end of {o0} to an end of {o1}. The fill joins the two ends in one point with a tolerance as wide as the gap.',
   'warning.Rib.PartlyOpen':
     'Beside the curves {objects}, the bodies do not close off every part of the rib: the open parts are left out.',
   'warning.Sweep.SelfIntersecting':
@@ -2428,6 +2437,13 @@ export const en = {
     'number of turns: the profile would not meet itself at the start.',
   'error.Operation.Sweep.Reverses':
     'The path leads the profile back to the other side of its plane; the body would fold onto itself.',
+  'error.Operation.Sweep.AlongProfile':
+    'The profile keeps its direction, but {o0} runs along the plane of the profile or turns back through it, where ' +
+    'the profile sweeps nothing. Change the path so that it leads away from that plane all along, or let the profile ' +
+    'turn with the path. Open curves can follow such a path if it lies in a plane that they cross one way.',
+  'error.Operation.Sweep.ClosedPath':
+    'The path is closed. A solid whose profile keeps its direction cannot follow a closed path: on the way back it ' +
+    'would run through what it swept on the way out. Open the path, or let the profile turn with the path.',
   'error.Operation.Sweep.TouchesAxis':
     'The profile touches the axis between {o0} and {o1}: the surface would meet itself in a single point there. ' +
     'Keep the profile off the axis, or end it there.',
@@ -2636,6 +2652,8 @@ export const en = {
   'error.Operation.Meow.NotClosed.OnPiece':
     'The boundary stays open: {o1} goes on past the end of {o0}. Pick only the piece of it up to there.',
   'error.Operation.Meow.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
+  'error.Operation.Meow.OverGap':
+    'The chosen boundary is open by {n0} mm, from an end of {o0} to an end of {o1}. The fill closes this gap by itself and fails with it: {error} Let the two ends meet.',
   'error.Operation.Meow.TooManyChains':
     'The pieces form more than two closed loops. A fill closes one loop, or the ring between two.',
   'error.Operation.Meow.NoDomain':

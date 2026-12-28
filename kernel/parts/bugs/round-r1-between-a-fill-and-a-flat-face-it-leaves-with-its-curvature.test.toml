@@ -1,0 +1,14 @@
+description = "A fillet of 1 mm on the edge between a fill and the flat face below it, and on the edge that goes on from it. The fill starts from its wall with the curvature of the wall, so at the corner it is tangent to the flat face and leaves it slowly. The edge leaves the intersection of the two faces there within its tolerance. The round closes in the point at the corner, without a short edge."
+
+# By hand: the integral of r²·(tan(θ/2) − θ/2) along both edges, θ their opening before the fillet, is 2.5977 + 0.3253 =
+# 2.923 mm³. The body loses 2.923 of its 790860.989.
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 15
+edges = 37
+vertices = 24
+genus = 0
+volume = 790858.0660655381
+area = 59330.07774299634
+centroid = [20.105046650219524, -0.5247994437619461, 28.79625394252053]

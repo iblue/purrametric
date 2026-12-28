@@ -108,7 +108,8 @@ pub use blend_build::{
     BLEND_MARCH_HALVINGS, BallAlong, BlendRidge, ContactContinuation, ContactCrossing, ContactPath, ContactWay,
     CurvatureBounds, ExposedSection, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild,
     GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsCurvatureStrip, OnTheWay, Room,
-    SectionCurve, SectionStep, SectionWalk, SoughtContact, SupportSearch, WalkDirection, WalkEnd, run_out_opening,
+    RowsBeyond, SectionCurve, SectionStep, SectionWalk, SoughtContact, SupportSearch, WalkDirection, WalkEnd,
+    run_out_opening,
 };
 pub use chain_offset::{ChainOffsetError, Join, MovedFrom, MovedPiece};
 pub use check::{GeometricAlgorithmsSurfaceCurve, UnverifiedClearance};
@@ -139,8 +140,8 @@ pub use image::CurveImage;
 pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
 pub use meownurbs::{
-    Fairing, FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowFill, MeowSource, meow_fill,
-    thin_plate_fill,
+    Fairing, FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowEdgeKind, MeowFailure, MeowFill, MeowSource,
+    meow_fill, thin_plate_fill,
 };
 pub use net_search::{NetSearch, NetSearchError, NetWish};
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
@@ -300,8 +301,10 @@ pub trait GeometricAlgorithmsCurve {
     /// its direction ([`pm_geometry::SweepMotion::lies_across`]) where the curve is a circle in the normal plane with its
     /// centre on the spine within `tol`; for a line carried without twist, a plane along a straight spine (unless the
     /// line runs along it) and, along such a circular spine, the cylinder or the cone its turn about the axis of the
-    /// circle gives where the line lies in a plane through that axis on one side of it; otherwise a sweep surface. See
-    /// [`SweptAlong`].
+    /// circle gives where the line lies in a plane through that axis on one side of it; by a motion that does not turn
+    /// the curve ([`pm_geometry::SweepMotion::translating`]) the extrusion of the curve along a straight spine or of
+    /// the spine along a straight curve, and the NURBS surface of two NURBS curves
+    /// ([`pm_geometry::NurbsSurface::translational`]); otherwise a sweep surface. See [`SweptAlong`].
     ///
     /// # Parameters
     /// - `t0`: the start of the range of the curve, in whose middle the orientation is read.

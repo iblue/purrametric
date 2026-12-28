@@ -19,6 +19,9 @@ pub enum Counter {
     /// Operations: second runs of a blend from its start, with the notch over the edges of supports narrower than the
     /// reach of the ball whose cliff edges the first run kept and then failed.
     BlendReruns,
+    /// Operations: second runs of a round of a blend with every row of its bands proven, after a Face came to lie on a
+    /// row beyond the Edge that found no proof.
+    BlendProofReruns,
     /// Face algorithms: intersections of two faces.
     FaceIntersections,
     /// Face algorithms: classifications of a point with respect to a face or a body (a solid, a sheet or a shell).
@@ -87,6 +90,7 @@ impl Counter {
         Counter::StepInstances,
         Counter::CandidatePairs,
         Counter::BlendReruns,
+        Counter::BlendProofReruns,
         Counter::FaceIntersections,
         Counter::Classifications,
         Counter::ClassifyRetries,
@@ -132,6 +136,7 @@ impl Counter {
             Counter::StepInstances => "StepInstances",
             Counter::CandidatePairs => "CandidatePairs",
             Counter::BlendReruns => "BlendReruns",
+            Counter::BlendProofReruns => "BlendProofReruns",
             Counter::FaceIntersections => "FaceIntersections",
             Counter::Classifications => "Classifications",
             Counter::ClassifyRetries => "ClassifyRetries",

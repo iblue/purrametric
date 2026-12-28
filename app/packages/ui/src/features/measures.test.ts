@@ -103,6 +103,7 @@ describe('the twist of a sweep', () => {
       twist: 1,
       result: { type: 'solid', operation: { type: 'newBody' } },
       direction: null,
+      orientation: 'followsPath',
     };
     expect(SWEEP_MEASURES.unit(TWIST)).toBe('angle');
     expect(SWEEP_MEASURES.range(TWIST)).toBe('any');

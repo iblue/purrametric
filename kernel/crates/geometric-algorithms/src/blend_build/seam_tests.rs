@@ -15,6 +15,7 @@ use pm_geometry::{
 use pm_numerics::{Vec2, Vec3};
 
 use super::tests::box_round;
+use crate::RowsBeyond;
 use crate::prelude::*;
 
 /// The blend of radius 2 of the edge of a box over [0, 10]: folded to a cylinder, or the blend surface.
@@ -205,11 +206,11 @@ fn a_blend_on_its_surface_takes_the_reference_and_the_extension_of_that_surface(
     assert!(again == procedural);
     assert_eq!(procedural.reference_centre(), b.placement().apply_point(c.ball));
     let wide = procedural.with_extension(b.extended(-1.0, 11.0));
-    assert!(wide == procedural.extended(-1.0, 11.0));
+    assert!(wide == procedural.extended(-1.0, 11.0, RowsBeyond::Proven));
     assert_eq!(
         wide.surface.domain(pm_numerics::Box2::unbounded()),
         procedural
-            .extended(-1.0, 11.0)
+            .extended(-1.0, 11.0, RowsBeyond::Proven)
             .surface
             .domain(pm_numerics::Box2::unbounded())
     );

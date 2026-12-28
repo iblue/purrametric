@@ -438,6 +438,8 @@ describe('the codes of an extrusion of curves in space', () => {
       'Parameter.ProfileWithoutSide',
       'Parameter.EndTrimsSurface',
       'Operation.Sweep.CrossesItself',
+      'Operation.Sweep.AlongProfile',
+      'Operation.Sweep.ClosedPath',
       'Operation.Sweep.TooShort',
     ];
     for (const locale of LOCALES) {
@@ -954,6 +956,13 @@ describe('errorMessage', () => {
     const text = messageText(errorMessage('en', error, nameOf));
     expect(text).toContain('#3');
     expect(text).toContain(listText('en', ['#4', '#5']));
+  });
+
+  it('names the gap a fill closed itself, its length and the two pieces, then why the fill fails', () => {
+    const error = { code: 'Operation.Meow.OverGap.Operation.Meow.OffEdges', objects: [3, 4], numbers: [0.005] };
+    const text = messageText(errorMessage('en', { ...error, position: null }, nameOf));
+    expect(text).toContain('0.005 mm, from an end of #3 to an end of #4');
+    expect(text).toContain(DICTIONARIES.en['error.Operation.Meow.OffEdges']);
   });
 
   it('shows a code without a text', () => {

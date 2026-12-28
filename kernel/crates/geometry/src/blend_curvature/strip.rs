@@ -165,6 +165,41 @@ impl CurvatureBounds {
     }
 }
 
+/// The rows of a strip whose motion is verified, with the bounds there ([`CurvatureStrip::proven`]).
+///
+/// Invariant: `rows` begins and ends at knots of the strip in u. Established by whoever checks the rows, kept by
+/// [`CurvatureStrip::continued_by`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProvenRows {
+    /// The rows, from the first knot of the first to the last knot of the last.
+    pub rows: Range,
+    /// The bounds of the motion over all of them.
+    pub motion: CurvatureBounds,
+}
+
+impl ProvenRows {
+    /// Whether the row that begins at the knot `u` of the strip is one of them.
+    fn begin_at(&self, u: f64) -> bool {
+        let (lo, hi) = self.rows.ends();
+        let from = |knot| compare_exact(u, knot, "knots of one strip, whose rows begin and end at them");
+        from(lo) != Ordering::Less && from(hi) == Ordering::Less
+    }
+
+    /// Both stretches as one where `next` begins where this one ends. None where rows without a proof, or none at all,
+    /// lie between them.
+    fn joined(self, next: Self) -> Option<Self> {
+        let adjoin = equal_exact(
+            &self.rows.hi(),
+            &next.rows.lo(),
+            "the ends of two stretches, both the parameter held at the join where they adjoin",
+        );
+        adjoin.then(|| Self {
+            rows: self.rows.union(next.rows),
+            motion: self.motion.combined(next.motion),
+        })
+    }
+}
+
 /// The largest separation and the largest change of the first derivative in v, in that order, between the row of
 /// `source` at `u` and the patches of `joined` on that row, which refines it: per patch of `joined` and each of its
 /// polynomial lines in v, the line of the patch of `source` that holds it, compared over the span of the patch. None
@@ -209,8 +244,7 @@ fn refinement_change(source: &NurbsSurface, joined: &NurbsSurface, u: f64) -> Op
                 let points = std::array::from_fn::<_, PIECE_POINTS, _>(|j| p.point(i, j));
                 Segment::polynomial(rect.min.y, rect.max.y, &points)
             };
-            let [gap, change] =
-                line(old).compare_polynomial_controls_over::<2>(&line(&patch), span.ends(), |_, _, _| {});
+            let [gap, change] = line(old).compare_polynomial_controls_over::<2>(&line(&patch), span.ends(), |_, _| {});
             position = position.larger(gap);
             speed = speed.larger(change);
         }
@@ -247,9 +281,10 @@ pub struct CurvatureStrip {
     /// Fitted support coordinates in order of increasing v. Open
     /// PCurves end with the data of the strip.
     pub springs: [Arc<NurbsCurve2>; 2],
-    /// Verified motion on the entire polynomial net, if established.
-    /// Any change to its controls or centres invalidates these bounds.
-    pub motion: Option<CurvatureBounds>,
+    /// The rows whose motion is verified, if any are. A strip that goes on beyond its Edge may owe the proof of its
+    /// further rows ([`Self::unproven_rows`]): they place whatever the sheet of a blend is cut with, and no Face lies
+    /// on one before it is proven. Any change to the controls or centres invalidates the bounds.
+    pub proven: Option<ProvenRows>,
     /// The proofs of the contact of rows with the supports, shared by the strips of one blend: by the data each reads,
     /// so that no change of the strip invalidates them. Empty for a strip of [`Self::interpolate`].
     pub contacts: Arc<KeptContacts>,
@@ -453,7 +488,7 @@ impl CurvatureStrip {
                 Ok([s.ball, s.ball_rate])
             })?;
             strips.push(Self {
-                motion: None,
+                proven: None,
                 contacts: Arc::default(),
                 centres: Arc::new(Pieces::from_bezier(ts.to_vec(), &path)),
                 springs: [spring(0)?, spring(1)?],
@@ -469,9 +504,11 @@ impl CurvatureStrip {
     /// joined strip shares the kept contact proofs of this strip.
     /// Only the blossom spanning the join needs a new control row.
     /// This is a candidate for verification, without domain limits.
-    /// If both inputs carry motion bounds, enclose the changes to
-    /// position and transverse speed. The caller must test the new
-    /// bounds against the budget and recheck the support images.
+    /// The bounds of the proven rows on either side enclose the changes to
+    /// position and transverse speed. Rows proven up to the join on both
+    /// sides are proven as one stretch. Otherwise the proven rows are those of
+    /// this strip, or of the extension where this strip has none. The caller
+    /// must test the new bounds against the budget and recheck the support images.
     ///
     /// # Preconditions
     /// Both strips come from [`Self::interpolate`]. The extension
@@ -560,20 +597,134 @@ impl CurvatureStrip {
                 .map(Arc::new)
                 .map_err(Interpolation)
         };
-        let motion = first.motion.zip(last.motion).and_then(|(a, b)| {
-            let carry = |bounds: CurvatureBounds, source: &NurbsSurface| {
-                let rows = source.u_knots().intervals().map(|(_, u, _)| u);
-                bounds.on_refinement(source, &net, rows, UpperBound::ZERO)
-            };
-            Some(carry(a, &first.net)?.combined(carry(b, &last.net)?))
-        });
+        let carried = |strip: &Self| {
+            let proven = strip.proven?;
+            let rows = strip.net.u_knots().intervals().map(|(_, u, _)| u);
+            let proven_rows = rows.filter(|&u| proven.begin_at(u));
+            let motion = proven
+                .motion
+                .on_refinement(&strip.net, &net, proven_rows, UpperBound::ZERO)?;
+            Some(ProvenRows { motion, ..proven })
+        };
+        let (own, new) = (carried(self), carried(extension));
+        let in_order = if end == 1 { own.zip(new) } else { new.zip(own) };
+        let proven = in_order.and_then(|(a, b)| a.joined(b)).or(own).or(new);
         Ok(Self {
-            motion,
+            proven,
             contacts: Arc::clone(&self.contacts),
             net: Arc::new(net),
             centres: Arc::new(Pieces::from_power(breaks, pieces)),
             springs: [spring(0)?, spring(1)?],
         })
+    }
+
+    /// The rows with prescribed sections ([`Self::prescribed`]) that hold a part of `within` wider than a sliver and
+    /// have no proof of their motion yet ([`Self::proven`]): per stretch of rows that follow one another its knots, in
+    /// increasing u. A row that closes the strip in a point follows no section and owes no such proof.
+    ///
+    /// # Preconditions
+    /// The strip is open and `within` lies in its longitudinal domain.
+    ///
+    /// # Cost
+    /// O(rows).
+    ///
+    /// # Examples
+    /// ```
+    /// # fn inspect(strip: &pm_geometry::CurvatureStrip) {
+    /// let (lo, hi) = strip.net.u_knots().range();
+    /// let whole = pm_numerics::Range::new(lo, hi);
+    /// let all_are_proven = strip.proven.is_some_and(|proven| proven.rows == strip.prescribed());
+    /// assert_eq!(strip.unproven_rows(whole).is_empty(), all_are_proven);
+    /// # }
+    /// ```
+    pub fn unproven_rows(&self, within: Range) -> Vec<Vec<f64>> {
+        let mut stretches: Vec<Vec<f64>> = Vec::new();
+        let Some(within) = within.meet_exact(self.prescribed()) else {
+            return stretches;
+        };
+        let mut follows = false;
+        for (_, a, b) in self.net.u_knots().intervals() {
+            let is_asked = Range::new(a, b)
+                .meet_exact(within)
+                .is_some_and(|part| !is_sliver(part.lo(), part.hi()));
+            let is_unproven = is_asked && !self.proven.is_some_and(|proven| proven.begin_at(a));
+            match stretches.last_mut() {
+                Some(last) if is_unproven && follows => last.push(b),
+                _ if is_unproven => stretches.push(vec![a, b]),
+                _ => {}
+            }
+            follows = is_unproven;
+        }
+        stretches
+    }
+
+    /// This strip with the motion of the `rows` verified as well, within the bounds `motion` over all of them.
+    ///
+    /// # Preconditions
+    /// `rows` begins and ends at knots of the strip and overlaps or adjoins the rows already proven, so that the proven
+    /// rows stay one stretch. The bounds hold for the controls and the centres as they are.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// # fn prove(strip: pm_geometry::CurvatureStrip, motion: pm_geometry::CurvatureBounds) {
+    /// let (lo, hi) = strip.net.u_knots().range();
+    /// let whole = pm_numerics::Range::new(lo, hi);
+    /// assert!(strip.with_proof(whole, motion).unproven_rows(whole).is_empty());
+    /// # }
+    /// ```
+    pub fn with_proof(self, rows: Range, motion: CurvatureBounds) -> Self {
+        let new = ProvenRows { rows, motion };
+        let proven = self.proven.map_or(new, |old| {
+            assert!(
+                old.rows.meet_exact(rows).is_some(),
+                "the rows proven at {rows:?} lie apart from those at {:?}",
+                old.rows
+            );
+            ProvenRows {
+                rows: old.rows.union(rows),
+                motion: old.motion.combined(motion),
+            }
+        });
+        Self {
+            proven: Some(proven),
+            ..self
+        }
+    }
+
+    /// This strip with the Surface confined to `rows` and, across them, to the reach that the bounds of its proven rows
+    /// certify ([`CurvatureBounds::transverse_range`]). Its open sides end every search there
+    /// ([`crate::DomainLimit::EndOfData`]). The polynomials, the centres and the PCurves are unchanged.
+    ///
+    /// # Preconditions
+    /// The strip has proven rows. `rows` lies in the longitudinal domain of its Surface, covers the period of a closed
+    /// strip and holds the rows that close it in a point.
+    ///
+    /// # Cost
+    /// Constant time with sole ownership of the net. If the Surface is shared, cloning it copies the control points and
+    /// its caches.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn confine(strip: pm_geometry::CurvatureStrip) {
+    /// use pm_geometry::SurfaceEval;
+    /// let rows = strip.proven.expect("a core is proven with its fit").rows;
+    /// let domain = strip.confined_to(rows).net.domain(pm_numerics::Box2::unbounded());
+    /// assert_eq!((domain.range.min.x, domain.range.max.x), rows.ends());
+    /// # }
+    /// ```
+    pub fn confined_to(self, rows: Range) -> Self {
+        let proven = self
+            .proven
+            .expect("the proven rows of a strip certify its reach across");
+        let across = proven.motion.transverse_range();
+        let region = Box2::new(Vec2::new(rows.lo(), across.lo()), Vec2::new(rows.hi(), across.hi()));
+        Self {
+            net: Arc::new(Arc::unwrap_or_clone(self.net).limited_to_data(region)),
+            ..self
+        }
     }
 
     /// Whether the strip closes in a point at the lower (0) or upper (1)
@@ -772,7 +923,7 @@ impl CurvatureStrip {
             net: Arc::new(net),
             springs: [spring(0)?, spring(1)?],
             centres: Arc::new(Pieces::from_bezier(breaks.clone(), &[centres])),
-            motion: None,
+            proven: None,
             contacts: Arc::clone(&self.contacts),
         };
         self.continued_by(&row, end)
@@ -1146,11 +1297,107 @@ mod tests {
         assert_eq!(centred.section_motion(0.0), None);
     }
 
+    /// Bounds of a proof of `intervals` intervals of `strip` within `position`, whose reach is that of the net.
+    fn bounds(strip: &CurvatureStrip, position: f64, intervals: usize) -> CurvatureBounds {
+        let (lo, hi) = strip.net.v_knots().range();
+        CurvatureBounds {
+            position: UpperBound::new(position),
+            reach: [-1.0 - lo, hi - 1.0].map(LowerBound::new),
+            forward: LowerBound::new(0.5),
+            intervals,
+        }
+    }
+
     /// The knots of `strip` along its course, from the first to the last.
     fn knots(strip: &CurvatureStrip) -> Vec<f64> {
         let mut knots = vec![strip.net.u_knots().range().0];
         knots.extend(strip.net.u_knots().intervals().map(|(_, _, b)| b));
         knots
+    }
+
+    #[test]
+    fn the_rows_without_a_proof_are_told_in_stretches_and_a_proof_beside_the_proven_ones_joins_them() {
+        let strip = around_a_room();
+        let [a, b, c, d] = knots(&strip)[..] else {
+            panic!("three rows")
+        };
+        let whole = Range::new(a, d);
+        assert_eq!(strip.unproven_rows(whole), [vec![a, b, c, d]]);
+        let first = bounds(&strip, 1e-7, 2);
+        let middle = strip.with_proof(Range::new(b, c), first);
+        assert_eq!(middle.unproven_rows(whole), [vec![a, b], vec![c, d]]);
+        // A part of a row asks for all of it. A part that goes past a knot by a rounding does not ask for the next row.
+        assert_eq!(middle.unproven_rows(Range::new(b, c + (d - c) / 2.0)), [vec![c, d]]);
+        assert!(middle.unproven_rows(Range::new(b.next_down(), c.next_up())).is_empty());
+        let further = bounds(&middle, 3e-7, 4);
+        let wider = middle.with_proof(Range::new(c, d), further);
+        let proven = wider.proven.expect("two proofs");
+        assert_eq!(proven.rows, Range::new(b, d));
+        assert_eq!(proven.motion, first.combined(further));
+        assert_eq!(wider.unproven_rows(whole), [vec![a, b]]);
+    }
+
+    #[test]
+    fn a_row_that_closes_the_strip_owes_no_proof_and_stays_an_end_of_the_data() {
+        let strip = around_a_room();
+        let rows = knots(&strip);
+        let (lo, hi) = strip.net.u_knots().range();
+        for end in [0, 1] {
+            let touch = touch_beyond(&strip, end, 0.25);
+            let closed = strip.closed_at(end, &touch).expect("a regular row");
+            let whole = Range::new(lo, hi).union(Range::point(touch.u));
+            assert_eq!(closed.unproven_rows(whole), std::slice::from_ref(&rows), "end {end}");
+            let row = closed.closing_row(end).expect("a closed end");
+            assert!(closed.unproven_rows(row).is_empty(), "end {end}");
+            let motion = bounds(&closed, 1e-7, 1);
+            let proven = closed.with_proof(strip.prescribed(), motion);
+            assert!(proven.unproven_rows(whole).is_empty(), "end {end}");
+            let confined = proven.confined_to(whole);
+            assert!(confined.closes(end) && !confined.closes(1 - end));
+            assert_eq!(confined.closing_row(end), Some(row));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "lie apart from")]
+    fn rows_proven_apart_from_the_others_are_no_stretch_with_them() {
+        let strip = around_a_room();
+        let [a, b, c, d] = knots(&strip)[..] else {
+            panic!("three rows")
+        };
+        let motion = bounds(&strip, 1e-7, 1);
+        let _ = strip
+            .with_proof(Range::new(a, b), motion)
+            .with_proof(Range::new(c, d), motion);
+    }
+
+    #[test]
+    fn a_strip_confined_to_its_proven_rows_ends_with_them_and_keeps_its_polynomials() {
+        use crate::{DomainLimit, SurfaceSide};
+        let strip = around_a_room();
+        let [a, _, c, d] = knots(&strip)[..] else {
+            panic!("three rows")
+        };
+        let rows = Range::new(a, c);
+        let narrow = CurvatureBounds {
+            reach: [LowerBound::ZERO; 2],
+            ..bounds(&strip, 1e-7, 2)
+        };
+        let confined = strip.clone().with_proof(rows, narrow).confined_to(rows);
+        let domain = confined.net.domain(Box2::unbounded());
+        assert_eq!(domain.range, Box2::new(Vec2::new(a, -1.0), Vec2::new(c, 1.0)));
+        for side in [
+            SurfaceSide::UMin,
+            SurfaceSide::UMax,
+            SurfaceSide::VMin,
+            SurfaceSide::VMax,
+        ] {
+            assert_eq!(domain.limit(side), Some(DomainLimit::EndOfData), "{side:?}");
+        }
+        assert_eq!(confined.net.points(), strip.net.points());
+        assert_eq!(confined.net.u_knots().range(), (a, d));
+        assert_eq!(confined.centres, strip.centres);
+        assert_eq!(confined.springs, strip.springs);
     }
 
     #[test]

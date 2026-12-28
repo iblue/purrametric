@@ -319,6 +319,14 @@ fn partial_of<const N: usize>(vector: &Jet3<Jet<f64, N>, N>, i: usize, j: usize)
 }
 
 impl OffsetSurface {
+    /// The box of the surface over `region` from `base`, a box of the base over it: moved by the distance along the
+    /// normals of the base there.
+    fn moved_box(&self, base: Box3, region: Box2) -> Box3 {
+        self.base
+            .normal_cone(region)
+            .offset_box(base, Range::point(self.distance))
+    }
+
     /// The offset surface on `base` at `distance` along its normal.
     ///
     /// # Parameters
@@ -845,10 +853,11 @@ impl SurfaceEval for OffsetSurface {
     /// by d along a normal of the region. Both shrink with the region; where the cone makes no statement, the box
     /// grows by |d| to every side.
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let base = self.base.bounding_box(region);
-        self.base
-            .normal_cone(region)
-            .offset_box(base, Range::point(self.distance))
+        self.moved_box(self.base.bounding_box(region), region)
+    }
+
+    fn tight_box(&self, region: Box2) -> Box3 {
+        self.moved_box(self.base.tight_box(region), region)
     }
 
     /// That of the base.

@@ -18,9 +18,9 @@ use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
-    BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MAX_KNIT_TOLERANCE,
-    MeowError, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError,
-    SkinFace, SweepError, ThickenError,
+    BandError, BlendError, BooleanError, ClosedGap, ExtendError, FreeformError, KnitError, LoftError,
+    MAX_KNIT_TOLERANCE, MeowError, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError,
+    SkinError, SkinFace, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -1145,6 +1145,9 @@ pub enum FeatureWarning {
         /// The edge.
         edge: Name,
     },
+    /// Fill: the pieces of the boundary leave a gap, which the fill closed by itself; the fill climbs whatever step it
+    /// makes there.
+    BoundaryGapClosed(ClosedGap),
     /// Freeform: a condition is asked for an Edge that no chosen Face has; it is not used.
     ConditionUnused {
         /// The Edge.

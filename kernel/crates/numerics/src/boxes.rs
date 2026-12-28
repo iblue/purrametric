@@ -9,8 +9,8 @@
 
 use std::cmp::Ordering;
 
-use crate::accuracy::{MODEL_EXTENT, MODEL_SPACING};
-use crate::compare::clamp_exact;
+use crate::accuracy::{MODEL_EXTENT, MODEL_SPACING, parameter_resolution_at};
+use crate::compare::{clamp_exact, largest_exact};
 use crate::range::Range;
 use crate::total_order_key;
 use crate::transform::Transform;
@@ -569,6 +569,30 @@ impl Box3 {
             min: self.min - e,
             max: self.max + e,
         }
+    }
+
+    /// The box grown in every direction by the resolution of its largest coordinate ([`parameter_resolution_at`]): what
+    /// the rounding of the points it was formed from may have moved them. An unbounded box stays as it is, and so does
+    /// the empty one.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box3, Vec3};
+    ///
+    /// let flat = Box3::new(Vec3::ZERO, Vec3::new(100.0, 50.0, 0.0)).grown_by_rounding();
+    /// assert!(flat.max.z > 0.0 && flat.max.z < 1e-9);
+    /// ```
+    pub fn grown_by_rounding(&self) -> Box3 {
+        if !self.is_finite() {
+            return *self;
+        }
+        let ends = [self.min, self.max].map(|p| [p.x.abs(), p.y.abs(), p.z.abs()]);
+        let size = largest_exact(
+            ends.into_iter().flatten(),
+            0.0,
+            "coordinates of one box, the largest of which scales it; a tie changes nothing",
+        );
+        self.expanded(parameter_resolution_at(size))
     }
 
     /// The box both boxes share, empty if they do not meet.
