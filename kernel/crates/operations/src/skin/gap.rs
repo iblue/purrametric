@@ -58,6 +58,13 @@
 //! in the same round: on a face that stays, the side of the ring away from it would be read by the old arc of the edge,
 //! not by the ring, which is not built.
 //!
+//! Where not every edge at the two runs between them, an edge at the one either runs to the other or has its like
+//! there, between the same two of the three faces. Of the edges between the two one is gone, the one whose new curve
+//! lies beyond the image of the third face ([`super::vertex::met_with`]): it is drawn to a point as an edge that
+//! collapses between two corners ([`Gaps::with_collapsed`]). The third face lies twice around that node. Joined to
+//! itself there it parts the other two, and another edge between the two vertices closes to a ring, while two like
+//! edges run on into each other as one. Where two of the edges are gone, the face between them keeps no region.
+//!
 //! The plan of the skin is made on that topology. Around the gaps, the new edge a lane of the faces of the skin lies on
 //! is that of its edge, or of the edge its edge is drawn into ([`Gaps::kept_of`]); a lane of a ring that closes is no
 //! lane of its loop.
