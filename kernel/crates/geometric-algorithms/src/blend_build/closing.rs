@@ -8,8 +8,12 @@ use pm_geometry::{
     BlendSupport, CurvatureStrip, CurvatureTouch, LayoutError, RunOutSection, SectionRejection, SectionSolution,
     SupportSide, SurfaceEval, UnverifiedContact,
 };
-use pm_numerics::{Box2, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, Vec3, compare_exact};
+use pm_numerics::{
+    Box2, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, Vec3, compare_exact, larger_exact,
+    parameter_resolution_at,
+};
 
+use super::curvature::ROW_PROOF_HALVINGS;
 use super::{BLEND_MARCH_HALVINGS, Build};
 use crate::departure::within_heights;
 
@@ -25,11 +29,15 @@ const CLOSING_WIDTH_SPREAD: f64 = 2.0;
 /// tenth of this part of half the width.
 const LINEAR_PART: f64 = 1.0 / 16.0;
 
-/// The part of the length of the closing row over which the sections before it have to be enclosed: a halving proof
-/// ([`BLEND_MARCH_HALVINGS`]) of a row shorter by as much again. The rows of a fit get shorter toward the thin end, but
-/// not a thousand times shorter than the row that follows them, so that no part of theirs that a proof can come to is
-/// as short.
-const RESOLVED_PART: f64 = 1.0 / (1u64 << (2 * BLEND_MARCH_HALVINGS)) as f64;
+/// The part of the length of the closing row over which the sections before it have to be enclosed: the shortest
+/// interval that the proof of a row comes to ([`ROW_PROOF_HALVINGS`]), of a row a thousand times (2 to the
+/// [`BLEND_MARCH_HALVINGS`]) shorter than the closing one. The rows of a fit get shorter toward the thin end, but not by
+/// as much, so that no part of theirs that a proof can come to is as short.
+const RESOLVED_PART: f64 = 1.0 / (1u64 << (BLEND_MARCH_HALVINGS + ROW_PROOF_HALVINGS)) as f64;
+
+/// The length of the shortest interval that a proof divides, in units of the parameter resolution there: each half has
+/// to be longer than the resolution ([`Range::resolved_middle`]), and is twice as long.
+const SHORTEST_DIVIDED: f64 = 4.0;
 
 /// Whether a section between springs `width` apart on a ball of this
 /// radius is thin enough to be followed by a closing row. The normals of
@@ -98,12 +106,19 @@ impl Build<'_> {
     }
 
     /// Asks for an enclosure of the sections over a piece before the section `last`, on the side away from the run-out
-    /// at `end` and [`RESOLVED_PART`] of the way to it long.
+    /// at `end` and as short as any interval that the proof of a row before it comes to: [`RESOLVED_PART`] of the way to
+    /// the run-out long, and not too short to be divided ([`SHORTEST_DIVIDED`]).
     ///
     /// # Errors
     /// [`SectionRejection::Fit`] over the piece where there is none, and the failure of a march.
     fn resolved_before(&self, shape: f64, last: &SectionSolution, end: f64) -> Result<(), SectionRejection> {
-        let before = last.u + (last.u - end) * RESOLVED_PART;
+        let away = last.u - end;
+        let length = larger_exact(
+            away.abs() * RESOLVED_PART,
+            SHORTEST_DIVIDED * parameter_resolution_at(last.u),
+            "both lengths are computed bounds of the same interval; a tie changes nothing",
+        );
+        let before = last.u + length.copysign(away);
         let piece = Range::spanning(before, last.u);
         let reject = SectionRejection::Fit {
             interval: piece.ends(),

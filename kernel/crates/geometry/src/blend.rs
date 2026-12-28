@@ -3970,7 +3970,9 @@ impl Blended {
     ///
     /// # Preconditions
     /// The strip covers the entire selection. The moving section,
-    /// centre, spring images and inverse have been checked. The net
+    /// centre and spring images have been checked over the selection,
+    /// the inverse over the whole net. The rows beyond the selection
+    /// may owe their proof ([`CurvatureStrip::proven`]). The net
     /// is limited to the verified reach. Its two regular supports
     /// and the Edge use the coordinates of the definition.
     ///

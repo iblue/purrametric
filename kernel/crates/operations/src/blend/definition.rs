@@ -36,7 +36,10 @@ use pm_topology::{BodyId, BodyKind, BodyRef, EdgeId, EdgeRef, FaceId, TangentEnd
 
 use super::chord::refusal;
 use super::course::{Placed, Run, RunPlace, places_on};
-use super::trace::{Continuations, contact_offsets_at, contact_points_at, edge_blend, edge_support, support_lanes};
+use super::trace::{
+    BandRequest, Continuations, EdgeBand, contact_offsets_at, contact_points_at, edge_blend, edge_support,
+    support_lanes,
+};
 use super::{
     BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, ControlRef, CourseKind, CourseMarker, Lineage,
     MixedOrder, SectionCourses,
@@ -84,6 +87,9 @@ pub(super) struct Chain {
     /// Per edge of the chain, how the blend runs out at its start and at its end ([`check`]), none at an end where it
     /// does not. Ends where it runs out are no ends of the chain to continue; the cross section there closes the band.
     pub run_outs: BTreeMap<EdgeId, [Option<RunOut>; 2]>,
+    /// The bands of the edges for which phase A had to ask whether the blend fits where it runs out ([`with_band`]):
+    /// phase B takes them where it asks for the same.
+    pub bands: BTreeMap<EdgeId, Arc<EdgeBand>>,
 }
 
 impl Chain {
@@ -296,11 +302,13 @@ pub(super) enum RunOut {
 }
 
 /// What phase A found out about an edge that opens to one side: that side, and how the blend runs out at its ends.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Opening {
     /// Per end of the edge, the start and the end, how the band closes there where the blend runs out.
     run_outs: [Option<RunOut>; 2],
     convex: bool,
+    /// The band, where it was built to know whether it fits ([`with_band`]).
+    band: Option<Arc<EdgeBand>>,
 }
 
 /// The outcome of [`check`] for a range of an edge that passes it.
@@ -979,6 +987,7 @@ fn defined(
                 opening: Opening {
                     run_outs: [None, None],
                     convex: false,
+                    band: None,
                 },
                 given: Some(given),
                 along: true,
@@ -1488,7 +1497,8 @@ fn split_at_controls(
             Chosen {
                 opening: Opening {
                     run_outs,
-                    ..chosen.opening
+                    convex: chosen.opening.convex,
+                    band: None,
                 },
                 ..chosen.clone()
             },
@@ -1715,6 +1725,7 @@ fn check(
             Some(convex) if samples.iter().all(|&(_, s)| s == side) => Ok(Checked::Opens(Opening {
                 convex,
                 run_outs: [None, None],
+                band: None,
             })),
             _ => Err(unsupported()),
         };
@@ -1833,6 +1844,7 @@ fn check(
     Ok(Checked::Opens(Opening {
         convex,
         run_outs: runs_out,
+        band: None,
     }))
 }
 
@@ -2813,9 +2825,8 @@ fn continuation(
             }
         }
     };
-    if !runs_out_cleanly(world, f, range, &blended.own, &opening, rule) {
-        return Err(BlendError::Unsupported(BlendUnsupported::RunOut(f)));
-    }
+    let opening = with_band(world, (f, range), blended, opening, rule)
+        .ok_or(BlendError::Unsupported(BlendUnsupported::RunOut(f)))?;
     if opening.convex != blended.opening.convex {
         return Ok(None);
     }
@@ -2828,35 +2839,45 @@ fn continuation(
     }
 }
 
-/// Whether the blend of the cross section `section` along the edge `f` over `range`, which opens as `opening` says,
-/// has its ball and a band that does not fold where it runs out, closed as `rule` says where the faces are tangent
-/// there: true for a blend that runs out at no end.
+/// `opening`, that of the edge `f` over `range`, with the band of the blend where it runs out at an end; none where the
+/// blend has no ball there or its band folds. Whether it does, only the band itself tells, and phase B builds the same
+/// one: it stays with the opening. Where the blend runs out at no end nothing is asked and there is no band.
+///
+/// # Parameters
+/// - `blended`: what `f` is chosen as, with the direction in which its cross section is read along it.
+/// - `rule`: how the blend closes where the faces are tangent at such an end.
 ///
 /// # Cost
 /// The surface of the blend over the range where it runs out; nothing otherwise.
-fn runs_out_cleanly(
+fn with_band(
     world: &World,
-    f: EdgeId,
-    range: (f64, f64),
-    section: &Arc<BlendSection>,
-    opening: &Opening,
+    (f, range): (EdgeId, (f64, f64)),
+    blended: &Chosen,
+    opening: Opening,
     rule: TangentRule<'_>,
-) -> bool {
+) -> Option<Opening> {
     if opening.run_outs.iter().all(Option::is_none) {
-        return true;
+        return Some(opening);
     }
+    let section = in_order_of_supports(&blended.own, opening.convex, blended.along);
     let along = Continuations::closing(rule.ends);
-    let built = edge_blend(world, f, range, section, opening.convex, opening.run_outs, &along);
+    let request = BandRequest::new(world.edge(f), range, section, opening.convex, opening.run_outs, &along);
+    let band = edge_blend(world, f, request, &along);
     if along.met_untold_end() {
         rule.note_untold();
     }
-    built.is_ok_and(|(b, ends)| ends == opening.run_outs && b.band_folds(range.0, range.1).is_none())
+    let band = band.ok()?;
+    let fits = band.ends == opening.run_outs && band.blended.band_folds(range.0, range.1).is_none();
+    fits.then(|| Opening {
+        band: Some(Arc::new(band)),
+        ..opening
+    })
 }
 
 /// The pieces of `edge` on which a blend of `blended` can be built, each with its opening: `edge` split at every place
 /// where the blend runs out inside it (the splits go into `splits`), each piece that opens checked again, as a given
 /// edge is ([`chains`]), and kept where its check passes and it runs out with its ball and without a fold
-/// ([`runs_out_cleanly`]). For the rest of an edge that the propagation took up beyond the place where the blend ran
+/// ([`with_band`]). For the rest of an edge that the propagation took up beyond the place where the blend ran
 /// out: nobody named it, so a piece that cannot be rounded is left as it is.
 ///
 /// # Cost
@@ -2875,9 +2896,7 @@ fn open_pieces(
         let range = (x.t0(), x.t1());
         match blended.checked(world, e, range, rule) {
             Ok(Checked::Opens(opening)) => {
-                if runs_out_cleanly(world, e, range, &blended.own, &opening, rule) {
-                    found.push((e, opening));
-                }
+                found.extend(with_band(world, (e, range), blended, opening, rule).map(|opening| (e, opening)));
             }
             Ok(Checked::RunsOutAt { places, open }) => {
                 let pieces = split_at(world, e, &places);
@@ -3100,6 +3119,10 @@ fn chain(
         radius,
         convex,
         run_outs: list.iter().map(|e| (*e, edges[e].opening.run_outs)).collect(),
+        bands: list
+            .iter()
+            .filter_map(|e| Some((*e, edges[e].opening.band.clone()?)))
+            .collect(),
         edges: list,
         joints,
         closed,
@@ -3234,6 +3257,7 @@ mod tests {
 
     use super::*;
     use crate::OperationsWorld;
+    use crate::blend::trace::blend_of_edge;
     use crate::blend::{NARROW_KINK, WIDE_KINK};
     use crate::blend_tests::pentagon_loft;
 
@@ -3834,6 +3858,27 @@ mod tests {
         let concave = chains.iter().find(|c| !c.convex).expect("the rest of the upper edge");
         assert_eq!(concave.edges, vec![rest]);
         assert!(runs_out_at_the_place(concave, rest));
+        // Phase A built the bands of the two pieces to know whether they fit, not that of the edge given, and phase B
+        // takes them: the band kept is the one built anew, and asked with another cross section it is no answer.
+        for (chain, e) in [(convex, piece), (concave, rest)] {
+            assert_eq!(chain.bands.keys().copied().collect::<Vec<_>>(), [e]);
+            let blend = |chain: &Chain| blend_of_edge(&world, e, chain, &Continuations::new()).expect("a ball fits");
+            let asked_anew = Chain {
+                bands: BTreeMap::new(),
+                ..chain.clone()
+            };
+            let (kept, anew) = (blend(chain), blend(&asked_anew));
+            assert_eq!(kept.blended, anew.blended);
+            assert_eq!(kept.run_outs, anew.run_outs);
+            let smaller = Arc::new(BlendSection::circular(Law::Constant(0.5)));
+            let of_another_size = |chain: &Chain| Chain {
+                sections: chain.edges.iter().map(|&e| (e, smaller.clone())).collect(),
+                ..chain.clone()
+            };
+            let resized = blend(&of_another_size(chain));
+            assert_eq!(resized.blended, blend(&of_another_size(&asked_anew)).blended);
+            assert_ne!(resized.blended, kept.blended);
+        }
     }
 
     #[test]
@@ -3924,6 +3969,7 @@ mod tests {
                 opening: Opening {
                     run_outs: [None, None],
                     convex: true,
+                    band: None,
                 },
                 given: None,
                 along: true,
@@ -4384,14 +4430,15 @@ mod tests {
             };
             let section = Extent::Ball(CROSSED_ROUND).section();
             let along_edges = Continuations::closing(TangentEnds::Closed);
-            let (band, ends) = edge_blend(&world, edge, range, &section, false, run_outs, &along_edges)
-                .expect("the band up to the end");
-            assert_eq!(ends, run_outs);
+            let request = BandRequest::new(e, range, section, false, run_outs, &along_edges);
+            let band = edge_blend(&world, edge, request, &along_edges).expect("the band up to the end");
+            assert_eq!(band.ends, run_outs);
             for (side, lane) in [SupportSide::Left, SupportSide::Right]
                 .into_iter()
                 .zip(support_lanes(e, false))
             {
                 let contact = band
+                    .blended
                     .contact(side, range.0, range.1)
                     .expect("a contact curve up to the end");
                 let support = lane.face().surface();

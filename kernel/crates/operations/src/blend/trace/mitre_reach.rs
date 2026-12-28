@@ -25,6 +25,8 @@ pub(super) struct MitredEnd<'a> {
     pub(super) end: usize,
     pub(super) blend: &'a EdgeBlended,
     pub(super) width: f64,
+    /// What this pass keeps along the Edges: it says what the band rests on beyond the Edge.
+    pub(super) along: &'a Continuations,
 }
 
 /// Where the contact curves of two blends whose chains end at one Vertex cross on a support they share: there their
@@ -166,7 +168,7 @@ impl MitredEnd<'_> {
             (before, t + past)
         };
         let window = sheet_window(curve, (t0, t1), range, self.width);
-        let blended = blended.extended(window.0, window.1);
+        let blended = self.along.extended(blended, window);
         let limits = blended.ends_within(range);
         if limits[self.end].is_some() {
             far = FarSide::Ended;
@@ -393,6 +395,7 @@ pub(super) fn crossing_beyond([a, b]: [MitredEnd<'_>; 2], first: f64, longest: i
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::sync::Arc;
 
     use pm_geometry::{BallCurve, BallSize, BlendSection, Law};
@@ -402,10 +405,12 @@ mod tests {
     use super::{MitreStart, MitredEnd, crossing_beyond, crossing_on_sheets, sought_from};
     use crate::blend::definition::Chain;
     use crate::blend::definition::chains_of_whole_edges as chains;
-    use crate::blend::trace::{Builder, Continuations, PieceEnd, SheetReach, TracedPiece, blend_of_edge, end_widths};
+    use crate::blend::trace::{
+        Bands, Continuations, EndsTried, PieceEnd, SheetReach, TracedPiece, blend_of_edge, end_widths,
+    };
     use crate::blend_tests::{corner_of_two_walls, crossing_columns, end_at_its_vertices};
     use crate::boolean_tests::block;
-    use crate::{BlendChainSpec, BlendOptions, SectionCourses};
+    use crate::{BlendChainSpec, SectionCourses};
 
     /// What `ask` says about the ends at the vertex at `corner` of the rounds of `edges` with `radii`, each a chain of
     /// its own. The strip of a round between square faces is as wide as its radius.
@@ -444,6 +449,7 @@ mod tests {
                 .expect("a chain per edge");
             blend_of_edge(world, edges[n], chain, &Continuations::new()).expect("the blend of the edge")
         });
+        let along = Continuations::new();
         let ends = [0, 1].map(|n| {
             let edge = world.edge(edges[n]);
             let at_end = edge.end().is_some_and(|v| v.point().dist(corner) < LINEAR_RESOLUTION);
@@ -452,6 +458,7 @@ mod tests {
                 end: usize::from(at_end),
                 blend: &blends[n],
                 width,
+                along: &along,
             }
         });
         ask(&found, ends)
@@ -480,32 +487,36 @@ mod tests {
         ask: impl FnOnce([MitredEnd<'_>; 2], [&TracedPiece; 2]) -> T,
     ) -> T {
         of_rounds(world, body, rounds, corner, |chains, ends| {
-            let (options, along) = (BlendOptions::default(), Continuations::new());
-            let mut builder = Builder::new(world, &options, chains, &[], &along);
-            let sheets = ends.map(|end| {
-                let edge = end.edge.id();
-                let chain = chains.iter().position(|c| c.edges.contains(&edge));
-                let at = [end.edge.start(), end.edge.end()].map(|v| PieceEnd::Open(v.expect("an open edge").id()));
+            let edges = ends.map(|end| {
+                let chain = chains.iter().position(|c| c.edges.contains(&end.edge.id()));
+                (chain.expect("a chain per edge"), end.edge.id())
+            });
+            let bands = Bands {
+                world,
+                chains,
+                edges: &edges,
+                blends: &ends.map(|end| end.blend.clone()),
+                ends: &ends.map(|end| {
+                    [end.edge.start(), end.edge.end()].map(|v| PieceEnd::Open(v.expect("an open edge").id()))
+                }),
+                widths: &ends.map(|end| end_widths(world, end.edge.id(), end.blend).expect("a strip at both ends")),
+                corners: &BTreeMap::new(),
+                caps: &BTreeMap::new(),
+                tried: &EndsTried::default(),
+                along: ends[0].along,
+            };
+            let sheets = [0, 1].map(|i| {
+                let (end, width) = (ends[i].end, ends[i].width);
                 let mut reaches = [SheetReach::default(); 2];
-                reaches[end.end] = SheetReach {
+                reaches[end] = SheetReach {
                     need: 0.0,
-                    search: reach * end.width,
-                    reach: reach * end.width,
+                    search: reach * width,
+                    reach: reach * width,
                     mitre: 0.0,
                     clearance: 0.0,
                 };
-                let widths = end_widths(world, edge, end.blend).expect("a strip at both ends");
-                builder
-                    .piece(
-                        edge,
-                        chain.expect("a chain per edge"),
-                        end.blend,
-                        at,
-                        widths,
-                        reaches,
-                        [None; 2],
-                    )
-                    .expect("a sheet along a straight edge")
+                let sheet = bands.piece(i, reaches, [None; 2]);
+                sheet.expect("a sheet along a straight edge").0
             });
             ask(ends, [&sheets[0], &sheets[1]])
         })
