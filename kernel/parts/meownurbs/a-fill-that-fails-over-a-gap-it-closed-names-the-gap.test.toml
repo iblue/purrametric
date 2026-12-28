@@ -2,4 +2,4 @@ description = "The outline of a wall between two pipes, whose last line ends 0.0
 
 [fails]
 feature = "MeowNurbs 1"
-error = "Operation.Meow.OverGap.Operation.Meow.OffEdges"
+error = "Operation.Meow.OverGap.Operation.Meow.Folds"

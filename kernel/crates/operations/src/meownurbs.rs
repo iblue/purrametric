@@ -371,7 +371,10 @@ pub(crate) fn fill(
     };
     if chains.len() == 1
         && !guided.any()
-        && let Some(sheet) = planar(world, &parts, &chains[0], &mut name)?
+        && let Some(sheet) = planar(world, &parts, &chains[0], &mut name).map_err(|error| match error {
+            MeowError::Fill(failure) => failed_over(gaps_of(&parts, &chains), failure),
+            other => other,
+        })?
     {
         return Ok(MeowSheet {
             body: sheet,
@@ -443,13 +446,17 @@ pub(crate) fn fill(
     .and_then(|fill| built(world, &parts, &chains, fill, &mut name));
     match filled {
         Ok(body) => Ok(MeowSheet { body, gaps }),
-        Err(failure) => {
-            let shortest = gaps.into_iter().min_by_key(|gap| total_order_key(gap.length));
-            Err(shortest.map_or(MeowError::Fill(failure), |gap| {
-                MeowError::OverGap(Box::new(gap), failure)
-            }))
-        }
+        Err(failure) => Err(failed_over(gaps, failure)),
     }
+}
+
+/// The error of a fill that fails with `failure` through a boundary whose gaps `gaps` it closed itself: over the
+/// shortest of them, or the failure alone where there are none.
+fn failed_over(gaps: Vec<ClosedGap>, failure: MeowFailure) -> MeowError {
+    let shortest = gaps.into_iter().min_by_key(|gap| total_order_key(gap.length));
+    shortest.map_or(MeowError::Fill(failure), |gap| {
+        MeowError::OverGap(Box::new(gap), failure)
+    })
 }
 
 /// The joint where the part `k` of `chain` starts: the end of the part before it, and its start.

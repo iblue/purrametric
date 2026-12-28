@@ -7,6 +7,7 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
+use pm_geometric_algorithms::MeowFailure;
 use pm_geometry::{
     Circle, Continuity, ContinuityTolerances, Curve, CurveEval, Frame, KnotVector, Line, NurbsCurve, Surface,
     SurfaceEval,
@@ -323,6 +324,37 @@ fn a_gap_one_vertex_can_span_is_closed_by_a_vertex_and_a_longer_one_by_a_line() 
             );
         }
     }
+}
+
+#[test]
+fn a_planar_boundary_that_crosses_itself_over_a_gap_names_the_gap() {
+    // A square whose last side runs across the first one and ends below it, 1 mm beside the corner: a line closes the
+    // gap, and the contour crosses itself.
+    let below = -5e-4;
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 0.0),
+    ];
+    let boundary = [
+        line(corners[0], corners[1], 1),
+        line(corners[1], corners[2], 2),
+        line(corners[2], corners[3], 3),
+        line(corners[3], Vec3::new(1.0, below, 0.0), 4),
+    ];
+    let mut world = World::new();
+    let error = world
+        .meow_fill(&boundary, &[], 0.0, named)
+        .expect_err("it crosses itself");
+    let MeowError::OverGap(gap, MeowFailure::NoDomain) = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(gap.closing, GapClosing::Line);
+    let mut between = gap.between;
+    between.sort();
+    assert_eq!(between, [1, 4].map(|n| Name::numbered(None, Token::Line, n)));
+    assert_eq!(world.bodies().live(), 0, "nothing is left behind");
 }
 
 #[test]
