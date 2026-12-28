@@ -409,6 +409,17 @@ pub trait SurfaceEval {
     /// the box of an empty region is empty; a type is only asked for one that is not.
     fn bounding_box(&self, region: Box2) -> Box3;
 
+    /// As [`SurfaceEval::bounding_box`], for telling whether the image of `region` lies within the linear resolution
+    /// of something: the box of a type that grows its box by that resolution is here grown by the rounding of its
+    /// coordinates only. A type without such a growth, and one that is built from the boxes of its curves, gives its
+    /// bounding box.
+    ///
+    /// # Cost
+    /// That of [`SurfaceEval::bounding_box`].
+    fn tight_box(&self, region: Box2) -> Box3 {
+        self.bounding_box(region)
+    }
+
     /// A cone that surely contains every normal over `region`: conservative and deterministic. Over a region of no
     /// width in one direction, a line of the parameter plane along which an edge of a face runs, it holds the normals
     /// along that line, as wide as over a region of the smallest width; and where the surface is regular it narrows
@@ -1649,6 +1660,27 @@ pub trait CurveEval {
 
     /// A box that surely contains the curve over [t0, t1]: conservative and deterministic.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3;
+
+    /// As [`CurveEval::bounding_box`], for telling whether the curve over [t0, t1] lies within the linear resolution
+    /// of something: grown by the rounding of its coordinates only, where the bounding box is grown by that
+    /// resolution.
+    ///
+    /// # Cost
+    /// That of [`CurveEval::bounding_box`], without what it keeps.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, NurbsCurve};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    ///
+    /// // A flat arc: its bounding box is as thick as twice the linear resolution, its tight box has no thickness.
+    /// let arc = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0), Vec3::new(2.0, 0.0, 0.0)]).expect("an arc");
+    /// assert!(arc.bounding_box(0.0, 1.0).max.z >= LINEAR_RESOLUTION);
+    /// assert!(arc.tight_box(0.0, 1.0).max.z < LINEAR_RESOLUTION / 1e3);
+    /// ```
+    fn tight_box(&self, t0: f64, t1: f64) -> Box3 {
+        self.bounding_box(t0, t1)
+    }
 
     /// A box that surely contains the curve over [t0, t1], a part of one of its spans, for telling that part apart
     /// from another curve: tighter than [`CurveEval::bounding_box`] where a type can box a part of a piece cheaply

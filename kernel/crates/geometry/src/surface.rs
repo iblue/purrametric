@@ -218,6 +218,13 @@ impl SurfaceEval for Surface {
         each!(self, s => s.bounding_box(region))
     }
 
+    fn tight_box(&self, region: Box2) -> Box3 {
+        if region.is_empty() {
+            return Box3::empty();
+        }
+        each!(self, s => s.tight_box(region))
+    }
+
     fn normal_cone(&self, region: Box2) -> NormalCone {
         each!(self, s => s.normal_cone(region))
     }
