@@ -52,6 +52,7 @@ mod sketch_offset;
 mod sketch_pattern;
 mod sketch_perpendicular;
 mod sketch_tools;
+mod spatial_regions;
 mod subd;
 mod subd_codes;
 mod subd_frames;

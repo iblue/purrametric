@@ -25,7 +25,7 @@ What needs a plane exists only where there is one:
 | horizontal, vertical | along the x or y axis of the sketch | along x, y or z of the frame (`alongX/Y/Z` of the previous application) |
 | the sign of a side, sense of rotation of an arc | taken from the plane, as now | an arc's plane is that of its three points; no side of a point relative to a line |
 | circle, ellipse, polygon, rectangle, slot, text | as now | not present (an arc only from the sketch fillet, as in the previous application); a circle in space needs a plane of its own and is a later step |
-| regions, profiles | as now | no regions; its curves are paths, and the profile of a surface of a sweep ([sweep.md](sweep.md), principle 5) or a section of a loft |
+| regions, profiles | as now | every closed contour that lies in one plane bounds regions there ([spatial-regions.md](spatial-regions.md)); its curves are paths, and the profile of a surface of a sweep ([sweep.md](sweep.md), principle 5) or a section of a loft |
 | on a plane | – | point or line on a plane of the model or on x = 0, y = 0, z = 0 of the frame |
 | everything else (coincident, parallel, perpendicular, collinear, equal, midpoint, point on curve, tangent, distance, angle, radius, fix, G1–G3) | as now | the same condition, with the rows of the table below |
 

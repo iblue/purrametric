@@ -3,14 +3,14 @@
 //! patch ([`patched`]).
 
 use pm_geometry::CurveContinuation;
-use pm_numerics::{exceeds_local_tolerance, floored_tolerance, larger_tolerance};
+use pm_numerics::{Vec3, exceeds_local_tolerance, floored_tolerance, larger_tolerance};
 use pm_topology::{EdgeId, FaceId, LaneId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::beside::{Beside, KnownEdges, Reaching, beside, reaches_farther};
+use super::beside::{Beside, KnownEdges, Reaching, beside, on_bisector, reaches_farther};
 use super::drawn::{drawn_beside, images_meet};
-use super::edge::{edge_plan, new_range, run_on_tolerance};
+use super::edge::{KnownPoints, edge_plan, new_range, run_on_tolerance};
 use super::gap::{Gaps, keeps_no_region};
 use super::image::FaceImage;
 use super::kind::{EdgeKind, edge_kinds, hold_parted_image, is_crease_in};
@@ -391,7 +391,7 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                     if kinds[&id] == EdgeKind::Image {
                         hold_parted_image(world.edge(id), &index, &moving, &mut needed);
                     }
-                    if kinds[&id] != EdgeKind::Sharp {
+                    if !kinds[&id].is_beside_images() {
                         continue;
                     }
                     let edge = world.edge(id);
@@ -401,6 +401,10 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                     // Beside the places of the edge; for the edge of a face of two edges, beside the places of each of
                     // its edges.
                     let (found, across, room) = match gaps.drawn_into(id) {
+                        _ if kinds[&id] == EdgeKind::Bisector => {
+                            let (found, room) = on_bisector(edge, [first, second], [&moving[a], &moving[b]]);
+                            (found, None, room)
+                        }
                         Some(_) => {
                             let ([found, across], room) = drawn_beside([first, second], [&moving[a], &moving[b]]);
                             (found, Some(across), room)
@@ -508,15 +512,28 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
         // 3. The new edges, through their known points; the empty rings of met pairs have none.
         let mut empty: BTreeSet<EdgeId> = BTreeSet::new();
         // A crease planned as its image whose plan does not hold it is cut ([`crease_kind`]).
-        let is_image_crease =
-            |id: EdgeId| kinds.get(&id) == Some(&EdgeKind::Image) && is_crease_in(world.edge(id), &index, &moving);
+        let is_image_crease = |id: EdgeId| match kinds.get(&id) {
+            Some(EdgeKind::Image) => is_crease_in(world.edge(id), &index, &moving),
+            Some(EdgeKind::Bisector) => true,
+            _ => false,
+        };
+        // The points the ends of a curve between two images end at, which it is made to reach.
+        let mut ends_of: BTreeMap<EdgeId, Vec<Vec3>> = BTreeMap::new();
+        for (_, at) in &vertex_points_of {
+            for (edge, point) in at.ends_beside(&kinds, &steps, gaps) {
+                ends_of.entry(edge).or_default().push(point);
+            }
+        }
         let mut edge_plans = Trace::span(Span::SkinEdges, Module::Operations, || {
             let mut edge_plans = Vec::with_capacity(edge_ids.len());
             let mut cut = BTreeSet::new();
             for &id in &edge_ids {
                 let edge = world.edge(id);
-                let beside = places.get(&id).map_or(&[][..], Vec::as_slice);
-                let drawn = drawn_places.get(&id).map_or(&[][..], Vec::as_slice);
+                let known = KnownPoints {
+                    places: places.get(&id).map_or(&[][..], Vec::as_slice),
+                    drawn: drawn_places.get(&id).map_or(&[][..], Vec::as_slice),
+                    ends: ends_of.get(&id).map_or(&[][..], Vec::as_slice),
+                };
                 let lanes = lanes_around(world, edge, &index, gaps);
                 // The edge of a face of two edges that vanishes fails as that face: its faces across do not close the
                 // gap. A ring of a met pair fails as the pair, and is empty where the images of its faces do not meet
@@ -526,7 +543,7 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                     edge,
                     grown: grown.get(&id),
                 };
-                let planned = match edge_plan(along, &lanes, kinds[&id], &index, &face_plans, [beside, drawn], ring) {
+                let planned = match edge_plan(along, &lanes, kinds[&id], &index, &face_plans, known, ring) {
                     Ok(planned) => planned,
                     Err(_) if is_image_crease(id) => {
                         cut.insert(id);

@@ -546,7 +546,9 @@ pub(super) fn through(
             edges.each_ref().map(Vec::as_slice),
             |_, link| match link {
                 Link::Line(vertex, _) => links[&vertex],
-                Link::Skin(..) => unreachable!("a side up to the centres is closed by a line at each vertex"),
+                Link::Skin(..) | Link::Flap(..) => {
+                    unreachable!("a side up to the centres is closed by a line at each vertex")
+                }
             },
         );
     }

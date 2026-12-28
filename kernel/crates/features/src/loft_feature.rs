@@ -8,6 +8,7 @@
 //! first section and after its last ([`LoftPoints`]).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Plane, representative_from};
@@ -31,6 +32,7 @@ use crate::held_references::{feature_accessors, holds_references};
 use crate::plane_choice::PointChoice;
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, impossible};
+use crate::state::SketchEntry;
 use crate::tool::{
     EdgeNames, OnFaces, ProfileNames, ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles,
 };
@@ -756,7 +758,7 @@ impl LoftFeature {
         })?;
         let mut of_sketches: Vec<(usize, Section)> = Vec::new();
         for group in &chosen.sketches {
-            of_sketches.extend(sketch_sections(ctx, group)?);
+            of_sketches.extend(sketch_sections(group)?);
         }
         let count = of_sketches.len() + chains.len() + chosen.faces.len();
         if count + self.points.count() < MIN_SECTIONS || count == 0 {
@@ -1017,6 +1019,8 @@ enum SectionKind {
     Profile {
         /// The index of the sketch in the state.
         sketch: u32,
+        /// The sketch the profile is formed in ([`ProfileNames::entry`]).
+        entry: Arc<SketchEntry>,
         /// The profile.
         profile: SketchProfile,
     },
@@ -1025,6 +1029,8 @@ enum SectionKind {
     Chain {
         /// The index of the sketch in the state.
         sketch: u32,
+        /// The sketch the chain is formed in ([`ProfileNames::entry`]).
+        entry: Arc<SketchEntry>,
         /// The chain.
         chain: SketchContour,
         /// The plane the loft reads the chain over comes from its curves, not from the sketch: of a chain of a spatial
@@ -1177,6 +1183,7 @@ impl ContourPiece {
 /// |---|---|
 /// | regions that form one profile | that profile |
 /// | regions that form several profiles, which lie in one plane | none, a failure |
+/// | regions of several planes of a spatial sketch | a group per plane ([`resolve_profiles`]), each as above |
 /// | regions and curves | none, a failure |
 /// | curves of a planar sketch | per chain one, in the order of their first references: a closed chain as the profile of that one loop, an open one as its curves, on the plane of the sketch where it is the only chain, otherwise with the plane read from its curves |
 /// | curves of a spatial sketch | per chain one, in the same order, as its curves, with the plane read from them |
@@ -1189,8 +1196,8 @@ impl ContourPiece {
 ///
 /// # Cost
 /// The profile or the chains of the sketch, and O(chosen curves²) name comparisons to order the chains.
-fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(usize, Section)>, FeatureError> {
-    let entry = ctx.input().sketch_at(group.sketch);
+fn sketch_sections(group: &ProfileNames) -> Result<Vec<(usize, Section)>, FeatureError> {
+    let entry = &group.entry;
     let sketch = group.sketch;
     let not_connected = || {
         FeatureError::Parameter(ParameterError::SectionNotConnected {
@@ -1198,7 +1205,7 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
         })
     };
     let section = |kind: SectionKind, name: Name| -> Result<Section, FeatureError> {
-        let contour = sketch_contour(ctx, &kind)?;
+        let contour = sketch_contour(&kind)?;
         Ok(Section { kind, contour, name })
     };
     if !group.regions.is_empty() {
@@ -1210,7 +1217,11 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
             return Err(not_connected());
         }
         let profile = found.remove(0);
-        let kind = SectionKind::Profile { sketch, profile };
+        let kind = SectionKind::Profile {
+            sketch,
+            entry: Arc::clone(entry),
+            profile,
+        };
         return Ok(vec![(group.first, section(kind, entry.name.clone())?)]);
     }
     let mut chains: Vec<(usize, SketchContour)> = entry
@@ -1233,6 +1244,7 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
             let kind = if chain.ends.is_none() && !spatial {
                 SectionKind::Profile {
                     sketch,
+                    entry: Arc::clone(entry),
                     profile: SketchProfile {
                         loops: vec![SketchLoop {
                             segments: chain.segments,
@@ -1244,6 +1256,7 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
             } else {
                 SectionKind::Chain {
                     sketch,
+                    entry: Arc::clone(entry),
                     chain,
                     plane_of_curves: spatial || several,
                 }
@@ -1265,15 +1278,15 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
 ///
 /// # Cost
 /// O(segments), a curve transformed per segment.
-fn sketch_contour(ctx: &Regeneration<'_>, kind: &SectionKind) -> Result<Contour, FeatureError> {
-    let (sketch, segments, corners) = match kind {
-        SectionKind::Profile { sketch, profile } => (*sketch, &profile.loops[0].segments, &profile.loops[0].corners),
-        SectionKind::Chain { sketch, chain, .. } => (*sketch, &chain.segments, &chain.corners),
+fn sketch_contour(kind: &SectionKind) -> Result<Contour, FeatureError> {
+    let (entry, segments, corners) = match kind {
+        SectionKind::Profile { entry, profile, .. } => (entry, &profile.loops[0].segments, &profile.loops[0].corners),
+        SectionKind::Chain { entry, chain, .. } => (entry, &chain.segments, &chain.corners),
         SectionKind::Edges { .. } | SectionKind::Face { .. } => {
             panic!("the contour of a sketch is asked for a section of a sketch")
         }
     };
-    let entry = &ctx.input().sketch_at(sketch).sketch;
+    let entry = &entry.sketch;
     let to_world = entry.frame().to_world();
     // The piece of the entity `piece.entity` over its range, carried into space; the curve that of `own` where given,
     // the segment's own curve, otherwise that of the entity.
@@ -1376,16 +1389,17 @@ impl Placed {
                         ctx.operation(OperationKind::PlanarSheet, |world| world.copy_face_sheet(*id, body)),
                     )
                 }
-                SectionKind::Profile { sketch, profile } => {
-                    let frame = *ctx.input().sketch_at(*sketch).sketch.frame();
+                SectionKind::Profile { entry, profile, .. } => {
+                    let frame = *entry.sketch.frame();
                     LoftProfile::Sheet(profile_sheet(ctx, profile, &frame.to_world(), Plane::new(frame)))
                 }
                 SectionKind::Chain {
-                    sketch,
+                    entry,
                     chain,
                     plane_of_curves,
+                    ..
                 } => {
-                    let frame = *ctx.input().sketch_at(*sketch).sketch.frame();
+                    let frame = *entry.sketch.frame();
                     let contours = profile_contours(std::slice::from_ref(chain), &frame.to_world());
                     let profile = ctx
                         .operation(OperationKind::CurveProfile, |world| {

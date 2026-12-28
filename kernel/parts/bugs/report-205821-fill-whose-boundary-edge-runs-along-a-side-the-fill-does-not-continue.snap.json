@@ -153,7 +153,12 @@
   "counters": [
     {
       "feature": "SpatialSketch 1",
-      "counters": {}
+      "counters": {
+        "CurveEvaluations": 1238,
+        "NewtonSolves": 138,
+        "NewtonSteps": 180,
+        "Projections": 157
+      }
     },
     {
       "feature": "Sketch 1",
@@ -243,13 +248,14 @@
     {
       "feature": "SpatialSketch 4",
       "counters": {
-        "CurveEvaluations": 4790,
+        "CurveEvaluations": 5129,
         "Fits": 2,
         "LeafCopies": 5,
         "MatrixRounds": 1036,
-        "NewtonSolves": 12,
-        "NewtonSteps": 12,
-        "Projections": 6,
+        "NewtonSolves": 44,
+        "NewtonSteps": 113,
+        "Projections": 48,
+        "RootSteps": 4,
         "SurfaceEvaluations": 2635
       }
     },

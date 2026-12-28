@@ -10,23 +10,29 @@
   "counters": [
     {
       "feature": "SpatialSketch 1",
-      "counters": {}
+      "counters": {
+        "CurveEvaluations": 1238,
+        "NewtonSolves": 138,
+        "NewtonSteps": 180,
+        "Projections": 157
+      }
     },
     {
       "feature": "Sketch 1",
       "counters": {
         "GaussNewtonSteps": 1,
-        "LeafCopies": 2
+        "LeafCopies": 3,
+        "MatrixRounds": 7
       }
     },
     {
       "feature": "Sweep 1",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 36,
+        "CurveEvaluations": 43,
         "CurveSurfaceIntersections": 1,
         "Projections": 1,
-        "QuadratureIntervals": 14,
+        "QuadratureIntervals": 12,
         "RootSteps": 2
       }
     }

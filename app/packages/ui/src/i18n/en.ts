@@ -826,6 +826,10 @@ export const en = {
   'toolBody.regionsSection': 'Profile',
   'toolBody.regions': 'Regions',
   'toolBody.regionsHint': 'Pick regions of a sketch.',
+  'toolBody.gap.notClosed': 'The curves of {sketch} close no contour, so they enclose no region.',
+  'toolBody.gap.notFlat':
+    'A closed contour of {sketch} is not flat, so it encloses no region: its curves lie up to {distance} mm off a plane.',
+  'toolBody.gap.failed': 'Regions of {sketch} cannot be formed: {error}',
   'toolBody.contours': 'Regions and curves',
   'toolBody.contoursHint': 'Pick regions or curves of a sketch. A region gives its outline, curves that meet a chain.',
   'toolBody.result': 'Builds',
@@ -2094,7 +2098,7 @@ export const en = {
   'error.Parameter.ProfileIsPath':
     'The boundary of {o0} is also the sweep path. Select the region you want to carry along that path.',
   'error.Parameter.ProfileInSpace':
-    'The curves of the 3D sketch {objects} give no profile for an extrusion or a revolution. Choose regions or curves of a 2D sketch.',
+    'The curves of the 3D sketch {objects} give no profile for an extrusion or a revolution. Choose regions, or curves of a 2D sketch.',
   'error.Parameter.EndTrimsSurface':
     'A surface cannot end at this face or body yet: it would have to be cut there. Give a length, or end it at a ' +
     'vertex or a plane parallel to the sketch.',
@@ -2297,6 +2301,8 @@ export const en = {
     'Where the hole at {o0} starts is unclear: its axis grazes {o1} or runs through one of its edges. Move the point.',
   'error.Reference.WrongKind': 'A reference names the wrong kind of object.',
   'error.Reference.Lost': 'A reference is lost: its object no longer exists. Choose it again.',
+  'error.Reference.NotFlat':
+    'The contour of the chosen region is no longer flat: its curves lie up to {n0} mm off a plane. Make it flat again or choose another region.',
   'error.Reference.NotInInput':
     'The chosen object is not in the model this feature builds on: the feature itself or a later one creates it. ' +
     'Choose an object that exists before the feature.',
@@ -2588,6 +2594,8 @@ export const en = {
   'error.Operation.Thicken.OverlapsAtRim':
     'At {o0} an edge meets the boundary of the surface. The offset faces beside it overlap there in a way that cannot be built yet.',
   'error.Operation.Thicken.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
+  'error.Operation.Thicken.FacesPart':
+    'The wall cannot be closed at {o0}: at the marked place the faces beside it turn by {a0}° against each other, and at this thickness their offsets no longer meet. Reduce the thickness, change the side, or round the edge.',
   'error.Operation.Thicken.Steps':
     'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
   'error.Operation.Thicken.LayersCross':
@@ -2797,6 +2805,8 @@ export const en = {
     'The intersection of {o0} and {o1} failed. Where they run closely along each other, put one onto the other or move them apart.',
   'error.Sketch.Crowded': 'End and intersection points of {objects} lie too close together.',
   'error.Sketch.BelowMinimumSize': 'A piece of the boundary of {objects} is shorter than the minimum size.',
+  'error.Sketch.NotInOnePlane':
+    'The profile must lie in one plane, that of the first region chosen. {objects} lies outside it.',
   'error.Sketch.PlanarOnly': 'This exists only in a planar sketch, not in a 3D sketch or a Surface Sketch.',
   'error.Sketch.Origin': 'The origin of the sketch cannot be deleted or moved.',
   'error.Sketch.Derived': '{o0} is taken from the model and follows it; change it through what it is taken from.',

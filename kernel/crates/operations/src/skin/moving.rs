@@ -2,7 +2,7 @@
 //! sought on, by its base surface and its distance alone.
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{AtDistance, LiftedCurve};
+use pm_geometric_algorithms::{AtDistance, BisectorCurve, LiftedCurve};
 use pm_geometry::{Carrier, Curve, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval};
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, larger_exact};
 use pm_oriented_geometry::prelude::*;
@@ -299,6 +299,16 @@ impl Moving {
             },
             lift: self.signed,
         }
+    }
+
+    /// The curve between the images of one edge under the faces of `pair`, whose curves in the parameter planes of the
+    /// two faces are `pcurves` ([`BisectorCurve`]).
+    ///
+    /// # Preconditions
+    /// Both faces are offset on their own surfaces by one distance
+    /// ([`EdgeKind::Bisector`](super::kind::EdgeKind::Bisector)).
+    pub(super) fn bisector<'m>(pair: [&'m Moving; 2], pcurves: [&PCurve; 2]) -> BisectorCurve<'m> {
+        BisectorCurve::between([pair[0].lifted(pcurves[0]), pair[1].lifted(pcurves[1])])
     }
 
     /// How the image moves the point of the face at `uv`: from it to its image. For an offset on the surface of the

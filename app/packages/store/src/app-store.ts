@@ -1654,7 +1654,8 @@ export function createApp(dependencies: AppDependencies): App {
   /**
    * Closes the open sketch with `finishSketch` and selects the profile of the sketch as a whole as the main view shows
    * it, so that the next feature takes it as its profile, as a closed sketch stays selected in common modellers. The
-   * sketch's view comes with the reply, before the model is shown.
+   * sketch's view comes with the reply, before the model is shown. A 3D sketch selects nothing: its curves may be a path
+   * as well as a profile, and a path that crosses itself encloses a region that nobody drew as one.
    */
   const finishSketch = async () => {
     const { mode } = store.getState();
@@ -1663,7 +1664,8 @@ export function createApp(dependencies: AppDependencies): App {
       return;
     }
     toModel();
-    if (feature !== null) {
+    const closed = store.getState().part?.features.find(({ name }) => name === feature);
+    if (feature !== null && closed?.spec.type !== 'spatialSketch') {
       store.setState((state) => ({ selection: sketchProfile(state.views.Main, feature) }));
     }
   };

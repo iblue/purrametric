@@ -748,7 +748,14 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     middle: EDGE_MIDDLE,
   };
   const frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
-  const region = { name: 6, positions: empty, triangles: new Uint32Array(0), inSketchProfile: true, laid: null };
+  const region = {
+    name: 6,
+    positions: empty,
+    triangles: new Uint32Array(0),
+    inSketchProfile: true,
+    startsReversed: false,
+    laid: null,
+  };
   const main = composeView(EMPTY_VIEW, {
     kind: 'Main',
     reset: true,
@@ -762,6 +769,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     sketches: [
       {
         feature: 20,
+        regionGaps: [],
         pieces: [{ name: LINE_PIECE, entity: 7, polyline: empty, middle: PIECE_MIDDLE }],
         frame,
         points: [],

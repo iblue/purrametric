@@ -187,7 +187,7 @@ impl RevolveFeature {
         let targets = self.result.resolve_scope(ctx, self.first_scope())?;
         let axis = self.resolve_axis(ctx)?;
         let (start, angle) = self.angles()?;
-        let entry = ctx.input().sketch_at(profile.sketch);
+        let entry = &*profile.entry;
         let frame = *entry.sketch.frame();
         let turn = Transform::from_rotation_about(axis.origin(), axis.direction(), start);
         let place = frame.to_world().then(&turn);
@@ -257,7 +257,7 @@ impl RevolveFeature {
     pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
         let profile = self.resolve_profile(ctx)?;
         let axis = self.resolve_axis(ctx)?;
-        let frame = *ctx.input().sketch_at(profile.sketch).sketch.frame();
+        let frame = *profile.entry.sketch.frame();
         let middle = profile_center(ctx.input(), &frame, &profile.all());
         let (t, _) = Curve::Line(axis).project(middle, f64::NEG_INFINITY, f64::INFINITY);
         let center = axis.eval(t);

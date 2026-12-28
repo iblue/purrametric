@@ -147,6 +147,7 @@ Solids cut first, then each sheet on its own. A sheet whose boundary lies in the
 | Sweep and Extrude of curves without a sketch plane (`course_plane`, `ExtrudeFeature`) | the plane of the profile, a straight profile asked again with the plane the course picks | `ProfileInNoPlane` |
 | Loft, a section of Edges (`read_curves`) | the plane it is read over; straight sections take theirs from the course | read over the best-fit plane (`CurveFit`), as a section in no plane, which for curves in a plane is that plane within their tolerance |
 | plane of one curve (`Curve::plane`): frames of sweeps, drafts, the SubD Sweep, the carriage of chains | a NURBS curve against the plane through its control points, over its knots | in space: the general way of a curve in space, or the failure of the caller that needs a plane (a draft) |
+| regions of a 3D sketch (`pm-sketch`, `flat.rs`, [spatial-regions.md](spatial-regions.md)) | the contours of one plane, each part against the plane they come nearest to as a whole, so that no order of the curves decides | no regions: `RegionGap::NotFlat` with the distance |
 | the plane a fitted sweep stays in (`SweepMotion::fit_plane`) | the spine and every piece of the rail against the plane of the motion | the motion is fitted without the plane |
 | the exact image of a curve in the parameters of a plane (`GeometricAlgorithmsCurve::in_plane`, `on_plane`) | a line and a NURBS curve over the range, a circle and an ellipse over their whole turn, which the image keeps a conic, against the linear resolution; the bound is the move of the image | no exact image: the caller fits one (`pcurve_on`) |
 
@@ -158,7 +159,8 @@ Solids cut first, then each sheet on its own. A sheet whose boundary lies in the
 |---|---|---|
 | **Profile** | | |
 | regions and entities of a planar sketch | as today | `Sketch::contours`, the plane of the sketch |
-| entities of a spatial sketch in a plane, open or closed chains | one sheet per chain; today refused | `Sketch::contours`; was `ProfileInSpace`, which a solid or a wall of a spatial sketch keeps |
+| regions of a spatial sketch, with entities in their plane | as those of a planar sketch in that plane | `SketchEntry::in_plane_of`, [spatial-regions.md](spatial-regions.md) |
+| entities of a spatial sketch in a plane, open or closed chains | one sheet per chain; today refused | `Sketch::contours`; was `ProfileInSpace`, which a wall of entities of a spatial sketch keeps |
 | one or several chains of Edges, open or closed | one sheet per chain; the Edges stay as they are | `World::edge_chains`, `OperationsWorld::edge_profile` |
 | Edges of which more than two meet at a Vertex | fails | `ProfileBranches` |
 | a construction curve of one or several pieces | one sheet per curve | `State::curve_pieces`, `OperationsWorld::curve_profile` |
@@ -1015,6 +1017,7 @@ An edge that has to go beyond its old end at its vertex (the boundary edges at t
 |---|---|
 | the image of the Edge reaches the offset beyond from there | the nearest place it reaches it |
 | it reaches it only beyond the end of the Edge, and the Curve of the Lane was fitted over the Edge in the parameter plane and leaves the Edge there | none, `EdgeLost`: a fitted Curve says nothing beyond its ends |
+| the same, and the Curve of the Edge ends with its data (a branch of an intersection) | on the image along the Curves of the Lanes: there is no Edge to leave, and the Curves of the Lanes on the new Surfaces must lie on each other within the tolerance, else `EdgeLost` |
 | lies on the kept side, and the Curve ends with its data (the Edge of an intersection, cut at the Vertex) | the Curve grows along the intersection of the Surfaces of its two Faces, as in [extending](nurbs-extension.md), until its image reaches the offset beyond; both ends grow into one Curve |
 | lies on the side that is cut off, and the Edge starts tangentially to the offset beyond (a straight rim that runs into the foot of a round wall) | the first place on the Edge itself, walking from the Vertex to its other end |
 | none of these gives a place | `VertexSplits` |
@@ -1059,7 +1062,7 @@ Where the free rim meets a circular round whose offset shrinks to a Point, [the 
 | boundary edge | one side face between its two images |
 | vertex of the boundary | an edge between its two images: the segment between them. It lies on both adjacent side faces, otherwise the thicken fails (`SidesDoNotClose`) |
 | vertex of the boundary at a sharp edge | the wall over the edge ends in the plane across it, with what [the end of a sharp Edge](edge-ends.md#the-wall-between-the-offsets) puts there |
-| edge in the interior, vertex in the interior | nothing of their own: they occur in both skins |
+| edge in the interior, vertex in the interior | nothing of their own: they occur in both skins; an Edge between nearly tangent Faces by the [table of its Curves](nearly-tangent-edges.md) |
 
 When a Vertex on the sheet boundary cannot close, a free rim can already have collapsed. At a known corner, take the parameter of its meeting on the free Edge only if the image reaches that Point within the two tolerances. The other end must have one common image at the original parameter. A reversed or unresolved interval in Curve order then identifies the lost Edge, even if a different corner has no meeting. If several such Edges collapse at this Vertex, report the lowest Edge ID. Without this evidence retain the failure at the Vertex. The extra pass visits the Lanes of a failed open fan and needs no additional storage.
 
@@ -1133,7 +1136,7 @@ The side face of a boundary edge is the first candidate on which the two images 
 
 If the images lie on a candidate but the segment at a vertex lies on none, that is `SidesDoNotClose` with the vertex; if no candidate carries the images, or the boundary edge starts and ends at the same vertex, `SideFails` with the edge. The errors of a skin come as those of the thicken. The side faces that lie next to each other on one surface are merged by the feature after the operation (`merge_faces_along` along the segments at the vertices).
 
-**Status Thicken:** built. The feature `ThickenFeature` (token `Thicken`) holds the references of the sheets, the thickness (> 0) and the side (`ThickenSide::Front`, `Behind`, `Both`); in the protocol `FeatureSpec::Thicken { bodies, thickness, side }`, in the file `thicken`. The solid carries the name of its sheet; the faces on a new skin are called `Front(source)` and `Back(source)`, the side faces `Side(boundary edge)`. Errors: `Parameter.LengthNotPositive`, `Parameter.NotSheet` and `Operation.Thicken.{SurfaceEnds, Collapses, VertexSplits, OverlapsAtRim, EdgeLost, SidesDoNotClose, SideFails}`. The page is only on the tab "Surfaces": a field for the surface bodies (each selected via a face), the thickness and the side. Part tests under `kernel/parts/thicken/`: the four walls of an open box by 2 in front (1360 mm³), behind (1040 mm³) and on both sides (2400 mm³), ten faces each, and by 6 behind (`Collapses`). The tests of the operation recompute the two walls at a right angle from the observation below (3870, 3330 and 7200 mm³, eight faces), a tube, a disc and a piece of a sphere.
+**Status Thicken:** built. The feature `ThickenFeature` (token `Thicken`) holds the references of the sheets, the thickness (> 0) and the side (`ThickenSide::Front`, `Behind`, `Both`); in the protocol `FeatureSpec::Thicken { bodies, thickness, side }`, in the file `thicken`. The solid carries the name of its sheet; the faces on a new skin are called `Front(source)` and `Back(source)`, the side faces `Side(boundary edge)`. Errors: `Parameter.LengthNotPositive`, `Parameter.NotSheet` and `Operation.Thicken.{SurfaceEnds, Collapses, VertexSplits, OverlapsAtRim, FacesPart, SidesDoNotClose, SideFails}`; `FacesPart` carries the angle between the Faces, and it and the errors that name a Vertex carry their place, which the view marks. The page is only on the tab "Surfaces": a field for the surface bodies (each selected via a face), the thickness and the side. Part tests under `kernel/parts/thicken/`: the four walls of an open box by 2 in front (1360 mm³), behind (1040 mm³) and on both sides (2400 mm³), ten faces each, and by 6 behind (`Collapses`). The tests of the operation recompute the two walls at a right angle from the observation below (3870, 3330 and 7200 mm³, eight faces), a tube, a disc and a piece of a sphere.
 
 **Not built:** the ends of folds in the [limits of the rule](edge-ends.md#limits), the offset of a whole solid (shell) and uniting the thicken with existing solids (the Boolean exists for that).
 

@@ -8,6 +8,7 @@ import type {
   FeatureParameter,
   NameId,
   ProfileResult,
+  RegionGapView,
   Revived,
   ThinWallSpec,
   ToolOperation,
@@ -23,8 +24,9 @@ import {
   viewObjects,
 } from '@purrametric/store';
 
-import { useUiContext } from '../context';
-import type { MessageKey } from '../i18n/i18n';
+import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
+import { errorMessage } from '../i18n/errors';
+import { type MessageKey, messageText } from '../i18n/i18n';
 import type { UiState } from '../ui-store';
 import {
   ChoiceField,
@@ -521,8 +523,61 @@ export function ProfileSection<S extends ProfileSpec>({
     <Section title={title} icon="sketch">
       <IconSelectField label="toolBody.result" value={spec.result.type} options={options} change={changeKind} />
       <SelectionBox field={fields[spec.result.type]} spec={spec} change={change} />
+      {spec.profile.length === 0 && <RegionGaps />}
     </Section>
   );
+}
+
+/** Why curves of a 3D sketch bound no regions, with the sketch. */
+interface SketchGap {
+  readonly sketch: NameId;
+  readonly gap: Revived<RegionGapView>;
+}
+
+/**
+ * Why the 3D sketches a new feature could take regions of have none where the user may expect some: every contour that
+ * is closed but not flat, or whose regions cannot be formed; and that a sketch closes no contour only where no sketch
+ * has a region to pick, since most curves in space are drawn to be a path.
+ *
+ * # Preconditions
+ * None.
+ */
+export function gapsToTell(sketches: AppState['views']['Main']['sketches']): readonly SketchGap[] {
+  const none = sketches.every((sketch) => sketch.regions.length === 0);
+  return sketches.flatMap(({ feature, regionGaps }) =>
+    regionGaps.filter((gap) => gap.type !== 'notClosed' || none).map((gap) => ({ sketch: feature, gap })),
+  );
+}
+
+/** The gaps in the regions of the 3D sketches (see `gapsToTell`), a note per gap. */
+function RegionGaps() {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const locale = useUi((state) => state.locale);
+  const sketches = useAppState((state) => inputView(state).sketches);
+  return gapsToTell(sketches).map(({ sketch, gap }) => {
+    const of = { sketch: nameLabel(sketch) };
+    const text = ((): string => {
+      switch (gap.type) {
+        case 'notClosed':
+          return t('toolBody.gap.notClosed', of);
+        case 'notFlat':
+          return t('toolBody.gap.notFlat', { ...of, distance: gap.deviation });
+        case 'failed':
+          return t('toolBody.gap.failed', {
+            ...of,
+            error: messageText(errorMessage(locale, gap.error, nameLabel)),
+          });
+      }
+    })();
+    // The gaps of one sketch differ in their entities, except that a sketch that closes nothing has a single gap.
+    const entities = gap.type === 'notClosed' ? [] : gap.entities;
+    return (
+      <div key={[sketch, gap.type, ...entities].join(' ')} className="pm-note">
+        {text}
+      </div>
+    );
+  });
 }
 
 /** Properties of the section of a wall. */

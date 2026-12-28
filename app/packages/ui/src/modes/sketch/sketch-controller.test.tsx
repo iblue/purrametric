@@ -315,6 +315,7 @@ async function withTwoPoints() {
           curves: [{ entity: AXIS, curve: 'line', polylines: [], middle: null }],
           regions: [],
           points: [],
+          regionGaps: [],
           pieces: [],
         },
       ],

@@ -12,7 +12,7 @@ use crate::appearance::{FaceLookView, LookView};
 use crate::envelope::{F32Buffer, U32Buffer};
 use crate::feature::Thread;
 use crate::name::NameId;
-use crate::sketch::{FrameView, RegionView};
+use crate::sketch::{FrameView, RegionGapView, RegionView};
 
 /// Which view a [`ModelView`] updates. The UI keeps one set of meshes per kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -242,6 +242,8 @@ pub struct SketchDisplay {
     pub curves: Vec<SketchCurveView>,
     /// The regions, in world coordinates.
     pub regions: Vec<RegionView>,
+    /// Why curves of a 3D sketch bound no regions, for the feature that asks for some; empty for every other sketch.
+    pub region_gaps: Vec<RegionGapView>,
     /// The points, also of construction geometry, which other features may pass through.
     pub points: Vec<SketchDisplayPoint>,
     /// The pieces of the curves between the points of the sketch on them, by entity and along it; none of a curve

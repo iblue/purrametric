@@ -16,7 +16,7 @@ import type {
   OfTwo,
   Revived,
 } from '@purrametric/protocol';
-import { type AppState, surfaceSketchOfRegion } from '@purrametric/store';
+import { type AppState, inputView, sketchOfRegion, startsReversed, surfaceSketchOfRegion } from '@purrametric/store';
 import type { ReactNode } from 'react';
 
 import { command, inModel, key } from '../commands/command';
@@ -448,22 +448,49 @@ export function onFaces(spec: ExtrudeSpec, state: AppState): ExtrudeSpec {
   };
 }
 
-/** The field `field` of the profile, which makes an extrusion of the regions of a Surface Sketch one (see `onFaces`). */
-function onFacesAfterPick(field: SelectionField<'extrude'>): SelectionField<'extrude'> {
+/**
+ * The parameters `next` after the profile of `spec` changed, so that the extrusion goes to the same side as before of
+ * where one of its profile starts (`startsReversed`). The first region of the profile gives the normal: that of a 3D
+ * sketch has one that serves its name, not the user, and the kernel says whether a feature made of it starts out
+ * reversed. The sense is stored with the profile alone, so that nothing turns over later, when the contour tilts.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(profile · regions of the view's sketches).
+ */
+export function turnedWithProfile(spec: ExtrudeSpec, next: ExtrudeSpec, state: AppState): ExtrudeSpec {
+  const view = inputView(state);
+  const reversed = ({ profile }: ExtrudeSpec): boolean => {
+    const first = profile.find((name) => sketchOfRegion(view, name) !== null);
+    return first !== undefined && startsReversed(view, first);
+  };
+  return reversed(spec) === reversed(next) ? next : { ...next, flip: !next.flip };
+}
+
+/**
+ * The field `field` of the profile, which makes an extrusion of the regions of a Surface Sketch one (see `onFaces`) and
+ * keeps the side it goes to (see `turnedWithProfile`).
+ */
+function followingPick(field: SelectionField<'extrude'>): SelectionField<'extrude'> {
   return {
     ...field,
     pick(spec, hit, state) {
       const next = field.pick(spec, hit, state);
-      return next !== null && onSurfaceSketch(next, state) ? onFaces(next, state) : next;
+      if (next === null) {
+        return null;
+      }
+      return turnedWithProfile(spec, onSurfaceSketch(next, state) ? onFaces(next, state) : next, state);
     },
   };
 }
 
-/** The fields of the profile of solids, of walls and of sheets (see `onFacesAfterPick`). */
+/** The fields of the profile of solids, of walls and of sheets (see `followingPick`). */
 const PROFILE_FIELDS = {
-  solid: onFacesAfterPick(PROFILE.solid),
-  thin: onFacesAfterPick(PROFILE.thin),
-  surface: onFacesAfterPick(PROFILE.surface),
+  solid: followingPick(PROFILE.solid),
+  thin: followingPick(PROFILE.thin),
+  surface: followingPick(PROFILE.surface),
 };
 
 const SCOPE: SelectionField<'extrude'> = scopeField<ExtrudeSpec>();
@@ -634,7 +661,8 @@ function complete(spec: ExtrudeSpec): boolean {
 /**
  * The parameters of a new extrusion that builds `kind`: what the selection holds for its profile (see
  * `selectedProfile`), from the plane of the sketch, one side blind by the default length without a draft, and sheets,
- * or solids added to every body of the part, or a new body if it has none (see `newResult`).
+ * or solids added to every body of the part, or a new body if it has none (see `newResult`), to the side the kernel says
+ * for its first region (see `turnedWithProfile`).
  *
  * # Preconditions
  * None.
@@ -651,7 +679,8 @@ export function newExtrude(state: AppState, kind: ResultKind): ExtrudeSpec {
     secondDraft: null,
     direction: null,
   };
-  return onSurfaceSketch(spec, state) ? onFaces(spec, state) : spec;
+  const placed = onSurfaceSketch(spec, state) ? onFaces(spec, state) : spec;
+  return turnedWithProfile({ ...spec, profile: [] }, placed, state);
 }
 
 /**
@@ -875,6 +904,7 @@ function ExtrudePage({ spec, awaiting, failure, change }: FeaturePageProps<'extr
     <>
       <ProfileSection
         {...props}
+        change={(next) => change(turnedWithProfile(spec, next, app.store.getState()))}
         fields={PROFILE_FIELDS}
         changeKind={(result) => {
           // An end up to a body that the draft still awaits is no end of a sheet either.

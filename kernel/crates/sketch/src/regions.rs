@@ -57,7 +57,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     CONTAINMENT_PROBE_DEPTH, DistanceCheck, PlanarLoop, Polygon, RAY_OVERSHOOT_FACTOR, Triangulation,
 };
-use pm_geometry::CurveEval;
+use pm_geometry::{CurveEval, Frame};
 use pm_naming::{Bound, Evidence, Link, LinkKind, Name, RegionSide, SplitGroup, Token};
 use pm_numerics::{
     Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, compare_exact, larger_exact, part_bound,
@@ -109,10 +109,11 @@ impl Area {
     }
 }
 
-/// A region of a planar sketch: a connected area bounded by its entities.
+/// A region of a sketch: a connected area bounded by its entities, in the plane of the sketch or, in a spatial sketch,
+/// in that of a flat contour ([`Region::plane`]).
 ///
-/// Invariant: `loops[0]` is the outer contour, counterclockwise seen from +z; the further loops are the holes,
-/// clockwise; every loop has the area to its left. `bounds` is sorted like `Evidence::Bounded`. Established by
+/// Invariant: `loops[0]` is the outer contour, counterclockwise seen from +z of `plane`; the further loops are the
+/// holes, clockwise; every loop has the area to its left. `bounds` is sorted like `Evidence::Bounded`. Established by
 /// [`Sketch::regions`].
 #[derive(Clone, Debug)]
 pub struct Region {
@@ -121,18 +122,22 @@ pub struct Region {
     /// The bounding entities with the side the region lies on, those of the holes included; sorted by entity, then
     /// side.
     pub bounds: Vec<Bound>,
-    /// The boundary: the outer contour, then the holes. One segment per edge of the graph, also where an entity runs
-    /// on at a node.
+    /// The boundary in the coordinates of `plane`: the outer contour, then the holes. One segment per edge of the graph,
+    /// also where an entity runs on at a node.
     pub loops: Vec<SketchLoop>,
-    /// The box of the outer contour, in the coordinates of the sketch.
+    /// The box of the outer contour, in the coordinates of `plane`.
     pub bounding_box: Box3,
     /// The number of connected components of the sketch whose areas surround this region's component (step 10): 0 for
     /// a region of an outermost contour, 1 for one in a hole of such a region, and so on.
     pub nesting: usize,
+    /// The plane the loops lie in, in the coordinates of the sketch, right-handed, its z the side the region is seen
+    /// from: the plane z = 0 of a planar sketch as it is; of a spatial sketch the plane of the contour, from the side
+    /// the contour gives it ([`crate::flat`]).
+    pub plane: Frame,
 }
 
 impl Region {
-    /// The triangulation of the region in the sketch's coordinates: its loops as polygons sampled within `chord` and
+    /// The triangulation of the region in the coordinates of [`Region::plane`], those of the sketch for a planar one: its loops as polygons sampled within `chord` and
     /// `angle` ([`SketchLoop::polygon`]), triangulated with the loops as boundary. Where two curves lie closer to each
     /// other than the chord, the polygons may cross: the loops are then sampled at half the chord, and so on, down to
     /// the linear resolution, within which the loops of a region touch only at nodes. Returns the points (z = 0) and
@@ -168,7 +173,7 @@ impl Region {
         (points, triangles)
     }
 
-    /// Whether the point `p` of the plane of the sketch lies inside the region: inside its outer contour and outside
+    /// Whether the point `p` of the plane of the region, in the coordinates of that plane, lies inside the region: inside its outer contour and outside
     /// its holes, by the rays of step 9 against every loop. Empty where a ray does not decide (it meets a node, touches
     /// or runs along an edge, or `p` lies within the linear resolution of a loop).
     ///
@@ -298,11 +303,12 @@ struct Cycle {
 
 impl Sketch {
     /// The regions of the solved sketch (see the module), sorted by name. Point entities and construction geometry
-    /// bound nothing, and a spatial sketch bounds no regions at all.
+    /// bound nothing. In a spatial sketch every flat closed contour bounds regions in its plane ([`crate::flat`]); why
+    /// others bound none tells [`Sketch::regions_with_gaps`].
     ///
     /// # Errors
-    /// [`SketchError::Degenerate`] for an entity without a valid curve at its solved position;
-    /// [`SketchError::IntersectionFailed`] if an intersection fails, or two curves run so closely along each other that
+    /// None for a spatial sketch. For a planar one [`SketchError::Degenerate`] for an entity without a valid curve at
+    /// its solved position; [`SketchError::IntersectionFailed`] if an intersection fails, or two curves run so closely along each other that
     /// the areas beside them cannot be told (steps 6 to 8 of the module), with the names of the two;
     /// [`SketchError::OverlapsItself`] for a curve that lies on itself; [`SketchError::Crowded`] for chains of close
     /// points.
@@ -312,7 +318,10 @@ impl Sketch {
     pub fn regions(&self) -> Result<Vec<Region>, SketchError> {
         match self.space() {
             SketchSpace::Planar => {}
-            SketchSpace::Spatial => return Ok(Vec::new()),
+            SketchSpace::Spatial => return Ok(self.regions_with_gaps()?.regions),
+        }
+        if let Some(regions) = self.laid_regions() {
+            return Ok(regions.to_vec());
         }
         let arrangement = self.arrangement()?.without_bridges();
         Ok(self.named(areas(&arrangement)?))
@@ -330,6 +339,7 @@ impl Sketch {
                 loops: area.loops,
                 bounding_box: area.bounding_box,
                 nesting: area.nesting,
+                plane: Frame::WORLD,
             })
             .collect();
         named.sort_by(|a, b| a.name.cmp(&b.name));

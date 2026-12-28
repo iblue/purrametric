@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::envelope::{F32Buffer, U32Buffer};
+use crate::error::ErrorView;
 use crate::feature::InstanceIndex;
 use crate::measure::ContinuityLevel;
 use crate::name::NameId;
@@ -1728,10 +1729,38 @@ pub struct RegionView {
     /// Whether the region belongs to the profile of the sketch as a whole, which a feature takes when no region is
     /// chosen: by the even-odd rule, a contour inside another one is a hole of it, and one inside that hole is solid.
     pub in_sketch_profile: bool,
+    /// In a model view, whether a feature that goes along the normal of the region is made reversed (`flip`) when it is
+    /// made of this region, so that it goes the way a user expects: only for a region of a 3D sketch, whose normal its
+    /// contour gives and no one chose, and which then goes up, or for an upright region to the side a sketch on the
+    /// nearest base plane faces. It counts once, when the feature is made. False in a sketch view.
+    pub starts_reversed: bool,
     /// For a region of an open Surface Sketch, where its corners lie on the Faces laid into the flat
     /// ([`LaidFacesView`]), so that it is drawn on their triangles wherever the view shows them: on the Faces, in the
     /// flat and on the way between; `positions` are then its points in the flat, on the main turn. None otherwise.
     pub laid: Option<LaidRegionView>,
+}
+
+/// Why curves of a 3D sketch bound no regions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum RegionGapView {
+    /// No curves of the sketch close a contour.
+    NotClosed,
+    /// Curves close contours that lie in no plane.
+    NotFlat {
+        /// The curves.
+        entities: Vec<NameId>,
+        /// How far they leave the plane they come nearest to, in mm.
+        deviation: f64,
+    },
+    /// The regions of these curves cannot be formed.
+    Failed {
+        /// The curves.
+        entities: Vec<NameId>,
+        /// Why.
+        error: ErrorView,
+    },
 }
 
 /// Where the corners of a region of an open Surface Sketch lie on its Faces laid into the flat: each in a triangle of

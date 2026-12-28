@@ -126,6 +126,12 @@ pub enum ReferenceError {
     WrongKind,
     /// No object corresponds to the reference (when making one: no object has this name).
     Lost,
+    /// The reference is to a region of a spatial sketch whose bounding entities are all there, but lie in no plane any
+    /// more, so that they bound no region.
+    NotFlat {
+        /// How far they leave the plane they come nearest to, in mm.
+        deviation: f64,
+    },
     /// At least one object cannot be assigned reliably. All hits and all unclear candidates, by name.
     Unclear(Vec<Name>),
     /// One object was needed, but the hits have different geometry. The hits, by name.
@@ -159,7 +165,8 @@ pub trait FeaturesReference {
     /// without matching, the object itself is the result without relating the other candidates.
     ///
     /// # Errors
-    /// [`ReferenceError::Unclear`] with all hits and unclear candidates; [`ReferenceError::Lost`] without a hit;
+    /// [`ReferenceError::Unclear`] with all hits and unclear candidates; [`ReferenceError::Lost`] without a hit,
+    /// [`ReferenceError::NotFlat`] where that is because the contour of a region left its plane;
     /// [`ReferenceError::NotSingle`] for [`Need::One`] with hits of different geometry.
     ///
     /// # Cost
@@ -245,7 +252,10 @@ impl FeaturesReference for Reference {
             return Err(ReferenceError::Unclear(candidates));
         }
         if hits.is_empty() {
-            return Err(ReferenceError::Lost);
+            return Err(match state.off_plane(self.name()) {
+                Some(deviation) => ReferenceError::NotFlat { deviation },
+                None => ReferenceError::Lost,
+            });
         }
         hits.sort_by(|a, b| a.0.cmp(&b.0));
         let located: Vec<Located> = hits.iter().map(|(_, l, _)| *l).collect();

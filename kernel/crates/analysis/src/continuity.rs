@@ -355,18 +355,49 @@ fn missed(samples: &[ContinuitySample], required: Continuity, lever: f64, tol: f
         .collect()
 }
 
-/// See [`crate::AnalysisEdgeRef::missed_continuity`].
-pub(crate) fn missed_continuity(edge: EdgeRef<'_>, required: Continuity, segments: usize) -> Vec<MissedOrder> {
+/// The two lanes of `edge` with the samples between their faces for the orders up to `up_to`, at `segments` + 1 places
+/// at equal steps of its parameter, its ends among them. None for an edge without exactly two lanes.
+fn samples_up_to(
+    edge: EdgeRef<'_>,
+    segments: usize,
+    up_to: Continuity,
+) -> Option<([LaneRef<'_>; 2], Vec<ContinuitySample>)> {
     assert!(segments >= 1, "an edge is sampled in at least one segment");
     let mut lanes = edge.lanes();
     let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+        return None;
+    };
+    let samples = (0..=segments)
+        .map(|k| measure(edge, [a, b], place(edge, segments, k), up_to))
+        .collect();
+    Some(([a, b], samples))
+}
+
+/// See [`crate::AnalysisEdgeRef::missed_continuity`].
+pub(crate) fn missed_continuity(edge: EdgeRef<'_>, required: Continuity, segments: usize) -> Vec<MissedOrder> {
+    let Some(([a, b], samples)) = samples_up_to(edge, segments, required) else {
         return Vec::new();
     };
     let lever = a.face().space_box().union(&b.face().space_box()).diagonal();
-    let samples: Vec<ContinuitySample> = (0..=segments)
-        .map(|k| measure(edge, [a, b], place(edge, segments, k), required))
-        .collect();
     missed(&samples, required, lever, edge.tolerance())
+}
+
+/// See [`crate::AnalysisEdgeRef::sharpest_place`].
+pub(crate) fn sharpest_place(edge: EdgeRef<'_>, segments: usize) -> Option<(f64, f64)> {
+    let (_, samples) = samples_up_to(edge, segments, Continuity::G1)?;
+    samples
+        .iter()
+        .map(|sample| (sample.t, sample.angle))
+        .reduce(|sharpest, next| {
+            match compare_exact(
+                next.1,
+                sharpest.1,
+                "angles at the places of one edge, the largest is told; the first of equal ones",
+            ) {
+                Ordering::Greater => next,
+                Ordering::Less | Ordering::Equal => sharpest,
+            }
+        })
 }
 
 /// The continuity of one edge: see [`crate::AnalysisWorld::continuity`].
