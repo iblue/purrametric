@@ -4,9 +4,12 @@
 use pm_geometric_algorithms::SearchRegion;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, covers_period, periods_from};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2, larger_exact, part_bound};
+use pm_numerics::{
+    Box2, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2, compare_with_tolerance, larger_exact, part_bound,
+};
 use pm_topology::FaceId;
 
+use super::kind::open_sine;
 use super::moving::Moving;
 use super::plan::FacePlan;
 use super::{EDGE_PLACES, SkinError};
@@ -95,6 +98,24 @@ impl Needed {
             lever,
             "distances as given, the longest of which is the room beside the edges; a tie changes nothing",
         );
+    }
+
+    /// Doubles the room, at least to `lever`, as long as that is not beyond `lever` over the smallest sine between
+    /// two offsets at which their crossing is determined ([`open_sine`]); false where it is, and the room stays. Below
+    /// that sine no curve is followed.
+    pub(super) fn widen(&mut self, lever: f64) -> bool {
+        let wider = larger_exact(
+            2.0 * self.room,
+            lever,
+            "rooms as given, of which the longer is taken; a tie is either",
+        );
+        match compare_with_tolerance(wider, lever / open_sine(LINEAR_RESOLUTION), LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => {
+                self.room = wider;
+                true
+            }
+            Comparison::Greater => false,
+        }
     }
 
     /// The box of everything held, widened on `surface` by `room` and by the linear resolution, so that a point on
@@ -319,6 +340,32 @@ mod tests {
             (wide.max.x - 101.0).abs() < 1e-4 && (wide.min.x + 1.0).abs() < 1e-4,
             "{wide:?}"
         );
+    }
+
+    #[test]
+    fn the_room_of_a_face_doubles_up_to_the_lever_over_the_smallest_sine() {
+        let lever = 3.0;
+        let mut needed = Needed::over(Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)));
+        // Without room the first step takes the lever.
+        assert!(needed.widen(lever));
+        assert_eq!(needed.room, lever);
+        let mut steps = 0;
+        while needed.widen(lever) {
+            steps += 1;
+            assert_eq!(needed.room, lever * f64::from(1 << steps));
+        }
+        // The next step would go beyond the bound, and the room stays.
+        assert!(
+            needed.room <= lever / open_sine(LINEAR_RESOLUTION)
+                && 2.0 * needed.room > lever / open_sine(LINEAR_RESOLUTION)
+        );
+        let room = needed.room;
+        assert!(!needed.widen(lever));
+        assert_eq!(needed.room, room);
+        // Nothing moves: no room is gained.
+        let mut still = Needed::over(Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)));
+        still.widen(0.0);
+        assert_eq!(still.room, 0.0);
     }
 
     #[test]

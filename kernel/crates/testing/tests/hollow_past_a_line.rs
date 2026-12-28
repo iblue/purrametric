@@ -1,5 +1,6 @@
 //! The Hollow of bent tubes on a flat bottom past the thickness at which the line between the bottom and an open end of
-//! a tube is gone: the walls on both sides of that thickness, and the same walls after an edit there and back.
+//! a tube is gone: the walls on both sides of that thickness, and the same walls after an edit there and back. The same
+//! tubes with their walls outside, where the rim of the slanted end runs far from the old one.
 
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use pm_face_algorithms::FaceIndex;
 use pm_face_algorithms::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
-    BasePlane, CutWithSurfaceFeature, Feature, FilletFeature, FilletSet, HollowFeature, Part, PlaneChoice,
+    BasePlane, CutWithSurfaceFeature, Feature, FilletFeature, FilletSet, HollowFeature, HollowSide, Part, PlaneChoice,
     PlaneDefinition, PlaneFeature, PointChoice, State, TrimKeep, TrimTool,
 };
 use pm_geometric_algorithms::PROJECTION_TARGET;
@@ -52,8 +53,17 @@ fn read() -> Part {
     part
 }
 
-/// Gives the last feature of `part`, the Hollow, walls of `thickness` and computes it.
+/// Gives the last feature of `part`, the Hollow, walls of `thickness` on its side and computes it.
 fn rewall(part: &mut Part, thickness: f64) {
+    let Some(Feature::Hollow(hollow)) = part.features().last() else {
+        panic!("the last feature of {PART} is a Hollow");
+    };
+    let side = hollow.side();
+    rewall_on(part, thickness, side);
+}
+
+/// Gives the last feature of `part`, the Hollow, walls of `thickness` on `side` and computes it.
+fn rewall_on(part: &mut Part, thickness: f64, side: HollowSide) {
     let last = part.features().len() - 1;
     let Feature::Hollow(hollow) = &part.features()[last] else {
         panic!("the last feature of {PART} is a Hollow");
@@ -63,15 +73,16 @@ fn rewall(part: &mut Part, thickness: f64) {
         hollow.faces().to_vec(),
         hollow.bodies().to_vec(),
         thickness,
-        hollow.side(),
+        side,
     );
     part.replace(last, Feature::Hollow(changed));
     part.update()
         .unwrap_or_else(|failure| panic!("walls of {thickness}: {failure:?}"));
 }
 
-/// Whether `face` is an inner wall, the image of a Face that stays closed.
-fn is_inner(face: FaceRef<'_>) -> bool {
+/// Whether `face` is the image of a Face that stays closed: an inner wall with the walls inside, an outer one with the
+/// walls outside.
+fn is_moved(face: FaceRef<'_>) -> bool {
     face.name().to_text().contains("Offset(")
 }
 
@@ -114,7 +125,7 @@ fn tangent_at(edge: EdgeRef<'_>, vertex: VertexRef<'_>) -> Vec3 {
 
 /// The rings of `body` between an inner wall and an open end.
 fn rims(body: BodyRef<'_>) -> Vec<EdgeRef<'_>> {
-    let between = |edge: &EdgeRef<'_>| edge.faces().any(is_inner) && !edge.faces().all(is_inner);
+    let between = |edge: &EdgeRef<'_>| edge.faces().any(is_moved) && !edge.faces().all(is_moved);
     body.edges().filter(|edge| edge.is_ring()).filter(between).collect()
 }
 
@@ -128,11 +139,11 @@ fn closed_faces(before: &State) -> impl Iterator<Item = FaceRef<'_>> {
     faces.filter(|face| face.normal(face.inner_point()).x.abs() < 1.0 - LINEAR_RESOLUTION)
 }
 
-/// The volume of the walls of `part` and the area of its inner walls.
+/// The volume of the walls of `part` and the area of its moved walls.
 fn walls(part: &Part) -> (f64, f64) {
     with_body(part, |body| {
         let volume = body.mass_properties(LINEAR_RESOLUTION).expect("converges").volume;
-        let inner = body.faces().filter(|&face| is_inner(face));
+        let inner = body.faces().filter(|&face| is_moved(face));
         (volume, inner.map(|face| face.area().expect("converges")).sum())
     })
 }
@@ -155,6 +166,57 @@ fn cells(part: &Part) -> Vec<String> {
     })
 }
 
+/// Checks the walls of `part`, `thickness` thick, by what a wall is: every point of the moved walls and of their Edges
+/// lies as far as that from the Faces of the solid that stayed closed. The Body has `counts` Faces, Edges and Vertices.
+fn check_walls(part: &Part, thickness: f64, counts: [usize; 3]) {
+    let before = part.state_after(part.features().len() - 2).expect("computed");
+    let closed: Vec<FaceId> = closed_faces(before).map(|face| face.id()).collect();
+    let outside = FaceIndex::of_faces(before.world(), closed.clone());
+    let holds = |point: Vec3| {
+        let (nearest, _) = outside.distance(before.world(), point, 0.0);
+        assert!(
+            nearest > thickness - THICKNESS_TOLERANCE,
+            "{point:?}: {nearest} of {thickness}"
+        );
+        if nearest < thickness + THICKNESS_TOLERANCE {
+            return;
+        }
+        // The place of the outer Face across the wall lies beyond an Edge of it, at a slanted end or where the
+        // next Face cuts it off: its surface is as far off as the wall is thick.
+        let across = closed.iter().any(|&face| {
+            let face = before.world().face(face);
+            let surface = face.surface();
+            let near = surface.project(point, face.uv_box()).0;
+            let region = surface.domain(Box2::unbounded()).range;
+            surface
+                .foot(point, near, region, PROJECTION_TARGET)
+                .is_ok_and(|foot| (surface.eval(foot.x, foot.y).dist(point) - thickness).abs() < THICKNESS_TOLERANCE)
+        });
+        assert!(
+            across,
+            "{point:?}: no Face as far off as {thickness}, the nearest {nearest}"
+        );
+    };
+    with_body(part, |body| {
+        assert_eq!(body.world().deep_check(Some(body.id())), vec![], "walls of {thickness}");
+        let got = [body.faces().count(), body.edges().count(), body.vertices().count()];
+        assert_eq!(got, counts, "walls of {thickness}");
+        let moved: Vec<FaceId> = body.faces().filter(|&f| is_moved(f)).map(|f| f.id()).collect();
+        assert_eq!(moved.len(), 6, "a moved wall per closed Face");
+        let quality = pm_analysis::MeshQuality::new(0.05, 0.2);
+        for mesh in body.world().meshes(&moved, quality) {
+            mesh.points.iter().for_each(|&point| holds(point));
+        }
+        // Along every Edge of the moved walls, the two that meet where the line was and the rim of the end among
+        // them.
+        for edge in body.edges().filter(|edge| edge.faces().any(is_moved)) {
+            for place in 0..=EDGE_POINTS {
+                holds(edge.curve().eval(part_bound(edge.t0(), edge.t1(), EDGE_POINTS, place)));
+            }
+        }
+    });
+}
+
 #[test]
 fn walls_past_the_line_between_the_bottom_and_an_end_are_as_thick_everywhere() {
     let mut part = read();
@@ -166,54 +228,10 @@ fn walls_past_the_line_between_the_bottom_and_an_end_are_as_thick_everywhere() {
         (3.0, WITHOUT_THE_LINE),
     ] {
         rewall(&mut part, thickness);
-        let before = part.state_after(part.features().len() - 2).expect("computed");
-        let closed: Vec<FaceId> = closed_faces(before).map(|face| face.id()).collect();
-        let outside = FaceIndex::of_faces(before.world(), closed.clone());
-        let holds = |point: Vec3| {
-            let (nearest, _) = outside.distance(before.world(), point, 0.0);
-            assert!(
-                nearest > thickness - THICKNESS_TOLERANCE,
-                "{point:?}: {nearest} of {thickness}"
-            );
-            if nearest < thickness + THICKNESS_TOLERANCE {
-                return;
-            }
-            // The place of the outer Face across the wall lies beyond an Edge of it, at a slanted end or where the
-            // next Face cuts it off: its surface is as far off as the wall is thick.
-            let across = closed.iter().any(|&face| {
-                let face = before.world().face(face);
-                let surface = face.surface();
-                let near = surface.project(point, face.uv_box()).0;
-                let region = surface.domain(Box2::unbounded()).range;
-                surface.foot(point, near, region, PROJECTION_TARGET).is_ok_and(|foot| {
-                    (surface.eval(foot.x, foot.y).dist(point) - thickness).abs() < THICKNESS_TOLERANCE
-                })
-            });
-            assert!(
-                across,
-                "{point:?}: no Face as far off as {thickness}, the nearest {nearest}"
-            );
-        };
+        check_walls(&part, thickness, counts);
         with_body(&part, |body| {
-            assert_eq!(body.world().deep_check(Some(body.id())), vec![], "walls of {thickness}");
-            let got = [body.faces().count(), body.edges().count(), body.vertices().count()];
-            assert_eq!(got, counts, "walls of {thickness}");
-            let inner: Vec<FaceId> = body.faces().filter(|&f| is_inner(f)).map(|f| f.id()).collect();
-            assert_eq!(inner.len(), 6, "an inner wall per closed Face");
-            let quality = pm_analysis::MeshQuality::new(0.05, 0.2);
-            for mesh in body.world().meshes(&inner, quality) {
-                mesh.points.iter().for_each(|&point| holds(point));
-            }
-            // Along every Edge of the inner walls, the two that meet where the line was and the rim of the end among
-            // them.
-            for edge in body.edges().filter(|edge| edge.faces().any(is_inner)) {
-                for place in 0..=EDGE_POINTS {
-                    holds(edge.curve().eval(part_bound(edge.t0(), edge.t1(), EDGE_POINTS, place)));
-                }
-            }
             if counts == WITHOUT_THE_LINE {
                 let (vertex, edges) = smooth_vertex(body);
-                holds(vertex.point());
                 let [a, b] = edges.map(|edge| tangent_at(edge, vertex));
                 assert!(
                     a.cross(b).length() < 1e-5,
@@ -223,6 +241,43 @@ fn walls_past_the_line_between_the_bottom_and_an_end_are_as_thick_everywhere() {
             }
         });
     }
+}
+
+/// The thicknesses at which the walls outside are measured. From 3.6 on, not yet at 3.5, the curve
+/// followed for the rim of the slanted end reaches one end of its Edge the other way around the tube before it closes.
+const OUTSIDE: [f64; 7] = [0.5, 1.0, 2.0, 3.5, 3.6, 5.0, 7.0];
+
+#[test]
+fn walls_outside_a_slanted_end_are_as_thick_everywhere() {
+    // The new rim of the slanted end leaves the old one by more than twice the thickness between the places at which
+    // it is known beforehand.
+    let mut part = read();
+    for thickness in OUTSIDE {
+        rewall_on(&mut part, thickness, HollowSide::Outside);
+        check_walls(&part, thickness, WITH_THE_LINE);
+    }
+}
+
+#[test]
+fn the_volume_of_the_walls_outside_is_the_area_of_the_outer_ones_over_the_thickness() {
+    let mut part = read();
+    let closed: f64 = {
+        let before = part.state_after(part.features().len() - 2).expect("computed");
+        closed_faces(before).map(|face| face.area().expect("converges")).sum()
+    };
+    let mut at = |thickness: f64| {
+        rewall_on(&mut part, thickness, HollowSide::Outside);
+        walls(&part)
+    };
+    let [middle, whole] = [1.0, 2.0].map(&mut at);
+    let by_hand = 2.0 / 6.0 * (closed + 4.0 * middle.1 + whole.1);
+    assert!(
+        (whole.0 - by_hand).abs() < 1e-5 * whole.0,
+        "{} against {by_hand} from {closed}, {} and {}",
+        whole.0,
+        middle.1,
+        whole.1
+    );
 }
 
 #[test]
