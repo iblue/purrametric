@@ -1059,7 +1059,7 @@ impl Sketch {
         let shift = self.placed(to.at() - grab);
         // A closed spline may name a point twice, which is pulled once.
         let points: BTreeSet<SketchPointId> = match self.parallel_along(e, self) {
-            Some(parallel) => parallel.source.points().into_iter().collect(),
+            Some(parallel) => parallel.source.geometry.points().into_iter().collect(),
             None => geometry.points().into_iter().collect(),
         };
         Ok(points.into_iter().map(|p| pull(p, at(p) + shift, sight)).collect())

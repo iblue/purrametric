@@ -13,8 +13,9 @@
 //!   pieces of a conic have a triangle each and stay `Tangent` where they meet.
 //! - **Constraints on the carrier** (direction, radius, centre, distances to the straight line or circle, tangency
 //!   anywhere, a point on the curve) go to the first piece; on the same carrier they mean the same for every piece. A
-//!   piece of a conic can be so short that its points do not say any more where the conic runs at a point on it
-//!   ([`Sketch::tells_carrier_at`]): the point goes to the first piece that does, and its constraint if none does.
+//!   piece of a conic can be so short that its points do not say any more where the conic runs at a point on it, and a
+//!   piece of a spline says nothing beyond its ends ([`Sketch::tells_carrier_at`]): a point on the curve goes to the
+//!   first piece that says where it runs there, and its constraint if none does.
 //! - **Constraints at a common point** (tangency and continuity at the point the two curves have in common, see
 //!   [`Sketch::common_point`]) go to the piece that ends at the point; if that piece was trimmed away, the condition
 //!   has nothing left to hold and goes with it. Where only the model puts the point on the other curve, nothing but
@@ -540,8 +541,8 @@ impl Sketch {
     }
 
     /// Keeps a point of an edit on a curve with `PointOnCurve` if the curve takes that constraint
-    /// ([`Sketch::check_constraint`]); on a spline or a text, which take none, the point is free. Returns the name of
-    /// the new constraint, if there is one.
+    /// ([`Sketch::check_constraint`]); on a text, which takes none, the point is free. Returns the name of the new
+    /// constraint, if there is one.
     pub(crate) fn hold_on(&mut self, point: SketchPointId, curve: EntityId) -> Option<Name> {
         let on = Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve });
         self.check_constraint(&on).ok()?;
@@ -936,7 +937,8 @@ impl Sketch {
     /// The end a cut becomes, at an existing point within the linear resolution if there is one (see the module): a fit
     /// point of the curve there, the point of another cut, or an end point of the cutting entity; otherwise at a new
     /// point kept on the cutting entity ([`Sketch::hold_on`]), where it cuts on another turn on its copy there (made
-    /// for it; a text, which has no copies, holds no point anyway). Those points lie within the resolution of each
+    /// for it; a text, which has no copies, holds no point anyway), unless the curve crosses itself there: a piece that
+    /// ends at a point is not held through it as well. Those points lie within the resolution of each
     /// other, so which one it is makes no difference to the shape. No pattern comes to follow from itself (see the
     /// module).
     fn cut_end(&mut self, entity: EntityId, curve: &EntityCurve, cut: &Cut, created: &mut Created) -> PieceEnd {
@@ -953,7 +955,7 @@ impl Sketch {
                 };
                 // A cut on another turn has its turn: the flat goes around, so only a text has no copy.
                 let cutting = self.entity_on_turn(cut.other, cut.turn).ok();
-                let holder = cutting.filter(|_| !cut.follows);
+                let holder = cutting.filter(|&c| !cut.follows && c != entity);
                 let ends = cutting.and_then(|c| self.entity(c).geometry.ends());
                 let existing = ends
                     .into_iter()

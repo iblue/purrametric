@@ -189,7 +189,7 @@ impl Hand {
             },
             3 => G::PointOnCurve {
                 point: named(&s.point(self.point(s)).name),
-                curve: name(self.entity(s, |g| !g.is_spline())?),
+                curve: name(self.entity(s, |_| true)?),
             },
             _ => {
                 let ends = |e: EntityId| s.entity(e).geometry.ends().map(|(a, b)| [a, b]);

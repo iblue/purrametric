@@ -236,6 +236,26 @@ export async function addCircle(page: Page, center: Position, radius: number): P
   await settled(page);
 }
 
+/** Adds an open spline through positions of the sketch as a batch, with natural ends. */
+export async function addSpline(page: Page, through: readonly Position[]): Promise<void> {
+  await page.evaluate(async (positions) => {
+    await window.purrametric?.actions.editSketch([
+      ...positions.map(([x, y]) => ({ type: 'addPoint', position: [x, y, 0] }) as const),
+      {
+        type: 'addEntity',
+        geometry: {
+          type: 'interpolatingSpline',
+          points: positions.map((_, op) => ({ type: 'created', op, index: 0 }) as const),
+          ends: { type: 'open', start: null, end: null },
+          nodes: null,
+        },
+        construction: false,
+      },
+    ]);
+  }, through);
+  await settled(page);
+}
+
 /** The half length, the half width and the height of the block of `openSketchOnBlock`, in mm. */
 export const BLOCK = { x: 30, y: 20, height: 20 } as const;
 

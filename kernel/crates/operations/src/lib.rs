@@ -4377,6 +4377,8 @@ mod subd_tests;
 #[cfg(test)]
 mod sweep_tests;
 #[cfg(test)]
+mod tangent_edge_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod thicken_tests;

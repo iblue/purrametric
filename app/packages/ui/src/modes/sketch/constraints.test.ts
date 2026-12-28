@@ -236,6 +236,29 @@ describe('constraintOps of tangency at a common end', () => {
 /** The constraint that holds two curves at a right angle. */
 const across = (a: NameId, b: NameId) => ({ type: 'perpendicular', curveA: ref(a), curveB: ref(b) });
 
+/** The constraint that holds a point on a curve. */
+const on = (point: NameId, curve: NameId) => ({ type: 'pointOnCurve', point: ref(point), curve: ref(curve) });
+
+describe('constraintOps of a point on a spline', () => {
+  const SPLINES = [SMOOTH.splineA, SMOOTH.through, SMOOTH.loop, SMOOTH.ring];
+
+  it('holds points on a spline of either kind, open or closed, as selected', () => {
+    for (const spline of SPLINES) {
+      expect(smooth('pointOnCurve', [1, spline])).toEqual([on(1, spline)]);
+      expect(smooth('pointOnCurve', [spline, 1, 3])).toEqual([on(1, spline), on(3, spline)]);
+    }
+  });
+
+  it('takes one curve, and no other relation of a point', () => {
+    for (const spline of SPLINES) {
+      expect(smooth('pointOnCurve', [1, spline, LINE_1])).toEqual([]);
+      expect(smooth('pointOnCurve', [spline])).toEqual([]);
+      expect(smooth('midpoint', [1, spline])).toEqual([]);
+      expect(smooth('coincident', [1, spline])).toEqual([]);
+    }
+  });
+});
+
 describe('constraintOps of a line across a curve', () => {
   it('relates a line to a circle or an arc, of the sketch or outside it, wherever it lies', () => {
     for (const round of [6, 8, SMOOTH.arc, MODEL.circle]) {

@@ -119,6 +119,47 @@ A branch can leave the junction and return to it. When one end is rebuilt, the o
 
 A trace can stop short inside a zone of tangency. The branch then identifies the junction it approaches. Before creating an Edge for imprinting, test the endpoint against the actual event. A distance beyond the sum of the local Curve and event tolerances gives a convergence error. This requires at most two additional Curve evaluations per open branch.
 
+## An Edge both Faces share
+
+Where a Face of one Body stands on an Edge of the other, or two Faces of one Body meet along their Edge, the Curve of the Edge is a known branch of their intersection. The rule:
+
+**Pieces of the two Surfaces that lie against the shared Edge from opposite sides share the Edge and nothing else, however the Surfaces lie to each other along it.**
+
+How they lie to each other is no evidence that something else is there. The ranges of the two Faces keep them apart beside the Edge.
+
+| Along the shared Edge the Surfaces | What a search without the rule meets |
+|---|---|
+| cross at an angle | The normal cones of pieces at the Edge separate. The search ends there by itself |
+| touch | No pair of cones separates. The distance follows the second order across the Edge, and a strip about it holds the pairs |
+| cross, and touch at an end of the Edge | Towards that end the angle falls to nothing. No pair of cones separates there, and no strip holds, because the Surfaces cross |
+
+In the last case the second order at the end can tell two crossing branches apart if the Surfaces curve there. The front of a wall that runs out without curvature leaves nothing to tell: the wall and the slanted wall above it, x = c · y³ and x = c · (y − k · z)³, touch at the origin to the third order. Without a rule such a pair ends as an undecided region and the Boolean as `IntersectionFailed(FaceFace, NotConverged)`.
+
+The proof that two pieces lie on opposite sides uses the first derivatives over both pieces alone (`Search::beside_common_rim` in `surface_traced` of `pm-geometric-algorithms`). Both must lie against the rim line of their range that the Edge runs along, one within the part of the Edge that faces the other, and both must leave the Edge at a positive rate, each to its own side. It is asked from both Faces: where the Edge ends inside a rim of one Face, only the piece of the other lies within the Edge. The rule has no tolerance of its own. Points within the tolerance of each other then lie within a few tolerances of the Edge.
+
+The rule covers an Edge that runs along a parameter line at the end of the range of both Faces, as the Edges of extrusions, lofts, sweeps and rounds do. An Edge that trims a Face obliquely to its parameter lines is searched, and so are two Faces that lie on the same side of their Edge.
+
+The cost per known branch is its Curve and both Surfaces at 17 places, and per pair of pieces against both rims the bounds of the first derivatives of both pieces. Each pair the rule drops saves its subdivision.
+
+### Both Faces on one side
+
+A tool sunk into a block from their common Edge has its front on the same side of the Edge as the front of the block. The ranges no longer keep the Surfaces apart. Beside the tangent end they lie within the tolerance of each other over a zone: for the two walls above with c = 0.0012 mm⁻² and the tolerance of 10⁻⁵ mm it reaches about 0.2 mm / k down the wall. Inside it nothing can be told from the end itself.
+
+**The zone of a tangent end is the first circle around it on which every place over both ranges is decided. What lies inside is the end, which is known.** A place is decided where the Surfaces are farther apart than the tolerance, or cross where no singular point can lie.
+
+| At the end of a known branch the Surfaces | Rule |
+|---|---|
+| cross | None is needed |
+| touch, and their distance follows the second order around it | The ball around a crossing of two branches |
+| touch to a higher order, and a circle up to half the region is decided | The zone. Pairs inside are dropped, and a candidate inside is the end |
+| touch, and no circle is decided | No zone. The Surfaces lie on each other or stay undecided |
+
+A second branch that leaves the end crosses the circle, is found beyond it and is followed to the end. Where its trace stops inside the zone short of the end, the place stays an undecided region and the Boolean fails with `NotConverged`: how the branches join there is not known.
+
+The circle starts at the minimum size of the search and doubles. It is asked in 32 directions, and between two of them where a range ends, where the distance changes its sign and where it turns round towards zero. This is evidence from samples, as for the ball around a crossing. It costs two feet and two normals per sample, only at an end of a known branch where the Surfaces touch and no ball holds.
+
+Both rules are held by the unit tests of `surface_traced`, by `tangent_edge_tests` of `pm-operations` and by the part `bugs/a-loft-added-on-a-face-whose-front-runs-out-of-the-wall-without-curvature`.
+
 ## An Edge between two places on a Face
 
 Where an Edge of one Body meets a Face of the other at a flat angle, it can stay within the tolerances of the Face from one event to the next. What parts the Face between the two events depends on the cuts of the Face with the two Faces at the Edge that join the same events.
