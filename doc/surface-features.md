@@ -147,6 +147,7 @@ Solids cut first, then each sheet on its own. A sheet whose boundary lies in the
 | Sweep and Extrude of curves without a sketch plane (`course_plane`, `ExtrudeFeature`) | the plane of the profile, a straight profile asked again with the plane the course picks | `ProfileInNoPlane` |
 | Loft, a section of Edges (`read_curves`) | the plane it is read over; straight sections take theirs from the course | read over the best-fit plane (`CurveFit`), as a section in no plane, which for curves in a plane is that plane within their tolerance |
 | plane of one curve (`Curve::plane`): frames of sweeps, drafts, the SubD Sweep, the carriage of chains | a NURBS curve against the plane through its control points, over its knots | in space: the general way of a curve in space, or the failure of the caller that needs a plane (a draft) |
+| regions of a 3D sketch (`pm-sketch`, `flat.rs`, [spatial-regions.md](spatial-regions.md)) | the contours of one plane, each part against the plane they come nearest to as a whole, so that no order of the curves decides | no regions: `RegionGap::NotFlat` with the distance |
 | the plane a fitted sweep stays in (`SweepMotion::fit_plane`) | the spine and every piece of the rail against the plane of the motion | the motion is fitted without the plane |
 | the exact image of a curve in the parameters of a plane (`GeometricAlgorithmsCurve::in_plane`, `on_plane`) | a line and a NURBS curve over the range, a circle and an ellipse over their whole turn, which the image keeps a conic, against the linear resolution; the bound is the move of the image | no exact image: the caller fits one (`pcurve_on`) |
 
@@ -158,7 +159,8 @@ Solids cut first, then each sheet on its own. A sheet whose boundary lies in the
 |---|---|---|
 | **Profile** | | |
 | regions and entities of a planar sketch | as today | `Sketch::contours`, the plane of the sketch |
-| entities of a spatial sketch in a plane, open or closed chains | one sheet per chain; today refused | `Sketch::contours`; was `ProfileInSpace`, which a solid or a wall of a spatial sketch keeps |
+| regions of a spatial sketch, with entities in their plane | as those of a planar sketch in that plane | `SketchEntry::in_plane_of`, [spatial-regions.md](spatial-regions.md) |
+| entities of a spatial sketch in a plane, open or closed chains | one sheet per chain; today refused | `Sketch::contours`; was `ProfileInSpace`, which a wall of entities of a spatial sketch keeps |
 | one or several chains of Edges, open or closed | one sheet per chain; the Edges stay as they are | `World::edge_chains`, `OperationsWorld::edge_profile` |
 | Edges of which more than two meet at a Vertex | fails | `ProfileBranches` |
 | a construction curve of one or several pieces | one sheet per curve | `State::curve_pieces`, `OperationsWorld::curve_profile` |

@@ -294,7 +294,7 @@ impl SweepFeature {
         let SurfaceProfile::Sketch(profile) = chosen else {
             panic!("the profile of a solid or a wall holds regions and curves of a sketch only");
         };
-        let entry = ctx.input().sketch_at(profile.sketch);
+        let entry = &*profile.entry;
         let profiles = self.result.profiles(&entry.sketch, &profile)?;
         let frame = *entry.sketch.frame();
         let bounds = loops_box(&profiles);
@@ -388,7 +388,7 @@ impl SweepFeature {
     ) -> Result<CurvesToSweep, FeatureError> {
         let source = match chosen {
             SurfaceProfile::Sketch(profile) => {
-                let sketch = &ctx.input().sketch_at(profile.sketch).sketch;
+                let sketch = &profile.entry.sketch;
                 let contours = sketch
                     .contours(&profile.regions, &profile.entities)
                     .map_err(FeatureError::Sketch)?;

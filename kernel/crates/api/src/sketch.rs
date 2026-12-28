@@ -14,7 +14,9 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_assembly::{AssemblyError, Surroundings};
 use pm_expression::{Expression, VariableValues};
-use pm_features::{LaidFaces, LaidRegion, ParameterError, SketchPlace, State, SurfacePlacement, SurfaceRegions};
+use pm_features::{
+    LaidFaces, LaidRegion, ParameterError, SketchEntry, SketchPlace, State, SurfacePlacement, SurfaceRegions,
+};
 use pm_font::FontSource;
 use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
@@ -28,21 +30,22 @@ use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDispla
 use pm_protocol::sketch::{
     BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CopyLossView, CurveImageKind, CurveImageView, CurvePoint,
     DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView,
-    LaidFaceView, LaidFacesView, LaidRegionView, PierceNear, RegionView, SegmentEndView, ShapeSpec, SketchChamferSpec,
-    SketchConstraintView, SketchDerivationView, SketchEntityView, SketchLinkView, SketchOp, SketchPointView,
-    SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec,
-    SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef, UnwrapStageView,
+    LaidFaceView, LaidFacesView, LaidRegionView, PierceNear, RegionGapView, RegionView, SegmentEndView, ShapeSpec,
+    SketchChamferSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchLinkView, SketchOp,
+    SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView,
+    SplineEndsSpec, SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef,
+    UnwrapStageView,
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, ConicEntity, Constraint, ControlPointSplineEntity,
     CopyLoss, CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry,
     EllipseEntity, EllipticalArcEntity, Entity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
     GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, OffsetSides, PointEntity,
-    Pointer, Region, SegmentEnd, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve,
-    SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
+    Pointer, Region, RegionGap, SegmentEnd, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis,
+    SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
-use crate::errors::Refusal;
+use crate::errors::{Refusal, error_view};
 use crate::evaluate::kernel_level;
 use crate::names::NameTable;
 use crate::sketch_pattern::{instance_view, numbers_of, outside_of, pattern_of, pattern_views, skipped_of};
@@ -2400,9 +2403,10 @@ pub fn sketch_display(
             _ => entry
                 .regions
                 .iter()
-                .map(|r| region_view(r, Some(sketch.frame()), quality, names, writer))
+                .map(|r| region_view(r, Some(entry), quality, names, writer))
                 .collect(),
         },
+        region_gaps: entry.gaps.iter().map(|gap| region_gap_view(gap, names)).collect(),
         points: sketch
             .points()
             .filter_map(|(_, p)| {
@@ -2533,20 +2537,39 @@ fn entity_polylines(sketch: &Sketch, id: EntityId, quality: MeshQuality) -> Vec<
     }
 }
 
-/// A region as triangles at `quality`: in world coordinates with `frame`, in the sketch's otherwise.
+/// The wire form of why curves of a spatial sketch bound no regions.
+fn region_gap_view(gap: &RegionGap, names: &mut NameTable) -> RegionGapView {
+    match gap {
+        RegionGap::NotClosed => RegionGapView::NotClosed,
+        RegionGap::NotFlat { entities, deviation } => RegionGapView::NotFlat {
+            entities: names.ids(entities),
+            deviation: *deviation,
+        },
+        RegionGap::Failed { entities, error } => RegionGapView::Failed {
+            entities: names.ids(entities),
+            error: error_view(error, names),
+        },
+    }
+}
+
+/// A region as triangles at `quality`: in world coordinates in a model view, which gives the `entry` of its sketch, in
+/// the coordinates of the sketch otherwise.
 fn region_view(
     region: &Region,
-    frame: Option<&Frame>,
+    entry: Option<&SketchEntry>,
     quality: MeshQuality,
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> RegionView {
     let (points, triangles) = region.mesh(quality.chord(), quality.angle());
+    let place = entry.map_or_else(|| region.plane.to_world(), |entry| entry.region_to_world(region));
+    let points: Vec<Vec3> = points.into_iter().map(|p| place.apply_point(p)).collect();
     RegionView {
         name: names.id(&region.name),
-        positions: writer.push_f32(&flat(&points, frame)),
+        positions: writer.push_f32(&flat(&points, None)),
         triangles: writer.push_u32(&triangles),
         in_sketch_profile: region.in_sketch_profile(),
+        starts_reversed: entry.is_some_and(|entry| entry.starts_reversed(region)),
         laid: None,
     }
 }
@@ -2592,6 +2615,7 @@ fn laid_region_view(
         positions: writer.push_f32(&flat(&positions, None)),
         triangles: writer.push_u32(&region.triangles),
         in_sketch_profile: false,
+        starts_reversed: false,
         laid,
     }
 }

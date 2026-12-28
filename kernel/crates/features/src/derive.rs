@@ -90,15 +90,16 @@ use pm_geometry::{
 };
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, larger_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
+    ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2,
+    classify, compare_exact, compare_with_tolerance, larger_exact, part_bounds, same_parameter, smaller_exact,
+    total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, AreaBeside, CircleEntity, CurveOnFaces, DerivationId, DerivationKind, Derived, DerivedAlias, DerivedKey,
-    EllipseEntity, EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity,
-    OffsetSides, PointEntity, Region, SegmentEnd, Sketch, SketchError, SketchPointId, SketchSegment, SketchSpace,
-    SnapCurve, SnapKind, SnapPoint, SourceInUse, Wholes,
+    EllipseEntity, EllipticalArcEntity, EntityGeometry, EntityId, EntityPiece, FixedCurveEntity, FixedPlaneEntity,
+    LineEntity, OffsetSides, PointEntity, Region, SegmentEnd, Sketch, SketchError, SketchPointId, SketchSegment,
+    SketchSpace, SnapCurve, SnapKind, SnapPoint, SourceInUse, Wholes,
 };
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef};
 
@@ -1445,8 +1446,10 @@ impl State {
                 Located::Region(s, r) => {
                     // A region lies left of its loops.
                     let entry = self.sketch_at(s);
-                    let (normal, sources) = (entry.sketch.frame().z(), self.sources_of(hit, target)?);
-                    let pieces = region_pieces(&entry.regions[r as usize]);
+                    let region = &entry.regions[r as usize];
+                    let normal = entry.region_to_world(region).apply_direction(Vec3::Z);
+                    let sources = self.sources_of(hit, target)?;
+                    let pieces = region_pieces(region);
                     let around = around(&sources);
                     for (curve, piece) in curves_among(&sources).zip(pieces) {
                         let left = left(curve, normal);
@@ -1993,14 +1996,16 @@ impl State {
     /// every entity a piece lies on).
     fn region_sources(&self, s: u32, r: u32) -> Vec<Source> {
         let entry = self.sketch_at(s);
-        let to_world = entry.sketch.frame().to_world();
+        let region = &entry.regions[r as usize];
+        let to_world = entry.region_to_world(region);
         let keys = RegionKeys::of(&entry.regions);
-        region_pieces(&entry.regions[r as usize])
+        let in_sketch = region.plane.to_world();
+        region_pieces(region)
             .map(|piece| {
                 let key = keys.piece(piece.segment);
                 let ends = piece
                     .ends
-                    .map(|ends| ends.map(|node| (keys.node(node), to_world.apply_point(node))));
+                    .map(|ends| ends.map(|node| (keys.node(in_sketch.apply_point(node)), to_world.apply_point(node))));
                 let (center, mid) = (key.in_role(Token::Center), key.in_role(Token::Mid));
                 Source::Curve(Box::new(CurveSource {
                     name: piece.segment.entity.clone(),
@@ -2493,45 +2498,96 @@ fn region_pieces(region: &Region) -> impl Iterator<Item = RegionPiece<'_>> {
 /// - a node: `Corner` from the entities whose pieces end there, sorted, ranked by its parameter along the first of
 ///   them among the nodes of the same entities, where there are several.
 ///
-/// The corners of the loops at a node are the same numbers in every region, the node of the regions, and so are the
-/// ranges of a piece in both regions beside it, along each entity it lies on: nodes and pieces are told apart exactly.
+/// The regions of one plane carry the same numbers for a node they share and for the range of a piece, along each entity
+/// it lies on. Of a spatial sketch, whose regions lie in several planes, each plane has its own roundings: nodes are one
+/// where they meet within the linear resolution, which nodes of one plane never do, and starts and ends of pieces along
+/// an entity where they are the same parameter. An edge two planes share is then one piece; where one plane divides it
+/// and the other does not, the whole and its parts are pieces of their own.
 ///
 /// # Cost
 /// O(p log p) for the p pieces of entities on the edges of all regions of the sketch; a sorted list of the pieces and
-/// a map of the nodes.
+/// of their ends, a map of the nodes and a box tree over them.
 struct RegionKeys {
-    /// Every piece by its entity and its start along it ([`total_order_key`]), sorted, each once.
-    pieces: Vec<(Name, i64)>,
-    /// Per node, by the [`total_order_key`] of its coordinates, its key.
+    /// The starts and ends of the pieces along their entities ([`total_order_key`]), sorted, each with the first of
+    /// those that are the same parameter.
+    places: Vec<((Name, i64), i64)>,
+    /// Every piece by its entity and the first of the places of its start and its end along it, sorted, each once.
+    pieces: Vec<(Name, i64, i64)>,
+    /// Per node, by the [`total_order_key`] of its coordinates in the sketch, its key.
     nodes: BTreeMap<[i64; 3], DerivedKey>,
 }
 
 impl RegionKeys {
     /// The keys of the edges of `regions`, the regions of one sketch.
     fn of(regions: &[Region]) -> RegionKeys {
-        let mut pieces: Vec<(Name, i64)> = Vec::new();
+        // The pieces with the nodes at their ends in the coordinates of the sketch, which all planes share.
+        let placed: Vec<(&SketchSegment, Option<[Vec3; 2]>)> = regions
+            .iter()
+            .flat_map(|region| {
+                let in_sketch = region.plane.to_world();
+                region_pieces(region).map(move |piece| {
+                    let ends = piece.ends.map(|ends| ends.map(|node| in_sketch.apply_point(node)));
+                    (piece.segment, ends)
+                })
+            })
+            .collect();
+        let mut starts_and_ends: Vec<(Name, f64)> = placed
+            .iter()
+            .flat_map(|(segment, _)| segment.pieces())
+            .flat_map(|on| [(on.entity.clone(), on.t0), (on.entity, on.t1)])
+            .collect();
+        starts_and_ends.sort_by(|a, b| a.0.cmp(&b.0).then(total_order_key(a.1).cmp(&total_order_key(b.1))));
+        let mut places: Vec<((Name, i64), i64)> = Vec::new();
+        let mut before: Option<(&Name, f64, i64)> = None;
+        for (entity, t) in &starts_and_ends {
+            let first = match before {
+                Some((of, last, first)) if of == entity && same_parameter(last, *t) => first,
+                _ => total_order_key(*t),
+            };
+            before = Some((entity, *t, first));
+            places.push(((entity.clone(), total_order_key(*t)), first));
+        }
+        places.dedup();
+        let mut keys = RegionKeys {
+            places,
+            pieces: Vec::new(),
+            nodes: BTreeMap::new(),
+        };
+        let ends: Vec<Vec3> = placed.iter().filter_map(|(_, ends)| *ends).flatten().collect();
+        let mut one = DisjointSets::new(ends.len());
+        one.unite_touching(|i| (ends[i], LINEAR_RESOLUTION / 2.0));
+        // Every corner by its numbers, with the smallest of the corners of its node.
+        let mut node_of: BTreeMap<[i64; 3], [i64; 3]> = BTreeMap::new();
+        for group in one.groups() {
+            let smallest = group
+                .iter()
+                .map(|&i| node_key(ends[i]))
+                .min()
+                .expect("a group has a member");
+            node_of.extend(group.into_iter().map(|i| (node_key(ends[i]), smallest)));
+        }
         // Per node the entities ending there, each with the parameter of the node along it.
         let mut at_nodes: BTreeMap<[i64; 3], Vec<(Name, i64)>> = BTreeMap::new();
-        for piece in regions.iter().flat_map(region_pieces) {
-            let segment = piece.segment;
+        for (segment, ends) in placed {
             for on in segment.pieces() {
-                pieces.push((on.entity.clone(), total_order_key(on.t0)));
+                let piece = keys.place(&on);
+                keys.pieces.push(piece);
                 // The ends of the piece along its entity in the order of the ends of the segment along its own.
                 let along = if on.reversed == segment.reversed {
                     [on.t0, on.t1]
                 } else {
                     [on.t1, on.t0]
                 };
-                for (node, t) in piece.ends.into_iter().flat_map(|ends| ends.into_iter().zip(along)) {
+                for (node, t) in ends.into_iter().flat_map(|ends| ends.into_iter().zip(along)) {
                     at_nodes
-                        .entry(node_key(node))
+                        .entry(node_of[&node_key(node)])
                         .or_default()
                         .push((on.entity.clone(), total_order_key(t)));
                 }
             }
         }
-        pieces.sort_unstable();
-        pieces.dedup();
+        keys.pieces.sort_unstable();
+        keys.pieces.dedup();
         // Every node by the entities ending there and its parameter along the first of them, sorted: the nodes of the
         // same entities follow each other in the order of their rank.
         let mut by_entities: Vec<(Vec<Name>, i64, [i64; 3])> = at_nodes
@@ -2544,7 +2600,7 @@ impl RegionKeys {
             })
             .collect();
         by_entities.sort_unstable();
-        let mut nodes = BTreeMap::new();
+        let mut of_nodes: BTreeMap<[i64; 3], DerivedKey> = BTreeMap::new();
         for same in by_entities.chunk_by(|a, b| a.0 == b.0) {
             let ranked = same.len() > 1;
             for (rank, (entities, _, node)) in (FIRST_NUMBER..).zip(same) {
@@ -2553,10 +2609,30 @@ impl RegionKeys {
                 } else {
                     DerivedKey::new(Token::Corner, entities.clone())
                 };
-                nodes.insert(*node, key);
+                of_nodes.insert(*node, key);
             }
         }
-        RegionKeys { pieces, nodes }
+        keys.nodes = node_of
+            .into_iter()
+            .map(|(corner, node)| (corner, of_nodes[&node].clone()))
+            .collect();
+        keys
+    }
+
+    /// The piece `on` of an entity as the list of the pieces holds it: by the first of the places of its ends.
+    ///
+    /// # Preconditions
+    /// `on` is a piece of an edge of the regions these keys were made of.
+    ///
+    /// # Cost
+    /// O(log p) for the p pieces.
+    fn place(&self, on: &EntityPiece) -> (Name, i64, i64) {
+        let first = |t: f64| {
+            let at = (&on.entity, total_order_key(t));
+            let found = self.places.binary_search_by(|((entity, t), _)| (entity, *t).cmp(&at));
+            self.places[found.expect("every end of a piece is a place along its entity")].1
+        };
+        (on.entity.clone(), first(on.t0), first(on.t1))
     }
 
     /// The key of the image of the piece `segment` of an edge of the regions: by the entity of its curve, also by every
@@ -2567,31 +2643,31 @@ impl RegionKeys {
     fn piece(&self, segment: &SketchSegment) -> DerivedKey {
         let mut on = segment.pieces();
         let own = on.next().expect("a segment is a piece of the entity of its curve");
-        let key = match self.rank(&own.entity, own.t0) {
+        let key = match self.rank(&own) {
             NO_RANK => projected(&own.entity),
             rank => DerivedKey::ranked(Token::Projected, vec![own.entity], rank),
         };
         let also = on.map(|other| DerivedAlias {
-            rank: self.rank(&other.entity, other.t0),
+            rank: self.rank(&other),
             sources: vec![other.entity],
         });
         key.with_also(also.collect())
     }
 
-    /// The rank of the piece of `entity` that starts at `t0` along it among the pieces of that entity on the edges of
-    /// the regions, from [`FIRST_NUMBER`] on; [`NO_RANK`] for the only one.
+    /// The rank of the piece `on` of an entity along it among the pieces of that entity on the edges of the regions,
+    /// from [`FIRST_NUMBER`] on; [`NO_RANK`] for the only one.
     ///
     /// # Preconditions
-    /// A piece of `entity` on an edge of the regions these keys were made of starts at `t0`.
+    /// `on` is a piece of an edge of the regions these keys were made of.
     ///
     /// # Cost
     /// O(log p) for the p pieces.
-    fn rank(&self, entity: &Name, t0: f64) -> u32 {
-        let first = self.pieces.partition_point(|(on, _)| on < entity);
-        let count = self.pieces[first..].partition_point(|(on, _)| on == entity);
+    fn rank(&self, on: &EntityPiece) -> u32 {
+        let first = self.pieces.partition_point(|(entity, _, _)| *entity < on.entity);
+        let count = self.pieces[first..].partition_point(|(entity, _, _)| *entity == on.entity);
         let at = self.pieces[first..first + count]
-            .binary_search_by_key(&total_order_key(t0), |&(_, start)| start)
-            .expect("every piece of the regions starts at one of the starts of its entity");
+            .binary_search(&self.place(on))
+            .expect("every piece of the regions is listed");
         if count > 1 {
             FIRST_NUMBER + u32::try_from(at).expect("an entity has fewer pieces than u32 counts")
         } else {
@@ -2599,7 +2675,7 @@ impl RegionKeys {
         }
     }
 
-    /// The key of the point at `node`, a node of the regions these keys were made of.
+    /// The key of the point at `node`, a node of the regions these keys were made of, in the coordinates of the sketch.
     ///
     /// # Preconditions
     /// `node` is the end of a piece of an edge of these regions.
@@ -2611,8 +2687,8 @@ impl RegionKeys {
     }
 }
 
-/// A node of the regions as the key of an ordered map: its coordinates by [`total_order_key`], exact, since every
-/// region carries the same numbers for it.
+/// A corner of the regions as the key of an ordered map: its coordinates by [`total_order_key`], exact, since it is
+/// looked up by the numbers it was entered with.
 fn node_key(node: Vec3) -> [i64; 3] {
     [
         total_order_key(node.x),

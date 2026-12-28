@@ -257,6 +257,7 @@ export {
   sketchOfRegion,
   sketchCurves,
   sketchProfile,
+  startsReversed,
   type ViewObject,
   viewObjects,
   viewMiddle,

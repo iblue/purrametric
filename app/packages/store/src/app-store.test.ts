@@ -143,13 +143,14 @@ class FakeKernel {
     const u32 = { $buffer: 'u32', offset: 0, len: 0 } as const;
     return {
       feature,
+      regionGaps: [],
       pieces: [],
       frame: FRAME,
       curves: [],
       points: [],
       regions: [
-        { name: PLATE, positions: f32, triangles: u32, inSketchProfile: true, laid: null },
-        { name: DISC, positions: f32, triangles: u32, inSketchProfile: false, laid: null },
+        { name: PLATE, positions: f32, triangles: u32, inSketchProfile: true, startsReversed: false, laid: null },
+        { name: DISC, positions: f32, triangles: u32, inSketchProfile: false, startsReversed: false, laid: null },
       ],
     };
   }

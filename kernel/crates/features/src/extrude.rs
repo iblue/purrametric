@@ -8,6 +8,7 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI};
+use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
@@ -36,7 +37,7 @@ use crate::plane_choice::{ChosenPlane, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::sketch_feature::faces_in_input;
-use crate::state::State;
+use crate::state::{SketchEntry, State};
 use crate::surface_regions::PiecesUnderRegions;
 use crate::thicken::thicken_failure;
 use crate::tool::{
@@ -444,20 +445,24 @@ impl ExtrudeFeature {
     /// opposite normal, or the sense of the contours of curves without a plane of a sketch, which the reflection turns
     /// over, the sides are swapped to keep their place relative to the profile: `flip` is reversed. A direction chosen
     /// for curves without a plane of a sketch is an input the reflection takes along with its object: `flip` stays.
-    /// Which holds is told by the first reference of the profile as it lies in `state`: an object of a planar sketch
-    /// or not (an Edge, a construction curve, an object of a spatial sketch, or a name `state` does not hold, which
+    /// Which holds is told by the first reference of the profile as it lies in `state`: an object of a planar sketch or
+    /// a region, whose normal its contour gives, so that it is turned over by the reflection as well; or neither (an
+    /// Edge, a construction curve, an entity of a spatial sketch, or a name `state` does not hold, which
     /// fails the copy).
     ///
     /// # Cost
     /// A lookup of a name.
     pub(crate) fn reflect(&mut self, state: &State) {
-        let of_planar_sketch = self
+        let of_plane = self
             .profile
             .first()
             .and_then(|reference| state.locate(reference.name()))
-            .and_then(Located::sketch)
-            .is_some_and(|sketch| state.sketch_at(sketch).sketch.space() == SketchSpace::Planar);
-        if of_planar_sketch || self.direction.is_none() {
+            .is_some_and(|object| match (object, object.sketch()) {
+                (Located::Region(..), _) => true,
+                (_, Some(sketch)) => state.sketch_at(sketch).sketch.space() == SketchSpace::Planar,
+                (_, None) => false,
+            });
+        if of_plane || self.direction.is_none() {
             self.flip = !self.flip;
         }
     }
@@ -659,7 +664,7 @@ impl ExtrudeFeature {
         }
         let profile = self.resolve_profile(ctx)?;
         let targets = self.result.resolve_scope(ctx, self.first_scope())?;
-        let entry = ctx.input().sketch_at(profile.sketch);
+        let entry = &*profile.entry;
         if let (Some(_), ProfileResult::Solid(operation)) = (entry.faces(), &self.result) {
             return self.regenerate_on_faces(ctx, &profile, &targets, operation);
         }
@@ -679,7 +684,7 @@ impl ExtrudeFeature {
                 let profiles = self.result.profiles(&entry.sketch, &profile)?;
                 let names = self.result.swept_names(&profile);
                 let swept = Swept {
-                    outline: Outline::Areas(profile.sketch, &profiles),
+                    outline: Outline::Areas(entry, &profiles),
                     names: &names,
                 };
                 let sides = self.sides(ctx, &frame, &shift, course, swept, &targets)?;
@@ -765,7 +770,7 @@ impl ExtrudeFeature {
         let (source, names) = match resolve_surface_profile(ctx, &self.profile, &kinds, OnFaces::Curves)? {
             SurfaceProfile::Sketch(profile) => {
                 let input = ctx.input();
-                let entry = input.sketch_at(profile.sketch);
+                let entry = &*profile.entry;
                 let contours = entry
                     .sketch
                     .contours(&profile.regions, &profile.entities)
@@ -780,7 +785,7 @@ impl ExtrudeFeature {
                         source,
                         frame,
                         read_over: false,
-                        sketch: Some(profile.sketch),
+                        sketch: Some(profile.entry),
                         space: Vec::new(),
                         names,
                         size,
@@ -949,7 +954,7 @@ impl ExtrudeFeature {
         operation: &ToolOperation,
     ) -> Result<(), FeatureError> {
         let input = ctx.input();
-        let entry = input.sketch_at(profile.sketch);
+        let entry = &*profile.entry;
         let depth = self.depth_on_faces(&entry.name)?;
         let faces = faces_in_input(ctx, entry, profile.first)?;
         let (placement, own) = (
@@ -1074,7 +1079,7 @@ impl ExtrudeFeature {
             return Ok(self.locations(origin, normal));
         }
         let profile = self.resolve_profile(ctx)?;
-        if let Some(regions) = ctx.input().sketch_at(profile.sketch).regions_on_faces() {
+        if let Some(regions) = profile.entry.regions_on_faces() {
             let blind = matches!(self.extent, ExtrudeExtent::OneSide(EndCondition::Blind(_)));
             let region = regions
                 .regions()
@@ -1093,7 +1098,7 @@ impl ExtrudeFeature {
                 geometry: ParameterGeometry::linear(face.point(uv), normal, 1.0),
             }]);
         }
-        let frame = *ctx.input().sketch_at(profile.sketch).sketch.frame();
+        let frame = *profile.entry.sketch.frame();
         let names = profile.all();
         let normal = self
             .course(ctx, &frame, |state| {
@@ -1388,13 +1393,13 @@ impl Sides {
     }
 }
 
-/// What an extrusion sweeps: in the coordinates of its sketch, with the index of the sketch in the state, or in space.
+/// What an extrusion sweeps: in the coordinates of its sketch, with that sketch ([`ProfileNames::entry`]), or in space.
 #[derive(Clone, Copy)]
 enum Outline<'a> {
     /// The profiles of a solid: the areas of regions, or the walls of contours.
-    Areas(u32, &'a [SketchProfile]),
+    Areas(&'a SketchEntry, &'a [SketchProfile]),
     /// The contours of a surface of a planar sketch.
-    Contours(u32, &'a [SketchContour]),
+    Contours(&'a SketchEntry, &'a [SketchContour]),
     /// The contours of a surface of curves without a plane of a sketch, in space.
     Curves(&'a [SpaceContour]),
 }
@@ -1461,12 +1466,11 @@ impl Ahead<'_> {
     ///
     /// # Cost
     /// A box per segment or piece of the outline.
-    fn profile_box(&self, state: &State, into: &Transform) -> Box3 {
-        let sketch = match self.swept.outline {
-            Outline::Areas(sketch, _) | Outline::Contours(sketch, _) => sketch,
+    fn profile_box(&self, into: &Transform) -> Box3 {
+        let entry = match self.swept.outline {
+            Outline::Areas(entry, _) | Outline::Contours(entry, _) => entry,
             Outline::Curves(space) => return space_box(space, &self.shift.then(into)),
         };
-        let entry = state.sketch_at(sketch);
         let segments = self.swept.outline.segments();
         let curves = segments.map(|g| (&g.curve, entry.sketch.curve_on_faces(&g.entity), g.t0, g.t1));
         entry
@@ -1483,11 +1487,11 @@ impl Ahead<'_> {
     ///
     /// # Cost
     /// As [`profile_box`].
-    fn nearest_along(&self, state: &State, direction: Vec3) -> f64 {
+    fn nearest_along(&self, direction: Vec3) -> f64 {
         let origin = self.frame.origin();
         let along = Frame::new(origin, direction, direction.any_perpendicular())
             .expect("a perpendicular of a direction is no axis along it");
-        self.profile_box(state, &along.to_world().inverse()).min.z + origin.dot(direction)
+        self.profile_box(&along.to_world().inverse()).min.z + origin.dot(direction)
     }
 }
 
@@ -1506,7 +1510,7 @@ struct SheetProfile {
     /// The curves lie in no plane and are read over the plane across the direction.
     read_over: bool,
     /// The planar sketch of the profile, if it is one.
-    sketch: Option<u32>,
+    sketch: Option<Arc<SketchEntry>>,
     /// The contours in space of curves without a plane of a sketch.
     space: Vec<SpaceContour>,
     /// The names of what the profile holds, which errors give.
@@ -1520,7 +1524,7 @@ struct SheetProfile {
 impl SheetProfile {
     /// What the extrusion sweeps: the contours of the planar sketch, or the curves in space.
     fn swept(&self) -> Swept<'_> {
-        let outline = match (&self.source, self.sketch) {
+        let outline = match (&self.source, &self.sketch) {
             (CurveSource::Sketch { contours, .. }, Some(sketch)) => Outline::Contours(sketch, contours),
             _ => Outline::Curves(&self.space),
         };
@@ -1671,8 +1675,7 @@ fn through_all_length(ctx: &Regeneration<'_>, ahead: &Ahead<'_>, side: Course) -
     let state = ctx.input();
     let (_, far) = bodies_box(state, ahead.through, &Transform::IDENTITY).extent_along(side.normal);
     let distance = far - ahead.frame.origin().dot(side.normal);
-    let whole =
-        bodies_box(state, state.bodies(), &Transform::IDENTITY).union(&ahead.profile_box(state, &Transform::IDENTITY));
+    let whole = bodies_box(state, state.bodies(), &Transform::IDENTITY).union(&ahead.profile_box(&Transform::IDENTITY));
     // The box of a body flush with the plane of the sketch sticks out of it by at most the tolerances of its vertices
     // and edges, which `MAX_LOCAL_TOL` bounds: within it the bodies lie in the plane and leave this side nothing to go
     // through, as when they lie behind it.
@@ -1750,14 +1753,12 @@ fn vertex_length(
 /// # Cost
 /// A box per segment of the outer loops of the regions, twice for a tilted plane.
 fn plane_end(
-    ctx: &Regeneration<'_>,
     chosen: &ChosenPlane,
     ahead: &Ahead<'_>,
     side: Course,
     motion: Option<&Transform>,
 ) -> Result<SideEnd, FeatureError> {
-    let state = ctx.input();
-    let size = ahead.profile_box(state, &Transform::IDENTITY).diagonal();
+    let size = ahead.profile_box(&Transform::IDENTITY).diagonal();
     let direction = side.direction;
     let normal = match chosen.normal.side_within(direction, size, LINEAR_RESOLUTION) {
         Comparison::Within => return Err(FeatureError::Parameter(ParameterError::EndPlaneAlongDirection)),
@@ -1776,7 +1777,7 @@ fn plane_end(
     }
     let across = Frame::new(sketch, normal, normal.any_perpendicular())
         .expect("a perpendicular of the normal is no axis along it");
-    let extent = ahead.profile_box(state, &across.to_world().inverse());
+    let extent = ahead.profile_box(&across.to_world().inverse());
     let slope = normal.dot(direction);
     let at = |z: f64| ((origin - sketch).dot(normal) - z) / slope;
     let (nearest, farthest) = (at(extent.max.z), at(extent.min.z));
@@ -1789,7 +1790,7 @@ fn plane_end(
     let reach = farthest + THROUGH_ALL_MARGIN;
     // The sheet covers the box of the tool: the box of the profile and the same moved to the far end. Every point of
     // the tool lies in it, so its projection onto the plane lies in the projection of the box.
-    let near = ahead.profile_box(state, &Transform::IDENTITY);
+    let near = ahead.profile_box(&Transform::IDENTITY);
     let far = near.transformed(&Transform::from_translation(direction * reach));
     let corners = near.corners().into_iter().chain(far.corners());
     let region = Box2::from_points(corners.map(|p| frame.local(p).xy())).expanded(THROUGH_ALL_MARGIN);
@@ -1832,7 +1833,7 @@ fn face_end(
     let chosen = choice.chosen(input, |_| {
         Ok(resolution.expect("a choice with a reference is resolved before"))
     })?;
-    plane_end(ctx, &chosen, ahead, side, motion)
+    plane_end(&chosen, ahead, side, motion)
 }
 
 /// How densely the lines from the profile sample where they cross the surface of an end up to a face: the polygons of
@@ -1906,10 +1907,10 @@ fn surface_end(
             face: target.name().clone(),
         })
     };
-    let profile = ahead.profile_box(state, &Transform::IDENTITY);
+    let profile = ahead.profile_box(&Transform::IDENTITY);
     let target_box = target.bounding_box(&Transform::IDENTITY);
     let both = profile.union(&motion.map_or(target_box, |m| target_box.transformed(m)));
-    let sketch = ahead.nearest_along(state, side);
+    let sketch = ahead.nearest_along(side);
     let length = both.extent_along(side).1 - sketch + both.diagonal();
     // A step of a parameter that moves the surface by less than the linear resolution per unit marks a pole, where no
     // step of the parameter covers a length.
@@ -1926,10 +1927,10 @@ fn surface_end(
     let search = surface.principal_region(Box2::new(of_face.min - far, of_face.max + far));
     let chord = END_SAMPLE_CHORD * profile.diagonal();
     let mut crossings: Vec<(Vec2, Vec3)> = Vec::new();
-    let Outline::Areas(index, profiles) = ahead.swept.outline else {
+    let Outline::Areas(entry, profiles) = ahead.swept.outline else {
         panic!("a sheet has no end on a curved face");
     };
-    let place = state.sketch_at(index).sketch.frame().to_world().then(ahead.shift);
+    let place = entry.sketch.frame().to_world().then(ahead.shift);
     for l in profiles.iter().flat_map(|p| &p.loops) {
         let first = crossings.len();
         for point in l.polygon(chord, END_SAMPLE_ANGLE).points {
@@ -2004,7 +2005,7 @@ fn surface_end(
         // The polar axis is perpendicular to the extrusion. A ray keeps its height along that axis,
         // so the whole profile bounds the latitudes it can reach even between the sampled crossings.
         // Leave half the remaining clearance in height between each rim and its pole.
-        let bounds = ahead.profile_box(state, &sphere.frame().to_world().inverse());
+        let bounds = ahead.profile_box(&sphere.frame().to_world().inverse());
         let radius = sphere.radius();
         let limit = |height: f64| match compare_with_tolerance(height, radius, LINEAR_RESOLUTION) {
             Comparison::Less => Ok(asin((height + radius) / (2.0 * radius))),

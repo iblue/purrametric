@@ -138,6 +138,19 @@ export function sketchOfRegion(view: ComposedView, region: NameId): NameId | nul
 }
 
 /**
+ * Whether a feature that goes along the normal of its profile starts out reversed if the region `region` of a sketch of
+ * the view gives that normal, as the kernel says (`RegionView.startsReversed`); no if it is no region of the view.
+ *
+ * # Cost
+ * O(regions of the view's sketches).
+ */
+export function startsReversed(view: ComposedView, region: NameId): boolean {
+  return view.sketches.some((sketch) =>
+    sketch.regions.some((candidate) => candidate.name === region && candidate.startsReversed),
+  );
+}
+
+/**
  * The sketch feature that owns a curve of the view (an entity of a sketch), or none if the name is no curve of a sketch
  * in it.
  *

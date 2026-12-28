@@ -55,11 +55,21 @@ export function stateWithSketches(selection: readonly number[], surface = true):
   const frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
   const shown = (feature: number, curve: number, region: number) => ({
     feature,
+    regionGaps: [],
     pieces: [],
     frame,
     points: [],
     curves: [{ entity: curve, curve: 'circle' as const, polylines: [empty], middle: [0, 0, 0] as const }],
-    regions: [{ name: region, positions: empty, triangles: new Uint32Array(0), inSketchProfile: false, laid: null }],
+    regions: [
+      {
+        name: region,
+        positions: empty,
+        triangles: new Uint32Array(0),
+        inSketchProfile: false,
+        startsReversed: false,
+        laid: null,
+      },
+    ],
   });
   const main = composeView(
     EMPTY_VIEW,
