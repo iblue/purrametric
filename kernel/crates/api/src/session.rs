@@ -44,8 +44,9 @@ use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, curve_image_views, dimension_candidates, known,
-    pointer, sketch_edits, sketch_view, snap_point_views, unwrap_stage_view,
+    BesidePlane, SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, curve_image_views,
+    dimension_candidates, known, measure_beside, pointer, sketch_edits, sketch_view, snap_point_views,
+    unwrap_stage_view,
 };
 use crate::translation::{TranslationReport, translated_part, translation_view};
 use crate::views::{ViewCache, mesh_quality};
@@ -202,6 +203,9 @@ struct OpenSketch {
     around: Option<Surroundings>,
     /// The edges of the components around as the sketch takes them, as `snap_curves`, of those asked for so far.
     snap_curves_around: BTreeMap<OccurrencePath, Arc<Vec<SnapCurve>>>,
+    /// How far what the derivations of the sketch take lies beside its plane, measured once per derivation: neither the
+    /// input nor the frame nor the components around change while a sketch is open.
+    beside: BesidePlane,
     /// The turns of the flat of a Surface Sketch that the last view of the sketch showed, on which the points to snap to
     /// are offered, so that they lie on the turns the pointer sees; turn 0 alone for a sketch in a plane or in space.
     turns_shown: RangeInclusive<i32>,
@@ -1373,6 +1377,7 @@ impl SessionState {
             snap_curves: None,
             around,
             snap_curves_around: BTreeMap::new(),
+            beside: BesidePlane::new(),
             turns_shown: 0..=0,
         });
         let base = self.base.update_using(
@@ -1399,7 +1404,18 @@ impl SessionState {
         views: Vec<ModelView>,
         writer: &mut EnvelopeWriter,
     ) -> ReplyBody {
+        let mut beside = std::mem::take(&mut self.sketch.as_mut().expect("a sketch is open").beside);
         let open = self.sketch.as_ref().expect("a sketch is open");
+        let applied = self.step();
+        let scope = SketchScope {
+            sketch: open.shown(),
+            input: &open.input,
+            around: open.around.as_ref(),
+            faces: open.faces.as_ref().map(|faces| &*faces.placement),
+            fonts: self.fonts.as_ref(),
+            values: applied.part.variable_values(),
+        };
+        measure_beside(scope, &mut beside);
         let feature = self.names.id(&open.feature);
         let parts = SketchViewParts {
             feature,
@@ -1417,15 +1433,17 @@ impl SessionState {
                 quality: faces.quality,
                 send_laid: laid,
             }),
+            beside: &beside,
         };
         let sketch = sketch_view(open.shown(), parts, &mut self.names, writer);
         // The view lists the turns it shows in order, a range of them.
         let shown = sketch.surface.as_ref().map(|surface| &surface.turns);
-        self.sketch.as_mut().expect("a sketch is open").turns_shown =
-            match shown.map(|turns| (turns.first(), turns.last())) {
-                Some((Some(first), Some(last))) => first.turn..=last.turn,
-                _ => 0..=0,
-            };
+        let open = self.sketch.as_mut().expect("a sketch is open");
+        open.beside = beside;
+        open.turns_shown = match shown.map(|turns| (turns.first(), turns.last())) {
+            Some((Some(first), Some(last))) => first.turn..=last.turn,
+            _ => 0..=0,
+        };
         ReplyBody::Sketch {
             sketch: Box::new(sketch),
             views,

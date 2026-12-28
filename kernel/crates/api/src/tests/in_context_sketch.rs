@@ -246,6 +246,45 @@ fn name(name: NameId) -> SketchRef {
 }
 
 #[test]
+fn a_converted_edge_says_how_far_it_lies_beside_the_plane_of_the_sketch() {
+    // The other block stands on the plane of the sketch, 10 high.
+    let mut context = Context::new(false);
+    let [upper, lower, upright] = [context.edge(3, 5), context.edge(3, 6), context.edge(2, 3)];
+    let derive = |kind: DerivationKindSpec, source: NameId| SketchOp::Derive {
+        kind,
+        sources: vec![source],
+        construction: true,
+    };
+    let view = context.edit(vec![
+        derive(DerivationKindSpec::Convert, upper),
+        derive(DerivationKindSpec::Convert, lower),
+        derive(DerivationKindSpec::Convert, upright),
+    ]);
+    let check = |view: &SketchView| {
+        let beside = |source: NameId| from(view, source).beside;
+        let near = |found: Option<[f64; 2]>, expected: [f64; 2]| {
+            let found = found.expect("beside the plane");
+            assert!(
+                found.iter().zip(expected).all(|(a, b)| (a - b).abs() < NEAR),
+                "{found:?}"
+            );
+        };
+        near(beside(upper), [10.0, 10.0]);
+        near(beside(upright), [0.0, 10.0]);
+        assert_eq!(beside(lower), None, "in the plane");
+    };
+    check(&view);
+    // A derivation of another kind from the same edge has no distance: its point lies in the plane.
+    let view = context.edit(vec![derive(DerivationKindSpec::Intersection, upright)]);
+    let pierced = view.derivations.last().expect("one");
+    assert_eq!((pierced.kind, pierced.beside), (DerivationKindSpec::Intersection, None));
+    check(&view);
+    // The sketch opened again measures anew: nothing of it is in the part.
+    context.finish();
+    check(&context.open());
+}
+
+#[test]
 fn an_edge_and_a_corner_of_another_component_are_taken_by_every_operation_as_those_of_the_part() {
     let mut context = Context::new(false);
     // In the frame of the part the other block lies from (0, -40) to (20, -30).
