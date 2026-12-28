@@ -63,7 +63,12 @@ impl CurvatureStrip {
             panic!("a conic section, got {:?}", surface.profile());
         };
         assert!(
-            !surface.is_closed() && *surface.placement() == Transform::IDENTITY,
+            !surface.is_closed()
+                && equal_exact(
+                    surface.placement(),
+                    &Transform::IDENTITY,
+                    "the placement of a surface that was never moved is the identity as it stands"
+                ),
             "an open blend surface in the space of its definition"
         );
         let (lo, hi) = surface.profile().place_range().expect("a conic ends at its reach");
