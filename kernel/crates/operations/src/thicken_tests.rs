@@ -3,13 +3,15 @@
 //! of a fold between rims that lie in the plane across it, leave it in arcs or run obliquely, a drop whose rim has no
 //! side while it starts and ends at its corner, and the failure of a skin.
 
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, acos, atan, sin, sqrt, tan, tan_degrees};
+use pm_numerics::{
+    LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, acos, asin, atan, atan2, sin, sqrt, tan, tan_degrees,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, FaceRef, Facing, VertexId, World};
 
@@ -1401,4 +1403,71 @@ fn two_faces_whose_angle_opens_from_nearly_none_along_their_edge_thicken_where_t
         let (found, expected) = (volume(&world, solid), wall_over_ground_and_patch(rise, d, -1.0));
         assert!((found - expected).abs() < WALL_VOLUME, "by {d}: {found} for {expected}");
     }
+}
+
+/// An upright face x = 0 from z = 3 to 13 that faces to +x, and on its lower edge a round of the radius 5 about the
+/// line x = 4, z = 0 that faces away from it, from there over its top to (9, 0); both from y = 0 to 10.
+fn plane_on_a_round(world: &mut World) -> BodyId {
+    let upright = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+    let plane = flat(world, upright, &[(0.0, 3.0), (10.0, 3.0), (10.0, 13.0), (0.0, 13.0)], 1);
+    // From straight up (u = 0) to +x.
+    let around = Frame::new(Vec3::new(4.0, 0.0, 0.0), Vec3::Y, Vec3::Z).expect("not parallel");
+    let start = -asin(4.0 / 5.0);
+    let arc = [(start, 0.0), (FRAC_PI_2, 0.0), (FRAC_PI_2, 10.0), (start, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    let round = world
+        .surface_sheet(
+            Surface::Cylinder(Cylinder::new(around, 5.0)),
+            &[arc.to_vec()],
+            Facing::Outward,
+            name(Token::Face, 2),
+            name(Token::Body, 2),
+        )
+        .expect("corners apart");
+    let sheet = world
+        .knit(&[plane, round], false, None)
+        .expect("they share an edge")
+        .body;
+    name_all(world);
+    sheet
+}
+
+#[test]
+fn an_edge_whose_offsets_part_is_refused_with_its_place_and_angle() {
+    // Behind, the plane moves to x = -d and the round shrinks to 5 - d about x = 4: they meet up to d = 0.5.
+    let d = 0.4;
+    let mut world = World::new();
+    let sheet = plane_on_a_round(&mut world);
+    let solid = thickened(&mut world, sheet, 0.0, d);
+    // The section about the axis of the round: the sector of 5 from +x to the edge (-4, 3), the triangles to the sides
+    // of the wall over the plane, and less the sector of 5 - d up to where it meets the offset of the plane.
+    let (r, x) = (5.0 - d, 4.0 + d);
+    let z = sqrt(r * r - x * x);
+    let sectors = (25.0 * atan2(3.0, -4.0) - r * r * atan2(z, -x)) / 2.0;
+    let section = sectors - 4.0 * 10.0 / 2.0 + 13.0 * d / 2.0 + x * (13.0 - z) / 2.0;
+    let v = volume(&world, solid);
+    assert!((v - 10.0 * section).abs() < 1e-5, "{v} instead of {}", 10.0 * section);
+
+    let mut world = World::new();
+    let sheet = plane_on_a_round(&mut world);
+    let failed = world.thicken(sheet, 0.0, 1.0, cell);
+    let Err(ThickenError::FacesPart { edge, at, angle }) = failed else {
+        panic!("{failed:?}");
+    };
+    // The plane runs down to the edge, the round goes on from there along (3, 4) / 5: a turn with the cosine -4 / 5.
+    assert!((angle - acos(-0.8)).abs() < 1e-9, "{angle}");
+    let edge = world.edge(edge);
+    assert!((edge.t0()..=edge.t1()).contains(&at), "{at}");
+    assert!(edge.point(at).x.abs() < 1e-9 && (edge.point(at).z - 3.0).abs() < 1e-9);
+    assert_eq!(edge.lanes().count(), 2);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+
+    // Along a fold whose angle opens from 0 at y = 0 to the slope 1 at the other end the place is that end.
+    let mut world = World::new();
+    let sheet = ground_and_patch(&mut world, [0.0, SIDE]);
+    let mut folds = world.body(sheet).edges().filter(|edge| edge.lanes().count() == 2);
+    let fold = folds.next().expect("the fold");
+    let (at, angle) = fold.sharpest_place(8).expect("two faces");
+    let at = fold.point(at);
+    assert!(at.dist(Vec3::new(0.0, SIDE, 0.0)) < 1e-9, "{at:?}");
+    assert!((angle - FRAC_PI_4).abs() < 1e-9, "{angle}");
 }

@@ -54,8 +54,10 @@ A Vertex whose tolerance would exceed the largest local tolerance is refused wit
 
 | Case | Error |
 |---|---|
-| the offsets of the two Faces of an Edge do not meet between its ends (a Plane that moves away from a round that shrinks) | `EdgeLost` with the Edge |
+| the offsets of the two Faces of an Edge do not meet between its ends (a Plane that moves away from a round that shrinks) | Thicken: `FacesPart` with the Edge, the angle and the place at which the Faces turn most; elsewhere `EdgeLost` with the Edge |
 | the Curve between the images cannot be fitted on the offsets | the same |
+
+The view marks the Edge and the place.
 
 ## Costs
 

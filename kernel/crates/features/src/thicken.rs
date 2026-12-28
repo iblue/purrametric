@@ -4,7 +4,8 @@
 
 use pm_naming::{Name, Reference, Token};
 use pm_operations::prelude::*;
-use pm_operations::{ThickenCell, ThickenError};
+use pm_operations::{SkinError, ThickenCell, ThickenError};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -162,18 +163,26 @@ impl ThickenFeature {
     }
 }
 
-/// The failure of the operation Thicken with `error` in `world`, with the objects it names there ([`skin_objects`]): of
-/// this feature and of an extrusion with walls.
+/// The failure of the operation Thicken with `error` in `world`, with the objects it names there ([`skin_objects`]) and
+/// its place: that of the error, or the vertex it names. Of this feature and of an extrusion with walls.
 pub(crate) fn thicken_failure(world: &World, error: ThickenError) -> FeatureError {
+    let position = match error {
+        ThickenError::FacesPart { edge, at, .. } => Some(world.edge(edge).point(at)),
+        ThickenError::Skin(SkinError::VertexSplits(vertex) | SkinError::OverlapsAtRim(vertex))
+        | ThickenError::SidesDoNotClose(vertex) => Some(world.vertex(vertex).point()),
+        ThickenError::Skin(_) | ThickenError::SideFails(_) => None,
+    };
     let objects = match error {
         ThickenError::Skin(error) => skin_objects(world, error),
-        ThickenError::SideFails(edge) => world.edge_name(edge).into_iter().collect(),
+        ThickenError::FacesPart { edge, .. } | ThickenError::SideFails(edge) => {
+            world.edge_name(edge).into_iter().collect()
+        }
         ThickenError::SidesDoNotClose(vertex) => world.vertex_name(vertex).into_iter().collect(),
     };
     FeatureError::Operation(OperationFailure {
         operation: OperationKind::Thicken,
         error: OperationError::Thicken(error),
         objects,
-        position: None,
+        position,
     })
 }

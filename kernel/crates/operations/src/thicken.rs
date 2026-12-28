@@ -40,7 +40,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_analysis::AnalysisVertexRef;
+use pm_analysis::{AnalysisEdgeRef, AnalysisVertexRef};
 use pm_face_algorithms::FaceAlgorithmsBodyRef;
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface};
@@ -66,10 +66,22 @@ mod centres;
 mod turns;
 
 /// Why a sheet has no solid of a thickness.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ThickenError {
-    /// A skin of the sheet fails.
+    /// A skin of the sheet fails; not with [`SkinError::EdgeLost`] at an edge between two faces, which is
+    /// [`ThickenError::FacesPart`].
     Skin(SkinError),
+    /// The offsets of the two faces of an edge of the sheet have no edge between them at this thickness
+    /// ([`SkinError::EdgeLost`]).
+    FacesPart {
+        /// The edge between the two faces.
+        edge: EdgeId,
+        /// Its parameter at the place where the faces turn most against each other: where their offsets part or overlap
+        /// most.
+        at: f64,
+        /// The angle between the normals of the faces there, in rad from 0 to π.
+        angle: f64,
+    },
     /// An edge between the two images of the vertex does not lie on a side face beside it: an image of a boundary edge
     /// ends there before the normal at its end.
     SidesDoNotClose(VertexId),
@@ -859,9 +871,25 @@ pub(crate) fn thicken(
         Err(error @ ThickenError::Skin(SkinError::SurfaceEnds(face))) => {
             centres::through(world, sheet, front, behind, face, &name).unwrap_or(Err(error))
         }
+        Err(ThickenError::Skin(error @ SkinError::EdgeLost(edge))) => {
+            // The world is unchanged: the edge is still that of the sheet.
+            let place = world.edge(edge).sharpest_place(SHARPEST_SEGMENTS);
+            Err(
+                place.map_or(ThickenError::Skin(error), |(at, angle)| ThickenError::FacesPart {
+                    edge,
+                    at,
+                    angle,
+                }),
+            )
+        }
         result => result.map(|wall| wall.solid),
     }
 }
+
+/// Number of equal parts of an edge at whose bounds the angle between its faces is compared for
+/// [`ThickenError::FacesPart`]: the place is a mark for the user, so it needs to be right to a small part of the edge
+/// only, and a failure may cost these few normals.
+const SHARPEST_SEGMENTS: usize = 32;
 
 /// A wall as [`between`] builds it.
 struct Wall {

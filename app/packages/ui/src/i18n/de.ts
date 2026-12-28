@@ -2713,6 +2713,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.OverlapsAtRim':
     'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die versetzten Flächen neben ihr überlappen sich dort auf eine Weise, die sich noch nicht bauen lässt.',
   'error.Operation.Thicken.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
+  'error.Operation.Thicken.FacesPart':
+    'Die Wand lässt sich an {o0} nicht schließen: An der markierten Stelle knicken die Flächen daneben um {a0}° gegeneinander ab, und bei dieser Dicke treffen sich ihre Offsets nicht mehr. Verringere die Dicke, wechsle die Seite oder verrunde die Kante.',
   'error.Operation.Thicken.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
   'error.Operation.Thicken.LayersCross':
