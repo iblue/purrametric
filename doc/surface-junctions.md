@@ -103,6 +103,29 @@ Two cases are not covered. Where one arm has its start in the middle of the stre
 
 The first rule costs the place of each supplied point against the crest per turn, with an evaluation, a projection and a point of the crest for one inside the zone. The question for a rim costs one more point of the crest per turn. The starts at the border of a zone cost the normals in the turn and one search across the crest per turn without another start, and the question for the side one evaluation of the branch and one of the Surface per sample that lies beside a traced stretch. The rule for the stopped ends costs the place of each stopped end against the crest per turn; for one inside the zone the second order of both Surfaces in the turn, and one more trace of the branch where they touch there. The rule for an unproven band costs, per end the search would leave undecided, the place of each supplied point where the Surfaces touch against the crests, and two root searches along the crest. In a turn it adds two searches across the crest, one more trace per branch that ends there and the trace of an arm without one. The rule for the split costs the second derivatives of both Surfaces per point.
 
+## The last piece into a fixed end
+
+A guide that stops in the zone of a turn or of a junction ends in the point the search knows there. That end has no direction of its own, since the normals are parallel in it. It takes the tangent and the curvature of the node before it. The last piece has these at both of its ends, and in the zone nothing corrects it.
+
+The nearer a node lies to the end, the less its tangent and its curvature say. In the corner of two rounds on one plane, the older one curvature-continuous and 2 mm wide, the newer one conic and 2.5 mm wide, the cut leaves the contact Curve of the newer round as y = 1.1 · x^1.5 beside it. One guide had its last node 4.5·10⁻⁵ mm before the corner. The cut lies 3.3·10⁻⁷ mm beside the contact Curve there, and the normals of the two rounds are 4.5·10⁻⁸ rad apart. A rounding of 1.4·10⁻¹⁴ mm in the height moves the node by 3·10⁻⁷ mm. Its tangent was off by 0.09 rad and its curvature two thousand times too large, 2.4·10⁵ per mm. The guide left the cut sideways by 1.7·10⁻⁴ mm on its last 3·10⁻⁴ mm and crossed the contact Curve beside the corner, so the check of the Body rightly refused it. Rounds 0.01 mm narrower or wider were built: their guides happened to stop 1.4·10⁻⁴ mm before the corner. The error of a fitted band does the same farther out, 2·10⁻¹⁰ mm of it at 2·10⁻³ mm.
+
+The last piece is a step of the guide, and its curvature turns a step by at most the bound of the march, 0.11 rad. That bound tells a node of the branch from a node of the noise:
+
+| Last node of the guide inside the zone | What the guide does |
+|---|---|
+| The end does not lie ahead of it, or lies 0.11 rad or more off its tangent | The node gives way, and the question is asked of the one before it |
+| Its curvature, over the way to the end, turns it by at most 0.11 rad | It stays |
+| Its curvature turns it further, and from no earlier node in the zone does the guide run into the end with less turn altogether | It stays, for the branch itself bends that far |
+| Its curvature turns it further, and from an earlier node the guide runs into the end with less turn altogether | The nodes after that one give way |
+
+The turn is the sum of the angles between the legs of the control polygons, over the pieces between the nodes that stay and the last one. For the guide above it falls from 1.24 rad to 0.47 rad from node to node, and jumps to 11.3 rad with the last one. The first node of the chunk and the nodes outside the zone never give way.
+
+Three other rules fail. If a node gives way as long as its curvature turns the piece too far, the first node just below the bound decides: one with 0.109 rad is still disturbed and swings the guide by 2·10⁻⁵ mm. A branch that really bends that far would lose all its nodes in the zone. A bound in length on the curvature times the square of the step drops the regular nodes of long steps. Comparing the turns of every guide, without asking the curvature first, takes nodes from regular guides as well: at 40 % of the ends in the part tests instead of one in 150.
+
+One thing is not covered. Where the last step of a regular guide is long, the last piece lies on the far side of the cut, since it runs into the end with the direction of its node: up to 1.3·10⁻⁴ mm beside the cut, 3·10⁻³ mm before the end. It does not cross the crest, and it keeps to both Surfaces far within the tolerance.
+
+The rule costs one product per fixed end, and for an end whose last node turns too far the control polygons of two pieces per node in the zone, without an allocation.
+
 ## Rebuilding and imprinting
 
 A trace from one side may stop at the crossing while a trace from the opposite side passes it. The two traces then share an arm. Count each arm once before assigning outgoing directions, both when splitting an exact passage and when rebuilding one inside the touch zone. A stopped branch retains its original seed and takes precedence over the same arm recovered by splitting a longer trace.

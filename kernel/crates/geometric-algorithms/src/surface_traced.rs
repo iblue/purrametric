@@ -10437,6 +10437,53 @@ mod tests {
     }
 
     #[test]
+    fn the_arms_of_a_cusp_run_into_the_turn_on_their_side_of_the_crest() {
+        // The cut of many graphs, as far from the origin as a part reaches: there a coordinate rounds to 4·10⁻¹⁵. The
+        // guide of every arm stops at another distance before the turn. Where that is some hundred thousandths, the
+        // surfaces are parallel up to the rounding, and the tangent and the curvature of the last node are noise. Led
+        // into the turn with them, an arm would run across the crest, on which the two arms meet only in the turn.
+        const GRAPHS: u32 = 100;
+        const FLATTEST: f64 = 0.05;
+        const STEEPEST: f64 = 0.4;
+        const RIM: f64 = 1.2;
+        // The last stretch before the turn, longer than the last piece of such a guide, and the places looked at.
+        const STRETCH: f64 = 1e-3;
+        const PLACES: u32 = 400;
+        let turn = Vec3::new(13.4, 10.0, 24.5);
+        let place = pm_numerics::Transform::from_translation(turn);
+        for k in 0..GRAPHS {
+            let c = FLATTEST + (STEEPEST - FLATTEST) * f64::from(k) / f64::from(GRAPHS);
+            let (rising, round, mut region) = cut_of_a_cubic_graph(c, 0.0, (0.97, RIM));
+            let (rising, round) = (rising.transformed(&place), round.transformed(&place));
+            region.space = Box3::new(region.space.min + turn, region.space.max + turn);
+            let height = c * RIM * RIM * RIM;
+            let far = |x: f64| turn + Vec3::new(x, RIM, height);
+            let hints = Hints {
+                through: vec![turn, far(half_width_at(height)), far(-half_width_at(height))],
+                ..Hints::default()
+            };
+            let x = rising.intersect(&round, &region, &hints, TOL).expect("resolved");
+            assert_eq!(x.branches.len(), 2, "the two arms for c = {c}: {:?}", x.points);
+            for arm in &x.branches {
+                let (from, to) = if arm.curve.eval(arm.t0).coincides(turn, TOL) {
+                    (arm.t0, arm.t1)
+                } else {
+                    (arm.t1, arm.t0)
+                };
+                let side = (arm.curve.eval(to).x - turn.x).signum();
+                for i in 0..=PLACES {
+                    let way = STRETCH * f64::from(i) / f64::from(PLACES);
+                    let beside = (arm.curve.eval(from + way * (to - from).signum()).x - turn.x) * side;
+                    assert!(
+                        beside > -LINEAR_RESOLUTION,
+                        "c = {c}: {beside} beyond the crest, {way} before the turn"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn both_arms_of_a_turn_are_found_where_the_range_ends_close_beside_the_crest() {
         // The range of the graph ends 0.003 beside the crest on one side, as the band of a round is searched a little
         // beyond its contact curve: the short arm leaves it within the zone of the turn. The long one leaves it on the
