@@ -111,6 +111,9 @@ impl CurveChange {
     }
 
     /// The changes of the curve at its parameter `t` with each of its points.
+    ///
+    /// # Preconditions
+    /// `t` lies in the range of the curve, also for a closed one.
     pub(crate) fn at(&self, t: f64) -> Vec<PointChange> {
         let alike = |place: f64, rate: f64| PointChange {
             place: Mat3::IDENTITY * place,

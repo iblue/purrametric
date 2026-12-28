@@ -906,6 +906,28 @@ fn verified_data_preserve_the_polynomials_and_limit_every_search() {
     );
 }
 
+/// The sector (u, u v) over [0, 1]², one point at u = 0.
+fn sector() -> NurbsSurface {
+    let line = || Arc::new(KnotVector::clamped_uniform(1, 1).unwrap());
+    let points = vec![Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y];
+    NurbsSurface::new(line(), line(), points, Vec::new()).unwrap()
+}
+
+#[test]
+fn a_pole_stays_the_end_of_the_surface_among_the_limits_of_its_data() {
+    let limited = sector().limited_to_data(region(0.0, 0.75, 0.0, 1.0));
+    let domain = limited.domain(Box2::unbounded());
+    assert_eq!(domain.range, region(0.0, 0.75, 0.0, 1.0));
+    let data = Some(DomainLimit::EndOfData);
+    assert_eq!(domain.limits, [Some(DomainLimit::Pole), data, data, data]);
+}
+
+#[test]
+#[should_panic(expected = "data of a Surface with a pole reach it")]
+fn data_do_not_end_before_a_pole() {
+    sector().limited_to_data(region(0.25, 0.75, 0.0, 1.0));
+}
+
 #[test]
 fn limiting_a_periodic_fit_keeps_the_entire_turn() {
     let whole = tube();

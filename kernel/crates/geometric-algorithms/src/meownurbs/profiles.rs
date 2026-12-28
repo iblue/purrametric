@@ -43,7 +43,7 @@ use pm_numerics::{
 };
 
 use super::band::Band;
-use super::{FillEdge, MeowFailure, MeowFill, MeowSource, height_jet};
+use super::{FillEdge, MeowFailure, MeowFill, MeowSource, folded, height_jet};
 
 /// The tangent of the largest angle by which a profile leaving a held rim turns along it toward the other rim's
 /// point: 45°. Profiles square to a rim that bends toward the band fan in and cross a little way in; turned along the
@@ -280,7 +280,7 @@ impl Rim {
         let at = other(u);
         let fe = &chain[run.piece];
         let (p, mut d, mut a) = leave(src, fe, run.t_at(u), at, lean);
-        let own = held(src, fe);
+        let own = src.holds(fe);
         for (vertex, neighbour, place, t_own, t_near) in [
             (run.below, &self.runs[(k + n - 1) % n], u0, run.t_at(u0), {
                 let nb = &self.runs[(k + n - 1) % n];
@@ -292,7 +292,7 @@ impl Rim {
             }),
         ] {
             let near = &chain[neighbour.piece];
-            if vertex == Vertex::Through || !held(src, near) {
+            if vertex == Vertex::Through || !src.holds(near) {
                 continue;
             }
             let reach = width * if own { EASE_HELD } else { EASE_FREE };
@@ -333,11 +333,6 @@ impl Rim {
     fn vertex_places(&self) -> impl Iterator<Item = f64> + '_ {
         self.runs.iter().map(move |r| r.u0().rem_euclid(self.l))
     }
-}
-
-/// Whether the piece is held beyond position: asked for G1 or more, with a face beside.
-fn held(src: &MeowSource, fe: &FillEdge) -> bool {
-    fe.continuity > Continuity::G0 && src.beside(fe.edge).is_some()
 }
 
 /// What the vertex where `after` starts and `before` ends asks of the profiles: [`Vertex::Through`] where both are the
@@ -398,7 +393,7 @@ fn rise(f: f64) -> f64 {
 fn leave(src: &MeowSource, fe: &FillEdge, t: f64, other: Vec3, lean: f64) -> (Vec3, Vec3, Vec3) {
     let p = src.curve(fe.edge).eval(t);
     let chord = other - p;
-    if !held(src, fe) {
+    if !src.holds(fe) {
         return (p, chord, Vec3::ZERO);
     }
     let length = chord.length();
@@ -545,14 +540,8 @@ impl Profiles<'_> {
             .collect();
         let v_knots = KnotVector::new(N - 1, across, false).map_err(|_| MeowFailure::Surface)?;
         let points: Vec<Vec3> = spline.points().iter().flat_map(|r| r.0).collect();
-        let surface =
-            NurbsSurface::new(Arc::clone(spline.knots()), Arc::new(v_knots), points, Vec::new()).map_err(|_| {
-                if top > Continuity::G0 {
-                    MeowFailure::ContinuityNotMet
-                } else {
-                    MeowFailure::Folds
-                }
-            })?;
+        let surface = NurbsSurface::new(Arc::clone(spline.knots()), Arc::new(v_knots), points, Vec::new())
+            .map_err(|_| folded(top))?;
         let deviation = self.deviation(&surface, spline.knots());
         Ok(MeowFill {
             surface,

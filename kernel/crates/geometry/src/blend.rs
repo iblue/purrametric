@@ -1436,6 +1436,34 @@ impl BlendSection {
         )
     }
 
+    /// Whether the band of the section is built up to the point where its supports become tangent. The arc keeps its
+    /// full circle there with both contacts at the shoulder. A curvature-continuous band closes with one row in a pole
+    /// ([`crate::CurvatureStrip::closed_at`]). A conic shrinks as well ([`Self::shrinks_where_tangent`]), but its fit
+    /// has no such end. A width and a chamfer do not shrink.
+    ///
+    /// # Returns
+    /// True for a ball given by its radius with the arc or a curvature-continuous curve.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// assert!(BlendSection::circular(Law::Constant(1.0)).closes_in_a_point());
+    /// assert!(!BlendSection::conic(Law::Constant(1.0), Law::Constant(0.5)).closes_in_a_point());
+    /// ```
+    pub fn closes_in_a_point(&self) -> bool {
+        matches!(
+            self,
+            BlendSection::Ball {
+                size: BallSize::Radius(_),
+                curve: BallCurve::Arc | BallCurve::Curvature { .. },
+            }
+        )
+    }
+
     /// Whether the cross section closes in a point where the supports become tangent, so that the blend can run out
     /// there: the section of a ball whose size is its radius, whose contacts come together as the wedge closes. The
     /// arc of the ball lies between them, a conic in the triangle of the two tangents, which closes with them, and the
@@ -3939,7 +3967,8 @@ impl Blended {
     /// # Parameters
     /// - `definition` supplies the rolling ball, Edge and solver frames.
     /// - `strip` is the accepted fit over the selected interval.
-    /// - `arc` is the reference profile at the lower end.
+    /// - `arc` is the reference profile at the first prescribed section
+    ///   ([`CurvatureStrip::prescribed`]).
     ///
     /// # Preconditions
     /// The strip covers the entire selection. The moving section,
@@ -3969,8 +3998,8 @@ impl Blended {
         strip: CurvatureStrip,
         arc: CurvatureArc,
     ) -> Result<Self, SolveError> {
-        let t_ref = definition.t0();
-        let selected = Range::new(t_ref, definition.t1());
+        let t_ref = strip.prescribed().lo();
+        let selected = Range::new(definition.t0(), definition.t1());
         let (a, b) = strip.net.u_knots().range();
         assert!(
             pm_numerics::equal_exact(
@@ -6364,21 +6393,21 @@ mod tests {
     #[test]
     fn the_predicates_of_a_section_follow_from_its_ball_and_its_curve() {
         let one = || Law::Constant(1.0);
-        // The section, then is_ball_arc, shrinks_where_tangent, is_chord, contacts_tangential.
+        // The section, then is_ball_arc, shrinks_where_tangent, closes_in_a_point, is_chord, contacts_tangential.
         let rows = [
-            (BlendSection::circular(one()), [true, true, false, true]),
+            (BlendSection::circular(one()), [true, true, true, false, true]),
             (
                 BlendSection::conic(one(), Law::Constant(0.5)),
-                [false, true, false, true],
+                [false, true, false, false, true],
             ),
             (
                 BlendSection::Ball {
                     size: BallSize::Radius(one()),
                     curve: BallCurve::Curvature { shape: 0.5, g3: false },
                 },
-                [false, true, false, true],
+                [false, true, true, false, true],
             ),
-            (chord_width(1.0), [true, false, false, true]),
+            (chord_width(1.0), [true, false, false, false, true]),
             (
                 BlendSection::Ball {
                     size: BallSize::Width(one()),
@@ -6386,14 +6415,15 @@ mod tests {
                         rho: Law::Constant(0.5),
                     },
                 },
-                [false, false, false, true],
+                [false, false, false, false, true],
             ),
-            (BlendSection::Chamfer(one(), one()), [false, false, true, false]),
+            (BlendSection::Chamfer(one(), one()), [false, false, false, true, false]),
         ];
         for (section, expected) in rows {
             let answers = [
                 section.is_ball_arc(),
                 section.shrinks_where_tangent(),
+                section.closes_in_a_point(),
                 section.is_chord(),
                 section.contacts_tangential(),
             ];

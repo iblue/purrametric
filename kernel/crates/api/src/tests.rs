@@ -8396,7 +8396,11 @@ fn an_interpolating_spline_is_tangent_to_a_converted_surface_sketch_boundary() {
         .find(|f| matches!(f.spec, FeatureSpec::SurfaceSketch { .. }))
         .expect("the last Surface Sketch")
         .name;
-    let (boundary, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (opened, header, envelope) = ui.send_raw(RequestBody::OpenSketch { feature, quality: None });
+    let ReplyResult::Ok { body } = opened.result else {
+        panic!("the Surface Sketch opens");
+    };
+    let (boundary, _) = sketch(body);
     let position = |view: &SketchView, name| {
         Vec3::from(
             view.points
@@ -8406,23 +8410,27 @@ fn an_interpolating_spline_is_tangent_to_a_converted_surface_sketch_boundary() {
                 .position,
         )
     };
-    // The first two controls of the saved clamped cubic define its tangent line. The Surface
-    // Sketch rebuilds its flat chart on opening, so compare to the saved positions within the
-    // local tolerance of a boundary Curve.
-    let first = Vec3::new(2.242044956589967, -1.6439382600431667, 0.0);
-    let next = Vec3::new(2.5439079740911685, -1.4735846530940175, 0.0);
+    // The boundary Curve that starts nearest to this place of the flat, which follows the Surface of the fill.
+    let place = Vec3::new(2.24, -1.64, 0.0);
     let (curve, start) = boundary
         .entities
         .iter()
-        .find_map(|e| {
-            let EntitySpec::FixedCurve { ends: Some([a, _]) } = e.geometry else {
-                return None;
-            };
-            position(&boundary, a)
-                .coincides(first, pm_numerics::MAX_LOCAL_TOL)
-                .then_some((e.name, a))
+        .filter_map(|e| match e.geometry {
+            EntitySpec::FixedCurve { ends: Some([a, _]) } => Some((e.name, a)),
+            _ => None,
         })
-        .expect("the boundary Curve");
+        .min_by(|a, b| {
+            let away = |start| (position(&boundary, start) - place).length();
+            away(a.1).total_cmp(&away(b.1))
+        })
+        .expect("a boundary Curve");
+    // Its tangent there: that of the parabola through its first three points, which lie on it.
+    let line = sketch_polyline(&envelope, &header, curve);
+    assert!(line[0].coincides(position(&boundary, start), pm_numerics::MAX_LOCAL_TOL));
+    let (first, second) = (line[1] - line[0], line[2] - line[1]);
+    let (h, k) = (first.length(), second.length());
+    let (toward, onward) = (first * (1.0 / h), second * (1.0 / k));
+    let tangent = toward - (onward - toward) * (h / (h + k));
     let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: vec![
             SketchOp::AddPoint {
@@ -8463,14 +8471,11 @@ fn an_interpolating_spline_is_tangent_to_a_converted_surface_sketch_boundary() {
     let direction = (position(&related, handle) - position(&related, start))
         .normalized()
         .expect("a nonzero handle");
-    let origin = position(&related, start);
-    for control in [first, next] {
-        let off = direction.cross(control - origin).length();
-        assert!(
-            off <= pm_numerics::MAX_LOCAL_TOL,
-            "{control:?} misses the tangent by {off}"
-        );
-    }
+    let off = direction.cross(tangent).length() * (h + k);
+    assert!(
+        off <= pm_numerics::MAX_LOCAL_TOL,
+        "the handle misses the tangent by {off}"
+    );
 }
 
 #[test]

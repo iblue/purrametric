@@ -680,6 +680,10 @@ Rotate the new side through the original signed turn. Resolve the resulting vect
 
 "Smooth" means: the tangents at the vertex deviate by less than shifts a point at distance d by the linear resolution.
 
+**The tolerance of a new Vertex.** An Edge can lie beside its Face within its tolerance, for example a line along which a fill was fitted. It grows as that line, and the new Vertex is its end. The moved Edge ends up to one linear resolution beside that Point, the most the search for the corner accepts, plus the accuracy of its fit. The Lane of the growing Edge ends beside it by up to the tolerance of that Edge. Both can be more than the linear resolution. So the Vertex is measured once the new boundary stands, as the full check measures it, and takes the largest distance as its tolerance. The boundary is checked for crossings after that, because two Lanes that cross within the tolerance of their Vertex meet there. A Vertex that holds its ends stays as it is. A new part of an Edge takes what it deviates in the same way, at least the tolerance of the Edge.
+
+At an old corner between two pieces of one line, the feature then merges the pieces into one Edge. This Edge takes the Lane of one piece, run on over the others, and the Lane can end farther from the new Vertex than the Lane of the last piece did. The merge gives the Vertex that distance too, up to the largest local tolerance. Beyond that it leaves the pieces apart.
+
 Failure, always as an error of the feature, never as a half result:
 
 | Situation | Error |
@@ -687,6 +691,7 @@ Failure, always as an error of the feature, never as a half result:
 | the edge lies between two faces | `NotBoundary` |
 | An Edge ends at a geometric limit or a proposed continuation would skip existing data | `EdgeEnds` with the Edge |
 | a boundary edge does not reach the distance (it runs alongside the selected edge), or the new vertices of an edge overtake each other (the sides meet before the distance) | `SidesDoNotMeet` |
+| A growing Edge leaves the Surface of its Face, on the way or at its new end, by more than the largest local tolerance | `SidesDoNotMeet` |
 | The Surface ends before the distance, for example at a pole | `SurfaceEnds` with the domain limit |
 | The Surface folds along the path or inside the proposed boundary | `SurfaceEnds` with `Folds`, shown as `SurfaceFolds` |
 | the new edge crosses itself (the distance is larger than the radius of curvature of an edge hollow toward the outside), or the face would lie on itself (once around a periodic surface) | `CrossesItself` |

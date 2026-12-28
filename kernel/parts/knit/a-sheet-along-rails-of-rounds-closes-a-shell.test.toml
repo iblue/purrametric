@@ -1,17 +1,18 @@
-description = "A lofted sheet along two rails that are edges of the rounds of an open shell, knit with that shell into a solid: every edge of the shell along a rail joins the edges of the faces that end at its joints."
+description = "A lofted sheet along two rails that are edges of the rounds of an open shell, knit with that shell into a solid: every edge of the shell along a rail joins the edges of the faces that end at its joints. The solid is imported and its faces are knit again; beside its fitted wall a round ends 0.23 before the vertex and leaves that piece of the edge."
 
-# Checked by hand: the shell has 21 faces, 53 edges, 33 vertices and the area 53789.898, the sheet 4 faces, 13 edges of
-# which 3 lie inside, and the area 2191.530: together 25 faces and 55981.427. The 7 edges of the opening are divided at
-# the 3 joints of the rails that lie inside an edge, which gives the 10 edges of the rim of the sheet: 53 + 3 + 3 = 59
-# edges and 33 + 3 = 36 vertices, and 36 - 59 + 25 = 2, a closed body without a hole.
+# Checked by hand: the shell has 20 faces, 51 edges, 32 vertices and the area 53789.898, the sheet 4 faces, 13 edges of
+# which 3 lie inside, and the area 2191.530: together 24 faces and 55981.427. The 7 edges of the opening are divided at
+# the 3 joints of the rails that lie inside an edge, which gives the 10 edges of the rim of the sheet: 51 + 3 + 3 = 57
+# edges and 32 + 3 = 35 vertices, and 35 - 57 + 24 = 2, a closed body without a hole. The triangles of the solid, summed
+# up and carried on to the chord 0, hold 611853.0, 0.3 from the measured volume.
 
 [[bodies]]
-name = "Extrude 1 · Body()"
+name = "Loft 1 · Body()"
 shells = 1
-faces = 25
-edges = 59
-vertices = 36
+faces = 24
+edges = 57
+vertices = 35
 genus = 0
-volume = 611852.7023151211
-area = 55981.42721190586
-centroid = [23.37403667097332, -38.11474201403466, 24.864541452652603]
+volume = 611852.7015378703
+area = 55981.42725473287
+centroid = [23.374036723849073, -38.11474200251813, 24.86454145418678]
