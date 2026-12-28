@@ -771,8 +771,10 @@ pub(super) fn new_range(
 /// over the edge:
 ///
 /// - the curve of each lane, on the surface `surface_of` gives for the lane, and the new curve;
-/// - the curve of each lane of the edge, on its own face, and the curve of the edge. The image stands on the curve in
-///   the parameter plane, and one fitted over the edge says nothing about the edge beyond its ends.
+/// - the curve of each lane of the edge, on its own face, and the curve of the edge, as far as both have points. The
+///   image stands on the curve in the parameter plane, and one fitted over the edge says nothing about the edge beyond
+///   its ends. Beyond the data of the curve of the edge (a branch of an intersection bounded where its data end) there
+///   is no edge to lie beside: the curves of the lanes alone continue it, and the first measure holds them together.
 ///
 /// Whether the world can store it is decided with every tolerance of the plan.
 ///
@@ -802,10 +804,15 @@ pub(super) fn run_on_tolerance<'a>(
             .lanes()
             .filter(|lane| plan.lanes.iter().any(|(id, _)| *id == lane.id()))
         {
-            let own = along
-                .curve()
-                .deviation_on_surface(lane.face().surface(), along.pcurve(lane), a, b);
-            tol = larger_tolerance(tol, own);
+            let (curve, pcurve) = (along.curve(), along.pcurve(lane));
+            let shared = [curve.domain(a, b).range, pcurve.domain(a, b).range];
+            let [Some(on_curve), Some(on_pcurve)] = shared else {
+                continue;
+            };
+            if let Some(both) = on_curve.meet_exact(on_pcurve) {
+                let own = curve.deviation_on_surface(lane.face().surface(), pcurve, both.lo(), both.hi());
+                tol = larger_tolerance(tol, own);
+            }
         }
     }
     tol
@@ -884,6 +891,47 @@ mod tests {
             "beyond, it lies 1 beside the edge at the far end"
         );
         assert!(exceeds_local_tolerance(tol((t0, far))));
+    }
+
+    #[test]
+    fn an_image_runs_on_beyond_the_data_of_the_curve_of_its_edge_by_its_lanes_alone() {
+        // The edge of the top of a block as a branch of an intersection has it: its curve ends with its data at both
+        // ends of the edge, the line in the parameter plane goes on. The image runs on by 5 at either end.
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+        let top = world.face(crate::skin_tests::face_facing(&world, body, Vec3::Z));
+        let lane = top.lanes().next().expect("a lane of the top");
+        let (id, edge, line, surface) = (
+            lane.id(),
+            lane.edge().id(),
+            lane.pcurve().clone(),
+            top.surface().clone(),
+        );
+        let [t0, t1] = [lane.edge().t0(), lane.edge().t1()];
+        // Six control points in equal steps run along the line with its parameter.
+        let [start, end] = [t0, t1].map(|t| lane.edge().curve().eval(t));
+        let points: [Vec3; 6] = std::array::from_fn(|k| start + (end - start) * (k as f64 / 5.0));
+        let data = pm_geometry::NurbsCurve::from_c2_quintics(&[t0, t1], &[points], None)
+            .expect("a straight curve")
+            .bounded([pm_geometry::DomainLimit::EndOfData; 2]);
+        world.edge_mut(edge).set_curve(Curve::Nurbs(Arc::new(data)));
+        let raised = surface.transformed(&Transform::from_translation(Vec3::Z));
+        let plan = EdgePlan {
+            curve: Curve::Surface(Arc::new(SurfaceCurve::new(raised.clone(), line.clone()))),
+            at: [t0, t1],
+            lanes: vec![(id, line)],
+            reversed: false,
+            span: None,
+            around: None,
+            verify_trim: false,
+            tol: LINEAR_RESOLUTION,
+        };
+        let along = Reaching {
+            edge: world.edge(edge),
+            grown: None,
+        };
+        let tol = run_on_tolerance(&along, &plan, (t0 - 5.0, t1 + 5.0), |_| &raised);
+        assert_eq!(tol, LINEAR_RESOLUTION, "the edge has no point there to lie beside");
     }
 
     /// The top of a block of 20 × 10 × 10 raised by 1, with the region its new edges may use, and a line on it from the

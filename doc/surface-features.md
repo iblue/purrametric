@@ -1015,6 +1015,7 @@ An edge that has to go beyond its old end at its vertex (the boundary edges at t
 |---|---|
 | the image of the Edge reaches the offset beyond from there | the nearest place it reaches it |
 | it reaches it only beyond the end of the Edge, and the Curve of the Lane was fitted over the Edge in the parameter plane and leaves the Edge there | none, `EdgeLost`: a fitted Curve says nothing beyond its ends |
+| the same, and the Curve of the Edge ends with its data (a branch of an intersection) | on the image along the Curves of the Lanes: there is no Edge to leave, and the Curves of the Lanes on the new Surfaces must lie on each other within the tolerance, else `EdgeLost` |
 | lies on the kept side, and the Curve ends with its data (the Edge of an intersection, cut at the Vertex) | the Curve grows along the intersection of the Surfaces of its two Faces, as in [extending](nurbs-extension.md), until its image reaches the offset beyond; both ends grow into one Curve |
 | lies on the side that is cut off, and the Edge starts tangentially to the offset beyond (a straight rim that runs into the foot of a round wall) | the first place on the Edge itself, walking from the Vertex to its other end |
 | none of these gives a place | `VertexSplits` |
