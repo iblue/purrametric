@@ -211,6 +211,13 @@ What the sizes give, measured with outlines scaled between 0.991 and 1.009 about
 | The wall runs on into a front without curvature at its start | builds where the tower stands upright. Leaning, it fails with `IntersectionFailed` from 0.999 to 0.9999, and in some cases at 0.99999 and 1.00001: the two fronts lie on each other within the tolerance over a stretch without a known end |
 | The front and the wall end in a cusp | fails with `Unresolved` or `NotManifold`, for a leaning tower at 1.00001 and 1.0001 also with `IntersectionFailed`: from 0.994 to 1.006 at a front without curvature, from 0.995 to 1.005 where it runs straight at both ends, and from 0.9995 to 1.0005 at a cylinder. The tips are thinner than the tolerance, and beside each other nothing tells which is the outer one |
 
+### Open points
+
+Both fail with a named error and leave the Bodies as they were.
+
+- **A leaning tower at a smooth corner whose front starts without curvature:** `IntersectionFailed(FaceFace, NotConverged)` from 0.999 to 0.9999 times the size of the wall, and in some cases at 0.99999 and 1.00001. What is missing is a rule for where the stretch ends over which the two fronts lie on each other within the tolerance.
+- **Outlines that end in a cusp:** `Unresolved`, `NotManifold` or `IntersectionFailed`, from 0.994 to 1.006 at a front without curvature, from 0.995 to 1.005 where it runs straight at both ends, and from 0.9995 to 1.0005 at a cylinder. What is missing is a rule for which of two tips thinner than the tolerance is the outer one.
+
 ## Ordering branches at a spherical pole
 
 In the parameter rectangle every meridian has the same tangent. Around a pole they form a fan of rays. For the order of departing Lanes, measure distance from the pole along a meridian and use longitude as the polar angle. This chart has the metric of the tangent plane at its origin. Measure the departure of a PCurve from its ray in this chart with the Edge tolerance in length units. The usual comparison by turn, then curvature on a shared tangent, applies.
