@@ -1,0 +1,16 @@
+# By hand 373395.8159 mm³: the area of the inner walls over the thickness, integrated by the rule of Simpson from 0 to
+# 1.58 mm (191300.5154 mm², the Faces of the solid that stay closed, 187676.4063 at 0.79 and 184017.6400) and from 1.6
+# to 2 mm (183924.5552, 182992.4038 at 1.8 and 182057.8042), and by the trapezium between the two, where the line goes.
+# The walls are 2 mm thick everywhere, measured over the inner walls and along their Edges.
+description = "Two bent tubes on a flat bottom, one end turned by 40 degrees, hollowed by 2 mm inside with the four ends open. The bottom cuts the turned end in a line of 17 mm. Inside, the tube leaves the bottom before the end from 1.6 mm on: the line is gone with both its Vertices, the inner rim of the end is a ring, and the two curves of the inner bottom and the inner tube run on into each other in a smooth Vertex."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 16
+edges = 47
+vertices = 31
+genus = 3
+volume = 373395.811382853
+area = 376091.7189640834
+centroid = [-209.9653432049866, 45.962597718325696, 24.57513488980372]

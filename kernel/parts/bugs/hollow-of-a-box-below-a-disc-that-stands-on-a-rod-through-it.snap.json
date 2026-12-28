@@ -145,21 +145,21 @@
         "BandParts": 148,
         "CandidatePairs": 1098,
         "Classifications": 9193,
-        "CurveEvaluations": 110030,
+        "CurveEvaluations": 112466,
         "CurveSurfaceIntersections": 504,
         "FaceIntersections": 128,
-        "IsolationParts": 19454,
+        "IsolationParts": 22200,
         "LeafCopies": 7,
-        "MarchingSteps": 192,
-        "NewtonSolves": 10148,
-        "NewtonSteps": 20027,
-        "NotConverged": 520,
-        "Projections": 29674,
+        "MarchingSteps": 624,
+        "NewtonSolves": 11798,
+        "NewtonSteps": 22483,
+        "NotConverged": 590,
+        "Projections": 29929,
         "QuadratureIntervals": 364,
-        "RootSteps": 1359,
+        "RootSteps": 1451,
         "SubdivisionPairs": 324,
-        "SurfaceEvaluations": 288585,
-        "SurfaceIntersections": 172
+        "SurfaceEvaluations": 351441,
+        "SurfaceIntersections": 208
       }
     }
   ]
