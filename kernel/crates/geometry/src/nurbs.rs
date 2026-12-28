@@ -2534,6 +2534,22 @@ impl NurbsCurve2 {
 }
 
 impl NurbsCurve {
+    /// The hulls of the pieces over [t0, t1], united in their order; unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval of the range.
+    fn hull_box(&self, t0: f64, t1: f64) -> Box3 {
+        let mut b = Box3::empty();
+        let reach = self.hull_points(t0, t1, |p| b = b.union(&Box3::from_points([p])));
+        match reach {
+            Reach::Bounded => b,
+            Reach::Unbounded => {
+                let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+                Box3::new(inf * -1.0, inf)
+            }
+        }
+    }
+
     /// The squared distance from the curve over `part` as a polynomial of its parameter ([`SquaredDistance`]), the
     /// fraction s of which is the parameter lo + (hi − lo) · s; none where `part` crosses a knot, over which it is no
     /// single polynomial.
@@ -2784,16 +2800,17 @@ impl CurveEval for NurbsCurve {
         self.boxes
             .space
             .get_or_build((total_order_key(t0), total_order_key(t1)), || {
-                let mut b = Box3::empty();
-                let reach = self.hull_points(t0, t1, |p| b = b.union(&Box3::from_points([p])));
-                match reach {
-                    Reach::Bounded => b.expanded(LINEAR_RESOLUTION),
-                    Reach::Unbounded => Box3::new(
-                        Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
-                        Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
-                    ),
-                }
+                self.hull_box(t0, t1).expanded(LINEAR_RESOLUTION)
             })
+    }
+
+    /// The hulls of the pieces, united in their order and grown by the resolution of their largest coordinate;
+    /// unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval of the range.
+    fn tight_box(&self, t0: f64, t1: f64) -> Box3 {
+        self.hull_box(t0, t1).grown_by_rounding()
     }
 
     /// The spans of the range ([`Nurbs::spans`]) and the box of each, as the default gives them, kept per range
@@ -3480,6 +3497,25 @@ mod tests {
         let along = change.normalized().expect("a parabola");
         let past = (from - along * from.dot(along)).length();
         pm_numerics::hypotenuse_integral(from.dot(along), change.length(), past, 0.0, 1.0)
+    }
+
+    #[test]
+    fn a_closed_curve_of_one_span_has_its_length_and_its_centroid() {
+        // A drop: a cubic that ends where it begins, at a corner, symmetric about the x axis.
+        let corner = Vec3::X * 10.0;
+        let points = vec![corner, Vec3::new(20.0, -8.0, 0.0), Vec3::new(20.0, 8.0, 0.0), corner];
+        let drop = NurbsCurve::bezier(points).expect("regular");
+        let (length, moment) = drop.length_moment(0.0, 1.0).expect("converges");
+        assert!((drop.length(0.0, 1.0).expect("converges") - length).abs() < 1e-10);
+        // The same curve in two spans, neither of which closes.
+        let halves = [(0.0, 0.5), (0.5, 1.0)].map(|(a, b)| drop.length_moment(a, b).expect("converges"));
+        assert!((length - halves[0].0 - halves[1].0).abs() < 1e-10, "{length}");
+        assert!((moment - halves[0].1 - halves[1].1).length() < 1e-9, "{moment:?}");
+        assert!((halves[0].0 - halves[1].0).abs() < 1e-10);
+        // Longer than twice the way to its farthest point, at x = 17.5, and shorter than its control polygon.
+        let polygon = 2.0 * sqrt(10.0 * 10.0 + 8.0 * 8.0) + 16.0;
+        assert!(length > 15.0 && length < polygon, "{length}");
+        assert!(moment.y.abs() < 1e-9 && moment.x > corner.x * length);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::boolean_tests::run;
 use crate::prelude::*;
 use crate::sweep_tests::{assert_volume, by_cell, checked, polygon};
 use crate::tests::{circle, name, sheet};
-use crate::{BoolOp, ProfileLoop, SweepPath};
+use crate::{BoolOp, ProfileLoop, SweepOrientation, SweepPath};
 
 /// The radius of the helix of the tests, in mm.
 const RADIUS: f64 = 10.0;
@@ -40,6 +40,7 @@ fn helix(turns: f64) -> SweepPath {
         ),
         directions: vec![Some(Vec3::X)],
         twist: 0.0,
+        orientation: SweepOrientation::FollowsPath,
     }
 }
 

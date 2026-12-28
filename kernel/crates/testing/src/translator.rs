@@ -82,7 +82,7 @@ use pm_features::{
     EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError, FeatureFailure, FilletCrossSection,
     FilletFeature, FilletSet, Located, LoftConnection, LoftFeature, LoftPoints, Need, Overflow, ParameterError, Part,
     PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult,
-    RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature, ToolOperation,
+    RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature, SweepOrientation, ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
@@ -4713,6 +4713,8 @@ enum Sweep {
     Path {
         /// The entities of the path.
         path: Vec<Reference>,
+        /// Whether the profile turns with the path.
+        orientation: SweepOrientation,
     },
     /// A loft through the sections of the regions, one per sketch.
     Loft {
@@ -4777,7 +4779,9 @@ impl Sweep {
                 )
                 .with_radial_alignment(false),
             ),
-            Sweep::Path { path } => Feature::Sweep(SweepFeature::new(name, profile, path.clone(), 0.0, result)),
+            Sweep::Path { path, orientation } => Feature::Sweep(
+                SweepFeature::new(name, profile, path.clone(), 0.0, result).with_orientation(*orientation),
+            ),
         }
     }
 
