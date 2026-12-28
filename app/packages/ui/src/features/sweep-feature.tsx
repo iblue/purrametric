@@ -229,6 +229,7 @@ function SweepPage({ spec, awaiting, failure, change }: FeaturePageProps<'sweep'
           value={spec.orientation}
           options={ORIENTATIONS}
           change={(orientation) => change(withOrientation(spec, orientation))}
+          stacked
         />
         {spec.orientation === 'followsPath' && (
           <>
