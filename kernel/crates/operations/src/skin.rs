@@ -84,6 +84,7 @@ mod built;
 mod corner;
 mod drawn;
 mod edge;
+mod free_end;
 mod gap;
 mod image;
 mod kind;
@@ -103,6 +104,7 @@ mod reach;
 mod rim;
 #[cfg(test)]
 mod rule_tests;
+mod shallow;
 mod shells;
 mod split;
 mod step;
@@ -112,6 +114,7 @@ mod wall;
 
 pub(crate) use arranged::arranged;
 pub(crate) use built::built;
+pub(crate) use free_end::{Flap, FlapCorner, FlapEdge, FreeEnd, OverEdge, Stem};
 pub use image::FaceImage;
 use kind::{EdgeKind, kind_along};
 use lanes::lanes_in;
@@ -184,9 +187,9 @@ pub enum SkinError {
     VertexSplits(VertexId),
     /// The offsets of two faces that cut into each other end apart at the vertex, where the edge between the two ends
     /// at the boundary of the sheet: the offset of one face ends beside its boundary edge, which leans out of the plane
-    /// across the edge, before that of the other, which goes on up to the side over it. Or the faces of an edge that
-    /// ends there part, and the wall over the edge meets the wall over a face beside it again beyond its end
-    /// ([`mitre`]). The offsets exist; their ends are not covered.
+    /// across the edge, before that of the other, which goes on up to the side over it, in a way [`free_end`] does not
+    /// cover. Or the faces of an edge that ends there part, and the wall over the edge meets the wall over a face
+    /// beside it again beyond its end ([`mitre`]). The offsets exist; their ends are not covered.
     OverlapsAtRim(VertexId),
     /// Two loops of the face cross each other: some points of one lie on the other side of the other than before and
     /// some do not, so the face keeps a region its loops do not bound. Or they have passed each other everywhere, so
@@ -404,6 +407,9 @@ pub(crate) fn offset_faces(
         // A sheet of no face is none: where every face vanishes, the first gap is the failure.
         if let Some(why) = plan.nothing_left() {
             return Err(why.into());
+        }
+        if let Some(vertex) = plan.flap() {
+            return Err(SkinError::OverlapsAtRim(vertex).into());
         }
         plans.push(plan);
     }

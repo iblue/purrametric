@@ -1,0 +1,13 @@
+description = "Bug report 2026-12-27-223049: a sheet of eight Faces (a Freeform extended on its Surface, a sweep, planes and MeowNurbs fills between them), thickened by 1 mm behind. Faces beside each other are tangent or nearly so along parts of their Edges, where the crossing of their offsets is not determined, and the image of an Edge from an intersection runs on by 0.001 mm beyond the data of its Curve. The history is that of the report, with the shape of the Freeform given by one entry per control point. Failed with EdgeLost."
+# The volume is that of the 8197.945 mm² of the sheet at 1 mm, plus 49.88 mm³ where the walls part over the Edges and by
+# the curvature of the Faces; the same sheet in front loses 45.2 mm³.
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 29
+edges = 77
+vertices = 50
+genus = 0
+volume = 8247.823828
+area = 16932.021948

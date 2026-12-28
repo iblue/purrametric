@@ -495,3 +495,15 @@ fn an_edge_on_the_end_of_a_surface_is_judged_by_the_derivatives_of_its_faces_not
         "the third derivative at the places of the curve runs from {lo} to {hi}"
     );
 }
+
+#[test]
+fn the_sharpest_place_of_a_fold_is_on_it_with_its_angle_and_an_open_edge_has_none() {
+    let fold = 0.5;
+    let (world, shared, open) = hinge(fold);
+    let (at, angle) = world.edge(shared).sharpest_place(4).expect("two faces");
+    assert!((angle - fold).abs() < 1e-12);
+    // The angle is the same all along: a place of the edge.
+    let edge = world.edge(shared);
+    assert!((edge.t0()..=edge.t1()).contains(&at), "{at}");
+    assert_eq!(world.edge(open).sharpest_place(4), None);
+}

@@ -8,6 +8,7 @@ use pm_topology::BodyKind;
 
 use crate::planar_tests::{box_walls, last, new_part, walls};
 use crate::tests::{block, circle};
+use crate::thicken::thicken_failure;
 use crate::tool_tests::{reference, sketch_on};
 use crate::{
     BasePlane, Feature, FeatureError, OperationError, ParameterError, Part, State, ThickenFeature, ThickenSide,
@@ -150,4 +151,40 @@ fn a_tube_thickened_beyond_its_axis_fails_with_its_face() {
         }
     }
     assert_eq!(failures, 1, "towards the axis only");
+}
+
+#[test]
+fn a_failure_names_its_object_and_its_place() {
+    let part = box_walls();
+    let state = last(&part);
+    let world = state.world();
+    let body = world.body(state.bodies()[0]);
+    let edge = body
+        .edges()
+        .find(|edge| edge.lanes().count() == 2)
+        .expect("a corner of the walls");
+    let vertex = edge.start().expect("no ring");
+    let named = |error: ThickenError| {
+        let FeatureError::Operation(failure) = thicken_failure(world, error) else {
+            panic!("a failure of the operation");
+        };
+        (failure.objects, failure.position)
+    };
+    let at = vertex.point();
+    let of_edge = vec![edge.name().expect("named").clone()];
+    let apart = ThickenError::FacesPart {
+        edge: edge.id(),
+        at: edge.t0(),
+        angle: 1.5,
+    };
+    assert_eq!(named(apart), (of_edge.clone(), Some(at)));
+    assert_eq!(named(ThickenError::SideFails(edge.id())), (of_edge, None));
+    let of_vertex = vec![vertex.name().expect("named").clone()];
+    for error in [
+        ThickenError::Skin(SkinError::VertexSplits(vertex.id())),
+        ThickenError::Skin(SkinError::OverlapsAtRim(vertex.id())),
+        ThickenError::SidesDoNotClose(vertex.id()),
+    ] {
+        assert_eq!(named(error), (of_vertex.clone(), Some(vertex.point())), "{error:?}");
+    }
 }

@@ -369,6 +369,17 @@ pub trait AnalysisEdgeRef {
     /// As for [`AnalysisEdgeRef::missed_continuity`] up to G3.
     fn joint_mismatch(self, segments: usize) -> Option<JointMismatch>;
 
+    /// The place of the edge at which its two faces turn most against each other: its parameter and the angle between the
+    /// normals there, in rad from 0 to π, over the samples of [`AnalysisEdgeRef::missed_continuity`]; the first of
+    /// equal ones. None for an edge without two lanes.
+    ///
+    /// # Preconditions
+    /// `segments` ≥ 1.
+    ///
+    /// # Cost
+    /// Per sample both normals.
+    fn sharpest_place(self, segments: usize) -> Option<(f64, f64)>;
+
     /// The curvature comb of the curve of the edge over its range ([`pm_geometry::Curve::comb`]): about `density`
     /// teeth, one run per span.
     ///
@@ -1083,6 +1094,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
 
     fn joint_mismatch(self, segments: usize) -> Option<JointMismatch> {
         continuity::joint_mismatch(self, segments)
+    }
+
+    fn sharpest_place(self, segments: usize) -> Option<(f64, f64)> {
+        continuity::sharpest_place(self, segments)
     }
 
     fn joins_near_smoothly(self) -> bool {

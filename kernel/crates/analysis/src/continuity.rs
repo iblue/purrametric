@@ -509,19 +509,30 @@ impl JointMismatch {
     }
 }
 
-/// How far the two faces of `edge` are from continuing each other for the orders up to `up_to`, at `segments` + 1 places
+/// The two lanes of `edge` with the samples between their faces for the orders up to `up_to`, at `segments` + 1 places
 /// at equal steps of its parameter, its ends among them; the curvatures and their rates of a lower order than G2 are not
 /// measured and infinite. None for an edge without exactly two lanes.
-fn mismatch_up_to(edge: EdgeRef<'_>, segments: usize, up_to: Continuity) -> Option<JointMismatch> {
+fn samples_up_to(
+    edge: EdgeRef<'_>,
+    segments: usize,
+    up_to: Continuity,
+) -> Option<([LaneRef<'_>; 2], Vec<ContinuitySample>)> {
     assert!(segments >= 1, "an edge is sampled in at least one segment");
     let mut lanes = edge.lanes();
     let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
         return None;
     };
-    let samples: Vec<ContinuitySample> = (0..=segments)
+    let samples = (0..=segments)
         .map(|k| measure(edge, [a, b], place(edge, segments, k), up_to))
         .collect();
-    Some(JointMismatch::of_samples(&samples, lever_of([a, b])))
+    Some(([a, b], samples))
+}
+
+/// How far the two faces of `edge` are from continuing each other over the samples of [`samples_up_to`]. None for an
+/// edge without exactly two lanes.
+fn mismatch_up_to(edge: EdgeRef<'_>, segments: usize, up_to: Continuity) -> Option<JointMismatch> {
+    let (lanes, samples) = samples_up_to(edge, segments, up_to)?;
+    Some(JointMismatch::of_samples(&samples, lever_of(lanes)))
 }
 
 /// See [`crate::AnalysisEdgeRef::joint_mismatch`].
@@ -568,6 +579,24 @@ pub(crate) fn missed_continuity(edge: EdgeRef<'_>, required: Continuity, segment
     mismatch_up_to(edge, segments, required)
         .map(|joint| joint.missed(required, edge.tolerance()))
         .unwrap_or_default()
+}
+
+/// See [`crate::AnalysisEdgeRef::sharpest_place`].
+pub(crate) fn sharpest_place(edge: EdgeRef<'_>, segments: usize) -> Option<(f64, f64)> {
+    let (_, samples) = samples_up_to(edge, segments, Continuity::G1)?;
+    samples
+        .iter()
+        .map(|sample| (sample.t, sample.angle))
+        .reduce(|sharpest, next| {
+            match compare_exact(
+                next.1,
+                sharpest.1,
+                "angles at the places of one edge, the largest is told; the first of equal ones",
+            ) {
+                Ordering::Greater => next,
+                Ordering::Less | Ordering::Equal => sharpest,
+            }
+        })
 }
 
 /// The continuity of one edge: see [`crate::AnalysisWorld::continuity`].

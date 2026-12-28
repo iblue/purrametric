@@ -1008,10 +1008,14 @@ impl Coded for OperationFailure {
                 });
             }
             OperationError::Thicken(error) => {
+                if let ThickenError::FacesPart { angle, .. } = error {
+                    data.number(*angle);
+                }
                 data.segment("Thicken").segment(match error {
                     // The two images of one face, on the two sides of the sheet.
                     ThickenError::Skin(SkinError::Crosses(a, b)) if a == b => "LayersCross",
                     ThickenError::Skin(error) => skin_segment(error),
+                    ThickenError::FacesPart { .. } => "FacesPart",
                     ThickenError::SidesDoNotClose(_) => "SidesDoNotClose",
                     ThickenError::SideFails(_) => "SideFails",
                 });
@@ -3104,6 +3108,36 @@ mod tests {
             assert_eq!(view.code, code);
             assert_eq!(view.objects, vec![names.id(&object)], "{code}");
         }
+    }
+
+    #[test]
+    fn faces_that_part_in_a_wall_tell_their_edge_the_place_and_the_angle() {
+        use pm_arena::Id;
+        use pm_topology::EdgeId;
+
+        let mut names = NameTable::new();
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let error = ThickenError::FacesPart {
+            edge: EdgeId::from_index(3),
+            at: 0.5,
+            angle: 2.5,
+        };
+        let failure = OperationFailure {
+            operation: OperationKind::Thicken,
+            error: OperationError::Thicken(error),
+            objects: vec![face()],
+            position: Some(at),
+        };
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers, view.position),
+            (
+                "Operation.Thicken.FacesPart",
+                names.ids(&[face()]),
+                vec![2.5],
+                Some([1.0, 2.0, 3.0])
+            ),
+        );
     }
 
     #[test]
