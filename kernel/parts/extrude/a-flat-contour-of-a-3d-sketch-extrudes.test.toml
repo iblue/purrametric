@@ -1,0 +1,26 @@
+description = "A 3D sketch whose curves lie in the plane z = 0: a line drawn between two converted Vertices, and two lines and an arc converted from the Edges of an extrusion. They close one contour, whose region extrudes as that of a planar sketch does, along the normal its contour gives: the region lies left of the drawn line, so that is +z."
+
+# By hand: a rectangle of 26.28057 by 49.69420 with half a disc of radius 13.14028 on it, extruded by 10: the volume 10 (w h + pi r^2 / 2) = 15772.17, the area 10 (2 h + w + pi r) + 2 (w h + pi r^2 / 2)
+# = 4823.94, and the centroid at half the height above z = 0, which is the side the region faces.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 535859.3290630907
+area = 56672.83598067213
+centroid = [-11.531178490060435, 8.402626755467466, 15.0]
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 15772.167215378427
+area = 4823.937380567381
+centroid = [-10.751146788990823, -61.82664372051307, 5.0]

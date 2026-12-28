@@ -98,6 +98,7 @@ A surface sweeps curves, and any curves that lie in one plane: the regions and c
 | Curves | Plane | Error |
 |---|---|---|
 | planar sketch | that of the sketch | |
+| regions of a spatial sketch | that of the regions ([spatial-regions.md](spatial-regions.md)) | `Sketch.NotInOnePlane` for regions or curves beside it |
 | spatial sketch or edges, in a plane | that plane | |
 | spatial sketch or edges, on one line | through the line, across the course | `ProfileAlongPath`, where the line runs along the course |
 | spatial sketch or edges, in no plane | none | `ProfileInNoPlane` (open point below) |
@@ -106,7 +107,7 @@ A surface sweeps curves, and any curves that lie in one plane: the regions and c
 
 Curves in no plane are open: principle 3 keeps every face regular only for curves in the plane of the profile. A curve off it can run along its own motion, so they need a rule that asks for the velocity of every point to cross its curve.
 
-A solid sweeps regions of a planar sketch only.
+A solid sweeps regions of a planar sketch, or regions of a spatial sketch that lie in one plane ([spatial-regions.md](spatial-regions.md)).
 
 ### 6. The path
 

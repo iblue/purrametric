@@ -111,6 +111,9 @@ pub enum SketchError {
     /// a conic, a text, a shape other than an arc, a mirror, a pattern about a point (in space it lies about a line) and
     /// a derivation other than Convert, which work in the plane. The entity or the one operated on, if there is one.
     PlanarOnly(Option<Name>),
+    /// Regions and entities of a spatial sketch chosen for one profile do not lie in the plane of the first of the
+    /// regions. Those outside it, sorted.
+    NotInOnePlane(Vec<Name>),
     /// The constraint or the pattern exists only in a spatial sketch, and the sketch is planar: along the z axis and
     /// the distance in z, which a planar sketch, whose points have z = 0, has not, and a pattern about a line, which
     /// leads out of the plane. The line or the first point it refers to; of a pattern in a file the pattern.
@@ -224,6 +227,7 @@ impl SketchError {
             E::WallCornerOpen(names) => E::WallCornerOpen(all(names)),
             E::WallReverses(names) => E::WallReverses(all(names)),
             E::PlanarOnly(name) => E::PlanarOnly(name.map(f)),
+            E::NotInOnePlane(names) => E::NotInOnePlane(all(names)),
             E::SpatialOnly(name) => E::SpatialOnly(f(name)),
             E::Lost(names) => E::Lost(all(names)),
             E::KnotMultiplicity(name) => E::KnotMultiplicity(f(name)),

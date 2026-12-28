@@ -194,6 +194,7 @@ function row(name: number, spec: Revived<FeatureView>['spec']): Revived<FeatureV
 function sketchWithRegion(feature: number, region: number) {
   return {
     feature,
+    regionGaps: [],
     pieces: [],
     frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const,
     curves: [],
@@ -204,6 +205,7 @@ function sketchWithRegion(feature: number, region: number) {
         positions: new Float32Array(0),
         triangles: new Uint32Array(0),
         inSketchProfile: false,
+        startsReversed: false,
         laid: null,
       },
     ],

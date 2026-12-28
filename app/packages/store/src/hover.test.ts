@@ -91,6 +91,7 @@ const VIEW = composeView(EMPTY_VIEW, {
   sketches: [
     {
       feature: SKETCH,
+      regionGaps: [],
       pieces: [],
       frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
       points: [{ point: SKETCH_POINT, position: [0, 0, 0] }],
@@ -101,6 +102,7 @@ const VIEW = composeView(EMPTY_VIEW, {
           positions: new Float32Array(0),
           triangles: new Uint32Array(0),
           inSketchProfile: true,
+          startsReversed: false,
           laid: null,
         },
       ],

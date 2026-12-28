@@ -915,6 +915,9 @@ impl Coded for ReferenceError {
             ReferenceError::Lost => {
                 data.segment("Lost");
             }
+            ReferenceError::NotFlat { deviation } => {
+                data.segment("NotFlat").number(*deviation);
+            }
             ReferenceError::Unclear(candidates) => {
                 data.segment("Unclear").objects(candidates);
             }
@@ -1715,6 +1718,9 @@ impl Coded for SketchError {
             }
             SketchError::PlanarOnly(name) => {
                 data.segment("PlanarOnly").objects(name.iter());
+            }
+            SketchError::NotInOnePlane(names) => {
+                data.segment("NotInOnePlane").objects(names);
             }
             SketchError::SpatialOnly(name) => {
                 data.segment("SpatialOnly").objects([name]);

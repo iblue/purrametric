@@ -1380,8 +1380,11 @@ impl<'a> Input<'a> {
         let Some(held) = self.kept(name) else {
             return Ok(None);
         };
-        let state = self.state()?;
-        Ok((held.resolve(state, Need::Many) != Err(ReferenceError::Lost)).then_some(held))
+        let gone = matches!(
+            held.resolve(self.state()?, Need::Many),
+            Err(ReferenceError::Lost | ReferenceError::NotFlat { .. })
+        );
+        Ok((!gone).then_some(held))
     }
 
     /// The reference by the name `name` that the feature being changed holds, whether or not anything of the input

@@ -299,6 +299,8 @@ mod sketch_mirror_tests;
 #[cfg(test)]
 mod sketch_pattern_tests;
 #[cfg(test)]
+mod spatial_regions_tests;
+#[cfg(test)]
 mod spline_tests;
 #[cfg(test)]
 mod split_line_tests;

@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use pm_arena::{Arena, PersistentMap};
 use pm_expression::Expression;
-use pm_geometry::Frame;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{Frame, Plane, Surface};
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
 use pm_numerics::Vec3;
 
@@ -19,6 +20,7 @@ use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
 use crate::pattern::{InstanceOf, PatternAxis, PatternLayout, SketchPattern};
 use crate::place::{FacesLaidFlat, FacesMemory};
+use crate::regions::Region;
 use crate::solve::{Diagnosis, solve};
 
 /// The space a sketch lies in: the plane z = 0 of its coordinate system, or the whole space of it.
@@ -83,7 +85,7 @@ impl FramePlane {
 /// change and, except `drag`, analyse.
 ///
 /// # Cost
-/// 1008 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
+/// 1024 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
 /// derivation, about 200 per pattern and an entry of the index per object, in nodes shared between versions.
 #[derive(Clone, Debug)]
 pub struct Sketch {
@@ -106,6 +108,9 @@ pub struct Sketch {
     patterns: Arena<PatternId, SketchPattern>,
     index: PersistentMap<Name, SketchObject>,
     analysis: SketchAnalysis,
+    /// The regions of a sketch laid into a plane of a spatial one ([`Sketch::in_plane_of`]), which keep the names they
+    /// have there; none in every other sketch, which forms its own.
+    regions: Option<Arc<[Region]>>,
 }
 
 impl Sketch {
@@ -252,7 +257,63 @@ impl Sketch {
             patterns: Arena::new(),
             index,
             analysis: SketchAnalysis::default(),
+            regions: None,
         }
+    }
+
+    /// This spatial sketch laid into the plane `plane` (a frame in its coordinates) as a planar one: every point
+    /// dropped onto the plane, the frame that of the plane in the world, everything under its name and its ID. The
+    /// entities of `bounding` bound its regions, all others are construction geometry. A curve taken over as it is
+    /// becomes its image in the plane where it lies in it. A sketch to read (its curves, contours and walls), not to
+    /// edit: its constraints are those of the spatial sketch.
+    ///
+    /// # Preconditions
+    /// The sketch is spatial; `plane` is right-handed; the curves of `bounding` lie in it within the linear resolution.
+    ///
+    /// # Cost
+    /// O(points + entities): the arenas are copied where they change.
+    pub(crate) fn laid_in(&self, plane: &Frame, bounding: &BTreeSet<EntityId>) -> Sketch {
+        assert!(self.space == SketchSpace::Spatial, "a planar sketch lies in its plane");
+        let into = plane.to_world().inverse();
+        let mut laid = Sketch {
+            space: SketchSpace::Planar,
+            frame: plane.transformed(&self.frame.to_world()),
+            frame_planes: None,
+            ..self.clone()
+        };
+        let points: Vec<SketchPointId> = self.points.iter().map(|(id, _)| id).collect();
+        for id in points {
+            let point = laid.points.get_mut(id);
+            point.position = in_plane(into.apply_point(point.position));
+        }
+        let own = Plane::new(*plane);
+        let flat = Surface::Plane(Plane::new(Frame::WORLD));
+        let entities: Vec<EntityId> = self.entities.iter().map(|(id, _)| id).collect();
+        for id in entities {
+            let entity = laid.entities.get_mut(id);
+            entity.construction |= !bounding.contains(&id);
+            if let EntityGeometry::FixedCurve(fixed) = &mut entity.geometry
+                && let Some((image, _)) = fixed.curve.in_plane(&own, fixed.t0, fixed.t1)
+            {
+                let (curve, scale, shift) = image.curve_on(&flat);
+                fixed.curve = Arc::new(curve);
+                (fixed.t0, fixed.t1) = (scale * fixed.t0 + shift, scale * fixed.t1 + shift);
+            }
+        }
+        laid
+    }
+
+    /// The sketch with `regions` as its regions, those of a spatial sketch in the plane it is laid into.
+    pub(crate) fn with_regions(self, regions: Vec<Region>) -> Sketch {
+        Sketch {
+            regions: Some(regions.into()),
+            ..self
+        }
+    }
+
+    /// The regions a sketch laid into a plane of a spatial one has from there; none for every other sketch.
+    pub(crate) fn laid_regions(&self) -> Option<&[Region]> {
+        self.regions.as_deref()
     }
 
     /// The name of a plane of the frame of the spatial sketch named `sketch`: 3D Sketch 1 / Plane 1, 2 and 3 for the

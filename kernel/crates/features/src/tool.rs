@@ -12,6 +12,8 @@
 //! lose its target as soon as the user switched between a new body and removing material, because Extrude 3 would
 //! become Cut 1. The same holds for a revolved cut.
 
+use std::sync::Arc;
+
 use pm_analysis::prelude::*;
 use pm_geometry::{ChainPiece, CurveEval, CurvePart, CurvesPlane, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
@@ -24,7 +26,7 @@ use pm_operations::{
     BoolOp, KnitError, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
 };
 use pm_operations::{CurveFit, CurveProfile};
-use pm_sketch::{EntityId, Sketch, SketchContour, SketchLoop, SketchProfile, SketchSegment, SketchSpace};
+use pm_sketch::{EntityId, Sketch, SketchContour, SketchError, SketchLoop, SketchProfile, SketchSegment, SketchSpace};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeChain, EdgeId, FaceId, FaceRef, World};
 
 use crate::copies::Creator;
@@ -840,7 +842,8 @@ pub(crate) fn marker(ctx: &Regeneration<'_>, solid: BodyId, regions: &[Name]) ->
     }
 }
 
-/// What the profile of a feature holds of one sketch, as its references resolve: the regions and the curves.
+/// What the profile of a feature holds of one sketch, as its references resolve: the regions and the curves; of a
+/// spatial sketch the regions of one plane.
 ///
 /// Invariant: at least one region or curve; `curves` and `entities` hold the same entities, in the order first hit, and
 /// `curve_references` one index for each; a
@@ -850,6 +853,10 @@ pub(crate) fn marker(ctx: &Regeneration<'_>, solid: BodyId, regions: &[Name]) ->
 pub(crate) struct ProfileNames {
     /// The index of the sketch in the state.
     pub(crate) sketch: u32,
+    /// The sketch the profile is formed in: that of the state, or for regions of a spatial sketch that sketch laid
+    /// into their plane ([`SketchEntry::in_plane_of`]). Its frame, its regions and its entities are those of the
+    /// profile, by the same names and IDs.
+    pub(crate) entry: Arc<SketchEntry>,
     /// The index of the first reference that hits the sketch, among the references of the feature.
     pub(crate) first: usize,
     /// The names of the regions.
@@ -902,7 +909,10 @@ pub(crate) enum OnFaces {
 /// `kinds` (regions, Sketch entities, Faces, Edges, construction curves; [`ProfileResult::profile_kinds`] for a profile
 /// that is swept), the objects of sketches grouped by sketch in the order the sketches are first hit, which is the
 /// order of the choice, the edges and the curves apart. One group for a profile that is swept; for a loft one section per
-/// group of regions, per chain of the curves of a group and per chain of edges.
+/// group of regions, per chain of the curves of a group and per chain of edges. Regions of a spatial sketch are a group
+/// per plane, the entities of that sketch in its first group. Every group of regions of a spatial sketch is given the
+/// sketch in their plane ([`SketchEntry::in_plane_of`]): the one place that does so for the features that take a
+/// profile.
 ///
 /// # Preconditions
 /// `kinds` holds regions, entities of a sketch, edges or construction curves only.
@@ -911,7 +921,8 @@ pub(crate) enum OnFaces {
 /// [`FeatureError::Reference`] for a reference that does not resolve, with [`crate::ReferenceError::WrongKind`] for an
 /// object of a kind not in `kinds`, e.g. a curve in the profile of a solid, and for an object of a Surface Sketch,
 /// which lies on its Faces and has no frame to carry a profile into space ([`State::on_faces`]), except a region where
-/// `on_faces` takes regions or a curve where it takes curves. Every other sketch has a frame.
+/// `on_faces` takes regions or a curve where it takes curves. Every other sketch has a frame. [`FeatureError::Sketch`]
+/// with [`SketchError::NotInOnePlane`] for entities of a spatial sketch beside the plane of the regions with them.
 ///
 /// # Cost
 /// The resolutions, plus O(hits × (sketches + edges)) to group them.
@@ -957,11 +968,24 @@ pub(crate) fn resolve_profiles(
             if ctx.input().on_faces(hit) && !taken {
                 return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
             }
-            let at = match groups.iter().position(|group| group.sketch == sketch) {
+            let entry = ctx.input().shared_sketch(sketch);
+            let name = ctx.input().name_of(hit);
+            let joins = |group: &ProfileNames| {
+                group.sketch == sketch
+                    && match (hit, group.regions.first()) {
+                        (Located::Region(_, r), Some(first)) if entry.sketch.space() == SketchSpace::Spatial => {
+                            let first = entry.regions.iter().find(|region| region.name == *first);
+                            first.is_some_and(|first| first.shares_plane(&entry.regions[r as usize]))
+                        }
+                        _ => true,
+                    }
+            };
+            let at = match groups.iter().position(joins) {
                 Some(at) => at,
                 None => {
                     groups.push(ProfileNames {
                         sketch,
+                        entry: Arc::clone(&entry),
                         first: index,
                         regions: Vec::new(),
                         region_references: Vec::new(),
@@ -972,7 +996,7 @@ pub(crate) fn resolve_profiles(
                     groups.len() - 1
                 }
             };
-            let (name, group) = (ctx.input().name_of(hit), &mut groups[at]);
+            let group = &mut groups[at];
             match hit {
                 Located::Region(..) => {
                     group.regions.push(name);
@@ -987,12 +1011,38 @@ pub(crate) fn resolve_profiles(
             }
         }
     }
+    for group in &mut groups {
+        let laid = group.entry.in_plane_of(&group.regions, &group.entities);
+        if let Some(laid) = laid.map_err(FeatureError::Sketch)? {
+            group.entry = Arc::new(laid);
+        }
+    }
     Ok(ChosenProfile {
         faces,
         sketches: groups,
         edges,
         curves,
     })
+}
+
+/// That the objects `groups` of a profile that takes one sketch, or one plane of a spatial one, are of several.
+fn several_places(ctx: &Regeneration<'_>, groups: &[ProfileNames]) -> FeatureError {
+    let first = groups.first().expect("a profile has at least one region or curve");
+    if groups.iter().all(|group| group.sketch == first.sketch) {
+        // The regions of one spatial sketch in several planes: those outside the plane of the first.
+        let mut outside: Vec<Name> = groups[1..].iter().flat_map(|group| group.regions.clone()).collect();
+        outside.sort();
+        return FeatureError::Sketch(SketchError::NotInOnePlane(outside));
+    }
+    let mut sketches: Vec<u32> = Vec::new();
+    for group in groups {
+        if !sketches.contains(&group.sketch) {
+            sketches.push(group.sketch);
+        }
+    }
+    FeatureError::Parameter(ParameterError::ProfileFromDifferentSketches(sketch_names(
+        ctx, sketches,
+    )))
 }
 
 /// The profile of a surface as its references resolve ([`resolve_surface_profile`]).
@@ -1019,7 +1069,7 @@ pub(crate) enum SurfaceProfile {
 ///
 /// # Errors
 /// Those of [`resolve_profiles`]; [`ParameterError::ProfileFromDifferentSketches`] for regions and curves of more than
-/// one sketch; [`ParameterError::ProfileOfSketchAndEdges`] for curves of a sketch with Edges or construction curves;
+/// one sketch, [`SketchError::NotInOnePlane`] for those of several planes of a spatial one; [`ParameterError::ProfileOfSketchAndEdges`] for curves of a sketch with Edges or construction curves;
 /// [`ParameterError::ProfileBranches`] where more than two chosen Edges meet at a Vertex, by the names of the
 /// references that hit them.
 ///
@@ -1036,10 +1086,7 @@ pub(crate) fn resolve_surface_profile(
         if chosen.sketches.len() == 1 {
             return Ok(SurfaceProfile::Sketch(chosen.sketches.remove(0)));
         }
-        let sketches = chosen.sketches.iter().map(|group| group.sketch).collect();
-        return Err(FeatureError::Parameter(ParameterError::ProfileFromDifferentSketches(
-            sketch_names(ctx, sketches),
-        )));
+        return Err(several_places(ctx, &chosen.sketches));
     }
     if !chosen.sketches.is_empty() {
         return Err(FeatureError::Parameter(ParameterError::ProfileOfSketchAndEdges));
@@ -1381,8 +1428,10 @@ fn chain_contour(pieces: &[ChainPiece], names: &[Name], ends: Option<[Name; 2]>,
 ///
 /// # Errors
 /// Those of [`resolve_profiles`]; [`ParameterError::ProfileFromDifferentSketches`] if the regions and curves lie in
-/// more than one sketch; [`ParameterError::ProfileInSpace`] if they are curves of a spatial sketch: what extrudes
-/// or revolves a profile takes its plane from the sketch. The sketch of the profile lies in a plane, or on Faces.
+/// more than one sketch, [`SketchError::NotInOnePlane`] if they lie in several planes of a spatial one;
+/// [`ParameterError::ProfileInSpace`] if they are curves of a spatial sketch without a region: what extrudes or
+/// revolves a profile takes its plane from the sketch, or from the regions of a spatial one. The sketch of the profile
+/// ([`ProfileNames::entry`]) lies in a plane, or on Faces.
 ///
 /// # Cost
 /// The resolutions.
@@ -1399,19 +1448,15 @@ pub(crate) fn resolve_profile(
     );
     let mut groups = chosen.sketches;
     if groups.len() == 1 {
-        let entry = ctx.input().sketch_at(groups[0].sketch);
-        return match entry.sketch.space() {
+        return match groups[0].entry.sketch.space() {
             SketchSpace::Planar => Ok(groups.remove(0)),
             SketchSpace::Spatial => Err(FeatureError::Parameter(ParameterError::ProfileInSpace(
-                entry.name.clone(),
+                groups[0].entry.name.clone(),
             ))),
         };
     }
     assert!(!groups.is_empty(), "a profile has at least one region or curve");
-    let sketches = groups.iter().map(|group| group.sketch).collect();
-    Err(FeatureError::Parameter(ParameterError::ProfileFromDifferentSketches(
-        sketch_names(ctx, sketches),
-    )))
+    Err(several_places(ctx, &groups))
 }
 
 /// The middle of the profile of the regions and curves `profile` (named in `state`) of the sketch in `frame`, in space:

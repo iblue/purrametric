@@ -8,9 +8,12 @@ use pm_analysis::prelude::*;
 use pm_cache::Cache;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame};
-use pm_naming::{EntityKind, Locator, Name, Relation};
-use pm_numerics::{Box3, Range, Transform, Vec3, compare_exact, equal_exact};
-use pm_sketch::{CurveOnFaces, Region, Sketch, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace};
+use pm_naming::{EntityKind, Evidence, Locator, Name, Relation};
+use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec3, compare_exact, equal_exact};
+use pm_sketch::{
+    CurveOnFaces, EntityId, Region, RegionGap, Sketch, SketchError, SketchObject, SketchPath, SketchPiece,
+    SketchRegions, SketchSpace,
+};
 use pm_topology::{BodyId, BodyKind, World};
 use pm_trace::Module;
 
@@ -20,7 +23,7 @@ use crate::edge_piece::CutEdges;
 use crate::error::{FeatureError, FeatureWarning};
 use crate::freeform::FreeformFeatureReport;
 use crate::index::{IndexEntry, NameIndex};
-use crate::plane_choice::PlanePlace;
+use crate::plane_choice::{BasePlane, PlanePlace};
 use crate::reference::Located;
 use crate::sketch_piece::CutCurves;
 use crate::surface_placement::{ImagePiece, SurfacePlacement};
@@ -344,8 +347,9 @@ fn middle_of_image(image: &[ImagePiece]) -> Option<Vec3> {
 /// A solved sketch in a state, with its regions and the pieces of its curves, and for a Surface Sketch its Faces laid
 /// flat.
 ///
-/// Invariant: `sketch` is solved and its name is `name`; `regions` are the regions of `sketch` in its plane, sorted by
-/// name, none for a Surface Sketch; `pieces`, once formed, are the pieces of the curves of `sketch`
+/// Invariant: `sketch` is solved and its name is `name`; `regions` are the regions of `sketch`, in its plane or for a
+/// spatial sketch in the planes of its flat contours ([`Region::plane`]), sorted by name, none for a Surface Sketch,
+/// with `gaps` why curves of a spatial sketch bound none; `pieces`, once formed, are the pieces of the curves of `sketch`
 /// ([`Sketch::pieces`]), which lie in its coordinates and so stay with a sketch moved to another frame; `faces` is
 /// present exactly for a Surface Sketch ([`Sketch::boundary`]), its Faces laid flat, and the frame of `sketch` is
 /// their frame, with `on_faces` its regions on them. Established by [`SketchEntry::new`] and
@@ -362,6 +366,8 @@ pub struct SketchEntry {
     pub sketch: Sketch,
     /// The regions with their names.
     pub regions: Vec<Region>,
+    /// Why curves of a spatial sketch bound no regions; empty for every other sketch.
+    pub gaps: Vec<RegionGap>,
     /// The pieces of the curves, by entity and along it, or why they cannot be formed; formed on first use.
     pieces: Cache<Result<Vec<SketchPiece>, SketchError>>,
     /// The Faces of a Surface Sketch laid flat; none for every other sketch.
@@ -384,9 +390,88 @@ impl SketchEntry {
             name,
             sketch,
             regions,
+            gaps: Vec::new(),
             pieces: Cache::new(),
             faces: None,
             on_faces: None,
+        }
+    }
+
+    /// The entry of the solved sketch `sketch` of the sketch feature `name` with the regions it has and why curves of it
+    /// have none ([`Sketch::regions_with_gaps`]).
+    ///
+    /// # Preconditions
+    /// `sketch` is solved and no Surface Sketch.
+    ///
+    /// # Errors
+    /// That of the regions of a planar sketch.
+    ///
+    /// # Cost
+    /// The regions of the sketch.
+    pub fn with_its_regions(name: Name, sketch: Sketch) -> Result<SketchEntry, SketchError> {
+        let SketchRegions { regions, gaps } = sketch.regions_with_gaps()?;
+        Ok(SketchEntry {
+            gaps,
+            ..SketchEntry::new(name, sketch, regions)
+        })
+    }
+
+    /// The sketch in whose plane a profile of the regions `regions` and the entities `entities` of this sketch lies, as
+    /// an entry of its own: none where that is this sketch (a planar one, a Surface Sketch) or where the profile has
+    /// no regions; for regions of a spatial sketch the sketch laid into their plane ([`Sketch::in_plane_of`]). Every
+    /// feature that takes regions asks this one place and then works as on a planar sketch.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::in_plane_of`].
+    ///
+    /// # Cost
+    /// O(1) for a sketch in a plane, else that of [`Sketch::in_plane_of`].
+    pub(crate) fn in_plane_of(
+        &self,
+        regions: &[Name],
+        entities: &[EntityId],
+    ) -> Result<Option<SketchEntry>, SketchError> {
+        if self.sketch.space() == SketchSpace::Planar || regions.is_empty() {
+            return Ok(None);
+        }
+        let laid = self.sketch.in_plane_of(&self.regions, regions, entities)?;
+        let of_plane = laid.regions()?;
+        Ok(Some(SketchEntry::new(self.name.clone(), laid, of_plane)))
+    }
+
+    /// The motion that carries the coordinates of the loops of `region`, a region of this sketch, into the world.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn region_to_world(&self, region: &Region) -> Transform {
+        region.plane.to_world().then(&self.sketch.frame().to_world())
+    }
+
+    /// Whether a feature made of `region` alone, a region of this sketch, starts out reversed (its `flip`) so that it
+    /// goes the way a user expects: never for a sketch in a plane, whose normal the user chose. A region of a spatial
+    /// sketch has a normal that serves its name, not the user; from it the feature goes up, to the side of +z of the
+    /// world. Where the plane stands upright, within the linear resolution over the region, neither side is up: then
+    /// to the side a sketch on the nearest base plane faces ([`BasePlane::nearest`]). It is asked once, when the
+    /// feature is made, and stored there: a region that tilts later does not turn the feature over.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn starts_reversed(&self, region: &Region) -> bool {
+        if self.sketch.space() == SketchSpace::Planar {
+            return false;
+        }
+        let normal = self.region_to_world(region).apply_direction(Vec3::Z);
+        match normal.side_within(Vec3::Z, region.bounding_box.diagonal(), LINEAR_RESOLUTION) {
+            Comparison::Greater => false,
+            Comparison::Less => true,
+            Comparison::Within => {
+                let faced = BasePlane::nearest(normal).normal();
+                match normal.side_within(faced, region.bounding_box.diagonal(), LINEAR_RESOLUTION) {
+                    Comparison::Greater => false,
+                    Comparison::Less => true,
+                    Comparison::Within => unreachable!("the normal of the nearest base plane is not across a normal"),
+                }
+            }
         }
     }
 
@@ -738,6 +823,35 @@ impl State {
         self.sketches.iter().find(|s| s.name == *name).map(|s| &**s)
     }
 
+    /// The entry of the sketch with this index, shared.
+    ///
+    /// # Preconditions
+    /// The index is below the number of sketches.
+    pub(crate) fn shared_sketch(&self, index: u32) -> Arc<SketchEntry> {
+        Arc::clone(&self.sketches[index as usize])
+    }
+
+    /// How far the entities that bound the region named `name` leave the plane they come nearest to, in mm, if that is
+    /// why a spatial sketch of the state has it no longer: all of them are there and lie in no plane. None for every
+    /// other name.
+    ///
+    /// # Cost
+    /// The links of the name, O(sketches), and [`Sketch::deviation_from_plane`].
+    pub(crate) fn off_plane(&self, name: &Name) -> Option<f64> {
+        name.links().into_iter().find_map(|link| {
+            let Evidence::Bounded(bounds) = &link.key().evidence else {
+                return None;
+            };
+            let entry = self.sketch(link.feature())?;
+            if entry.sketch.space() == SketchSpace::Planar {
+                return None;
+            }
+            let mut entities: Vec<Name> = bounds.iter().map(|b| b.entity.clone()).collect();
+            entities.dedup();
+            entry.sketch.deviation_from_plane(&entities)
+        })
+    }
+
     /// The sketch with this index.
     ///
     /// # Preconditions
@@ -843,8 +957,7 @@ impl State {
             .find(|s| s.name == *name)
             .unwrap_or_else(|| panic!("the sketch {} to solve is in the state", name.to_text()));
         let sketch = entry.sketch.solved_with_values(values)?;
-        let regions = sketch.regions()?;
-        *entry = Arc::new(SketchEntry::new(name.clone(), sketch, regions));
+        *entry = Arc::new(SketchEntry::with_its_regions(name.clone(), sketch)?);
         Ok(())
     }
 
@@ -1432,12 +1545,10 @@ impl State {
                     let boxes = faces.map(|&(face, _)| regions.world().face(face).bounding_box(frame));
                     return Some(boxes.fold(Box3::empty(), |b, face| b.union(&face)));
                 }
-                let outer = &entry.regions[r as usize].loops[0];
-                let segments = outer
-                    .segments
-                    .iter()
-                    .map(|g| (&g.curve, entry.sketch.curve_on_faces(&g.entity), g.t0, g.t1));
-                entry.place().box_of_curves(segments, frame)
+                let region = &entry.regions[r as usize];
+                let segments = region.loops[0].segments.iter().map(|g| (&g.curve, None, g.t0, g.t1));
+                let plane = region.plane.transformed(&entry.sketch.frame().to_world());
+                SketchPlace::of(&plane, None).box_of_curves(segments, frame)
             }
             Located::SketchPiece(s, p) => {
                 let entry = self.sketch_at(s);

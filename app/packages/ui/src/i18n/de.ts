@@ -870,6 +870,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'toolBody.regionsSection': 'Profil',
   'toolBody.regions': 'Bereiche',
   'toolBody.regionsHint': 'Bereiche einer Skizze wählen.',
+  'toolBody.gap.notClosed': 'Die Kurven von {sketch} schließen keine Kontur und umschließen damit keinen Bereich.',
+  'toolBody.gap.notFlat':
+    'Eine geschlossene Kontur von {sketch} ist nicht eben und umschließt damit keinen Bereich: Ihre Kurven liegen bis zu {distance} mm neben einer Ebene.',
+  'toolBody.gap.failed': 'Bereiche von {sketch} lassen sich nicht bilden: {error}',
   'toolBody.contours': 'Bereiche und Kurven',
   'toolBody.contoursHint':
     'Bereiche oder Kurven einer Skizze wählen. Ein Bereich liefert seinen Umriss, zusammentreffende Kurven eine Kette.',
@@ -2420,7 +2424,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ProfileIsPath':
     'Der Rand von {o0} ist auch der Pfad. Wähle das Profil, das du am Pfad entlangführen möchtest.',
   'error.Parameter.ProfileInSpace':
-    'Die Kurven der 3D-Skizze {objects} ergeben kein Profil für einen linearen oder rotierten Austrag. Wählen Sie Bereiche oder Kurven einer 2D-Skizze.',
+    'Die Kurven der 3D-Skizze {objects} ergeben kein Profil für einen linearen oder rotierten Austrag. Wählen Sie Bereiche oder die Kurven einer 2D-Skizze.',
   'error.Parameter.EndTrimsSurface':
     'Eine Fläche kann noch nicht an dieser Fläche oder diesem Körper enden: Sie müsste dort beschnitten werden. ' +
     'Eine Länge angeben oder an einem Eckpunkt oder einer Ebene parallel zur Skizze enden.',
@@ -2660,6 +2664,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Wo die Bohrung an {o0} beginnt, ist unklar: Ihre Achse streift {o1} oder läuft durch eine seiner Kanten. Den Punkt verschieben.',
   'error.Reference.WrongKind': 'Eine Referenz nennt ein Objekt der falschen Art.',
   'error.Reference.Lost': 'Eine Referenz ist verloren: Ihr Objekt gibt es nicht mehr. Es neu wählen.',
+  'error.Reference.NotFlat':
+    'Die Kontur des gewählten Bereichs ist nicht mehr eben: Ihre Kurven liegen bis zu {n0} mm neben einer Ebene. Machen Sie sie wieder eben oder wählen Sie einen anderen Bereich.',
   'error.Reference.NotInInput':
     'Das gewählte Objekt liegt nicht im Modell, auf dem dieses Feature aufbaut: Das Feature selbst oder ein späteres ' +
     'erzeugt es. Ein Objekt wählen, das es vor dem Feature schon gibt.',
@@ -3250,6 +3256,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Schnitt von {o0} und {o1} ist gescheitert. Wo sie dicht nebeneinander her laufen, eines auf das andere legen oder sie auseinanderschieben.',
   'error.Sketch.Crowded': 'End- und Schnittpunkte von {objects} liegen zu dicht beieinander.',
   'error.Sketch.BelowMinimumSize': 'Ein Stück des Rands von {objects} ist kürzer als die Mindestgröße.',
+  'error.Sketch.NotInOnePlane':
+    'Das Profil muss in einer Ebene liegen, der des zuerst gewählten Bereichs. {objects} liegt außerhalb.',
   'error.Sketch.PlanarOnly':
     'Das gibt es nur in einer ebenen Skizze, nicht in einer 3D-Skizze oder einer Flächenskizze.',
   'error.Sketch.Origin': 'Der Ursprung der Skizze kann weder gelöscht noch verschoben werden.',
