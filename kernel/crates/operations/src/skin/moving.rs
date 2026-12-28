@@ -51,8 +51,8 @@ pub(super) struct Moving {
 }
 
 /// The largest distance one of the images `moving` goes; 0 without any.
-pub(super) fn largest_distance(moving: &[Moving]) -> f64 {
-    moving.iter().fold(0.0, |most, moving| {
+pub(super) fn largest_distance<'m>(moving: impl IntoIterator<Item = &'m Moving>) -> f64 {
+    moving.into_iter().fold(0.0, |most, moving| {
         larger_exact(most, moving.distance.abs(), "distances as given; a tie changes nothing")
     })
 }
@@ -169,6 +169,12 @@ impl Moving {
             identity: image.is_identity(),
             image: image.clone(),
         }
+    }
+
+    /// Whether a point of the face can be followed while the image moves out: the image is the offset of the surface of
+    /// the face, which holds the point at the distance 0. Not on the band of a blend, which exists over its sections only.
+    pub(super) fn is_followed(&self) -> bool {
+        self.on_own && !matches!(self.surface, Surface::Blend(_))
     }
 
     /// The offset of a cone that runs up to its apex, or is trimmed at its narrow end by a planar disc: the image runs

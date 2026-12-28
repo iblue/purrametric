@@ -5,22 +5,27 @@ use crate::extend::grown_until;
 use crate::merge;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometric_algorithms::{AtDistance, LiftedPoint, MeetingPoint, PROJECTION_TARGET};
+use pm_geometric_algorithms::{AtDistance, CornerLoss, LiftedPoint, MeetingPoint, PROJECTION_TARGET};
 use pm_geometry::{CurveContinuation, CurveEval, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, classify};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, FaceId, LaneRef};
+use pm_topology::{EdgeId, FaceId, LaneRef, VertexRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::EDGE_PLACES;
 use super::beside::{KnownEdges, Reaching};
 use super::edge::lever;
 use super::gap::{Gaps, Node};
-use super::kind::{EdgeKind, FACES_OF_A_JOIN};
-use super::lanes::{Corner, at_vertex_of, ends_between, image_key, lane_beyond, lanes_of_new_edge, own_end};
-use super::moving::Moving;
+use super::kind::{EdgeKind, FACES_OF_A_JOIN, is_open_at};
+use super::lanes::{
+    Corner, at_vertex_of, corners_at, ends_between, image_key, lane_beyond, lanes_in, lanes_of_new_edge, own_end,
+};
+use super::moving::{Moving, largest_distance};
 use super::plan::Image;
 use super::shallow::shallow_corner;
+
+/// The faces that meet in one point: a vertex with more of them has several, and with fewer none.
+const FACES_OF_A_CORNER: usize = 3;
 
 /// Where a corner of a face of a skin ends: the point at which its two new edges meet on the offset of the face.
 pub(super) struct CornerPoint {
@@ -36,6 +41,55 @@ pub(super) struct CornerPoint {
     /// How far the point lies from the new curves it is the point of: 0 where they meet in it, and the largest distance
     /// from one of them where they are known without the offsets and pass each other ([`shallow_corner`]).
     pub(super) apart: f64,
+}
+
+/// Whether two faces of the skin (`index`) are tangent at `vertex` across an edge of it: stored as smooth, or parting so
+/// slowly that the crossing of their offsets is open there ([`is_open_at`]). Their normals are one within what the faces
+/// are known to, so which way the three normals of a corner turn is noise there, and the corner cannot be followed by it.
+///
+/// # Cost
+/// That of [`is_open_at`] per end of an edge at the vertex between two faces of the skin.
+pub(super) fn has_tangent_faces(vertex: VertexRef<'_>, index: &BTreeMap<FaceId, usize>) -> bool {
+    vertex.edges().any(|edge| {
+        let lanes = lanes_in(edge, index);
+        let [first, second] = lanes[..] else {
+            return false;
+        };
+        let at_vertex = [(edge.start(), edge.t0()), (edge.end(), edge.t1())]
+            .into_iter()
+            .filter(|(end, _)| end.is_some_and(|end| end.id() == vertex.id()));
+        first.face().id() != second.face().id()
+            && (edge.is_smooth()
+                || at_vertex
+                    .into_iter()
+                    .any(|(_, t)| is_open_at([first, second], t, LINEAR_RESOLUTION)))
+    })
+}
+
+/// How far the face that moves farthest at `vertex` has moved, in mm, when the vertex is gone: where the common point of
+/// its three faces meets another one of theirs on the way out ([`MeetingPoint::followed_corner`]). None where it has a
+/// point at the distances, and where the vertex has another number of faces in the skin (`index` into `moving`), one of
+/// them cannot be followed ([`Moving::is_followed`]) or two of them are tangent there ([`has_tangent_faces`]).
+///
+/// # Cost
+/// Those of [`has_tangent_faces`] and [`MeetingPoint::followed_corner`].
+pub(super) fn corner_ends(vertex: VertexRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Moving]) -> Option<f64> {
+    let gaps = Gaps::default();
+    let mut corners = corners_at(&gaps.node(vertex.world(), vertex.id()), index, &gaps);
+    corners.sort_by_key(|corner| corner.face);
+    let faces: [&Corner<'_>; FACES_OF_A_CORNER] = corners.iter().collect::<Vec<_>>().try_into().ok()?;
+    let of = faces.map(|corner| &moving[index[&corner.face]]);
+    if faces[0].face == faces[1].face || faces[1].face == faces[2].face || !of.iter().all(|face| face.is_followed()) {
+        return None;
+    }
+    if has_tangent_faces(vertex, index) {
+        return None;
+    }
+    let sides = [0, 1, 2].map(|k| of[k].side_at(faces[k].place()));
+    match MeetingPoint::followed_corner(sides, vertex.point()) {
+        Err(CornerLoss::Ends { at }) => Some(at * largest_distance(of)),
+        Err(CornerLoss::Undetermined) | Ok(_) => None,
+    }
 }
 
 /// The point at which the corner `corner` of a face of the skin at `vertex` ends ([`CornerPoint`]), from the old
@@ -67,7 +121,8 @@ pub(super) struct CornerPoint {
 /// |---|---|
 /// | sharp, the offsets of its faces touch at the image of the vertex ([`Beside::tangent`](super::beside::Beside::tangent)) | on the branch of its new curve that leaves that image along the edge ([`MeetingPoint::leaving_touch`]): the offsets cross there in two branches, each of which reaches the third face, and the edge tells which is meant |
 /// | keeps its image | where that image reaches the distance of the third face |
-/// | none of those | the point at the three distances ([`MeetingPoint::at_distances`]), sought from the point of a new edge of the corner beside the vertex: the offsets cross once, wherever that is |
+/// | none of those | the point the vertex moves to while the three faces move out ([`MeetingPoint::followed_corner`]), one for every corner of the same three faces, also where the offsets meet more than once; none where it meets another such point on the way and is gone |
+/// | none of those, across a gap, for an image that is no offset of its face, where two of the faces are tangent at the vertex across an edge ([`has_tangent_faces`]), or where the three normals lie in one plane there | the point at the three distances ([`MeetingPoint::at_distances`]), sought from the point of a new edge of the corner beside the vertex |
 ///
 /// Curves that are known through the image of the vertex pass through one point where the corner has one; the edges
 /// of the corner are asked before those between the faces beyond, and the edge that arrives before the one that
@@ -464,8 +519,34 @@ pub(super) fn corner_point(
                     EdgeKind::Step | EdgeKind::Slide(_) => {}
                 }
             }
-            // No curve is known through the image of the vertex: the point at the three distances, sought from the
-            // points of the two new edges of the corner beside the vertex.
+            // No curve is known through the image of the vertex. The point is that of the vertex, not of the corner that
+            // asks: followed from the vertex, over the three faces in the order of their IDs.
+            let mut order = [0, 1, 2];
+            order.sort_by_key(|&k| faces[k]);
+            if !node.is_drawn()
+                && faces.iter().all(|face| moving[index[face]].is_followed())
+                && !has_tangent_faces(vertex, index)
+            {
+                match MeetingPoint::followed_corner(order.map(|k| sides[k]), vertex.point()) {
+                    Ok(found) => {
+                        return Some(CornerPoint {
+                            position: found.position,
+                            at: [None, None],
+                            feet: order
+                                .iter()
+                                .zip(found.feet)
+                                .map(|(&k, foot)| (faces[k], foot))
+                                .collect(),
+                            grown: Vec::new(),
+                            apart: 0.0,
+                        });
+                    }
+                    Err(CornerLoss::Ends { .. }) => return None,
+                    Err(CornerLoss::Undetermined) => {}
+                }
+            }
+            // At a gap, and where the faces do not tell which way the vertex moves: the point at the three distances,
+            // sought from the points of the two new edges of the corner beside the vertex.
             [0, 1].into_iter().find_map(|own_edge| {
                 let (image, at_end) = keys[own_edge];
                 let start = places.get(&image.edge())?[at_end * EDGE_PLACES]?;

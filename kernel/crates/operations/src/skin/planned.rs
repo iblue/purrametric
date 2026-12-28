@@ -9,6 +9,7 @@ use pm_trace::{Module, Span, Trace};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::beside::{Beside, KnownEdges, Reaching, beside, on_bisector, reaches_farther};
+use super::corner::corner_ends;
 use super::drawn::{drawn_beside, images_meet};
 use super::edge::{KnownPoints, edge_plan, new_range, run_on_tolerance};
 use super::gap::{Gaps, keeps_no_region};
@@ -61,6 +62,23 @@ use super::{SkinError, split};
 /// between two rings one intersection of the images of its faces across; all of it once more per round in which a
 /// face is found to vanish or a band to part.
 pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> Result<Plan, SkinError> {
+    planned_in_rounds(world, faces, images).map_err(|error| match error {
+        SkinError::VertexSplits(id) => {
+            let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &face)| (face, k)).collect();
+            let moving: Vec<Moving> = faces
+                .iter()
+                .zip(images)
+                .map(|(&face, image)| Moving::of(world.face(face), image))
+                .collect();
+            corner_ends(world.vertex(id), &index, &moving).map_or(error, |at| SkinError::VertexEnds { vertex: id, at })
+        }
+        _ => error,
+    })
+}
+
+/// The plan of [`planned`], with [`SkinError::VertexSplits`] for every vertex that has no point: whether it ends on the
+/// way is not told.
+fn planned_in_rounds(world: &World, faces: &[FaceId], images: &[FaceImage]) -> Result<Plan, SkinError> {
     Trace::span(Span::SkinPlan, Module::Operations, || {
         assert!(!faces.is_empty(), "a skin is the image of at least one face");
         assert!(
@@ -152,7 +170,7 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
 }
 
 /// Why the faces of a body have no patch at distance 0 around faces deleted from it ([`patched`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Unpatched {
     /// The deleted face cannot be a gap ([`Gaps`]): it is neither a disk, of one loop whose edges have two vertices
     /// and a second face in the body each, nor a face of two edges with a different face across each (a band between

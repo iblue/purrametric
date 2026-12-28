@@ -305,7 +305,7 @@ pub(super) fn side_of(lanes: &[SideLane<'_>], surface: &Surface, sign: f64, p: V
 }
 
 /// How the loops of a face lie to each other on its image ([`loop_sides`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum LoopSides {
     /// Every point of a loop lies on the side of every other loop it lay on before: the loops bound the region of the
     /// face on its image.

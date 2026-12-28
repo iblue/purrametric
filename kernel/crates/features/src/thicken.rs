@@ -168,7 +168,9 @@ impl ThickenFeature {
 pub(crate) fn thicken_failure(world: &World, error: ThickenError) -> FeatureError {
     let position = match error {
         ThickenError::FacesPart { edge, at, .. } => Some(world.edge(edge).point(at)),
-        ThickenError::Skin(SkinError::VertexSplits(vertex) | SkinError::OverlapsAtRim(vertex))
+        ThickenError::Skin(
+            SkinError::VertexSplits(vertex) | SkinError::VertexEnds { vertex, .. } | SkinError::OverlapsAtRim(vertex),
+        )
         | ThickenError::SidesDoNotClose(vertex) => Some(world.vertex(vertex).point()),
         ThickenError::Skin(_) | ThickenError::SideFails(_) => None,
     };

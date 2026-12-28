@@ -97,7 +97,7 @@ fn checked(world: &mut World, body: BodyId) {
 
 /// A block of 20 × 10 × 15 whose vertical edge at (20, 10) is rounded with a radius of 4: a quarter cylinder about
 /// the axis through (16, 6), tangent to the planes x = 20 and y = 10.
-fn rounded_block(world: &mut World) -> BodyId {
+pub(crate) fn rounded_block(world: &mut World) -> BodyId {
     rounded_block_of(world, 15.0)
 }
 

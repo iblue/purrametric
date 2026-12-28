@@ -10,7 +10,8 @@
 //! point of three surfaces is the case of three distances 0. Where two of the three surfaces touch at the start, the
 //! three distances have two points beside it, and the direction of the branch that is meant tells which
 //! ([`MeetingPoint::leaving_touch`]). A point of the curve of two surfaces that move far against the size of that curve
-//! is followed on their way ([`MeetingPoint::followed`]).
+//! is followed on their way ([`MeetingPoint::followed`]), and so is a corner of three surfaces that meet more than once
+//! ([`MeetingPoint::followed_corner`]).
 
 use pm_geometry::{Carrier, Frame, PCurveEval, Plane, Surface, SurfaceEval};
 use std::cmp::Ordering;
@@ -50,6 +51,68 @@ const FOLLOWED_STEP: u32 = FOLLOWED_PARTS / 8;
 /// point that keeps its place on the curve turns by far less in a step; one on another branch, as on the far side of a
 /// round, by more than a right angle.
 const FOLLOWED_TURN: f64 = 0.5;
+
+/// Why a corner has no point at the distances of its three surfaces ([`MeetingPoint::followed_corner`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CornerLoss {
+    /// The three normals lie in one plane at the corner itself, or a surface has none there: the surfaces do not tell
+    /// which way it moves.
+    Undetermined,
+    /// The corner was followed to the share `at` of the way, in 0..1, and is gone there within the shortest step: it met
+    /// another common point of the three surfaces, and beyond that they share neither, or a surface ends.
+    Ends {
+        /// The share of the distances up to which the three surfaces have the corner.
+        at: f64,
+    },
+}
+
+/// The normals of the surfaces of `sides` at `feet`.
+///
+/// # Errors
+/// [`SolveError::Unheld`] where a surface has none.
+fn normals_at<const N: usize>(sides: &[AtDistance<'_>; N], feet: [Vec2; N]) -> Result<[Vec3; N], SolveError> {
+    let mut normals = [Vec3::ZERO; N];
+    for ((normal, side), foot) in normals.iter_mut().zip(sides).zip(feet) {
+        let at = side.surface.derivatives(foot.x, foot.y, 1);
+        *normal = at.normal().ok_or(SolveError::Unheld)?;
+    }
+    Ok(normals)
+}
+
+/// Whether no normal of `before` has turned by more than [`FOLLOWED_TURN`] allows to that of `after`.
+fn keep_direction<const N: usize>(before: [Vec3; N], after: [Vec3; N]) -> bool {
+    before.into_iter().zip(after).all(|(before, after)| {
+        compare_with_tolerance(before.dot(after), FOLLOWED_TURN, ANGULAR_RESOLUTION) == Comparison::Greater
+    })
+}
+
+/// Where `start` comes to over the whole way: `step` takes what is followed from one share of the way to the next, in
+/// steps of `longest` parts of [`FOLLOWED_PARTS`]; one that fails is taken again half as long, down to one part, and a
+/// step does not grow again.
+///
+/// # Errors
+/// That of the shortest step, with the share of the way reached before it.
+fn followed_over_the_way<T: Copy, E>(
+    start: T,
+    longest: u32,
+    step: impl Fn(T, f64) -> Result<T, E>,
+) -> Result<T, (E, f64)> {
+    let share = |parts: u32| f64::from(parts) / f64::from(FOLLOWED_PARTS);
+    let mut state = start;
+    let (mut done, mut parts) = (0, longest);
+    while done < FOLLOWED_PARTS {
+        match step(state, share(done + parts)) {
+            Ok(next) => {
+                state = next;
+                done += parts;
+                parts = parts.min(FOLLOWED_PARTS - done);
+            }
+            Err(error) if parts == 1 => return Err((error, share(done))),
+            Err(_) => parts /= 2,
+        }
+    }
+    Ok(state)
+}
 
 /// A surface and a signed distance from it: the points S(u, v) + distance · n(u, v), n the unit normal S_u × S_v of
 /// the surface, as far as each has (u, v) for its foot on the surface.
@@ -331,19 +394,9 @@ impl MeetingPoint {
             start.is_finite() && sides.iter().all(|side| side.distance.is_finite()),
             "a point is followed from a finite place to finite distances, got {start:?} and {sides:?}"
         );
-        let normals_at = |feet: [Vec2; 2]| -> Result<[Vec3; 2], SolveError> {
-            let normal = |k: usize| {
-                let at = sides[k].surface.derivatives(feet[k].x, feet[k].y, 1);
-                at.normal().ok_or(SolveError::Unheld)
-            };
-            Ok([normal(0)?, normal(1)?])
-        };
-        let mut position = start;
-        let mut feet = sides.map(|side| side.near);
-        let mut normals = normals_at(feet)?;
-        let (mut done, mut step) = (0, FOLLOWED_STEP);
-        while done < FOLLOWED_PARTS {
-            let share = f64::from(done + step) / f64::from(FOLLOWED_PARTS);
+        let feet = sides.map(|side| side.near);
+        let from = (start, feet, normals_at(&sides, feet)?);
+        let step = |(position, feet, normals): (Vec3, [Vec2; 2], [Vec3; 2]), share: f64| {
             let [first, second] = [0, 1].map(|k| AtDistance {
                 surface: sides[k].surface,
                 distance: sides[k].distance * share,
@@ -363,30 +416,111 @@ impl MeetingPoint {
                 distance: 0.0,
                 near: Vec2::ZERO,
             };
-            let next = MeetingPoint::at_distances([first, second, in_plane], position).and_then(|found| {
-                let there = [found.feet[0], found.feet[1]];
-                let turned = normals_at(there)?;
-                let keeps = |k: usize| {
-                    compare_with_tolerance(normals[k].dot(turned[k]), FOLLOWED_TURN, ANGULAR_RESOLUTION)
-                        == Comparison::Greater
-                };
-                if keeps(0) && keeps(1) {
-                    Ok((found.position, there, turned))
-                } else {
-                    Err(SolveError::NotConverged)
-                }
-            });
-            match next {
-                Ok((found, there, turned)) => {
-                    (position, feet, normals) = (found, there, turned);
-                    done += step;
-                    step = step.min(FOLLOWED_PARTS - done);
-                }
-                Err(error) if step == 1 => return Err(error),
-                Err(_) => step /= 2,
+            let found = MeetingPoint::at_distances([first, second, in_plane], position)?;
+            let there = [found.feet[0], found.feet[1]];
+            let turned = normals_at(&sides, there)?;
+            if keep_direction(normals, turned) {
+                Ok((found.position, there, turned))
+            } else {
+                Err(SolveError::NotConverged)
             }
-        }
+        };
+        let (position, feet, _) = followed_over_the_way(from, FOLLOWED_STEP, step).map_err(|(error, _)| error)?;
         Ok((position, feet))
+    }
+
+    /// The corner `start` of three surfaces, followed while they move to their distances: at every share of the way it
+    /// lies at that share of each distance.
+    ///
+    /// Three surfaces can meet in several points: the line in which two planes meet passes through a cylinder twice.
+    /// Which of them a corner has moved to is a property of the corner, not of the place the point is sought from. The
+    /// three normals tell which way it moves, and the sense in which they turn (the sign of n₁ · (n₂ × n₃)) tells it
+    /// from its neighbour: along the curve of two of the surfaces the next common point with the third passes that
+    /// surface from the other side. Where the two come together the three normals lie in one plane, and beyond that the
+    /// surfaces share neither. So a step holds where the point keeps that sense and no normal turns by more than
+    /// [`FOLLOWED_TURN`] allows; any other is taken again half as long, down to one of [`FOLLOWED_PARTS`].
+    ///
+    /// # Parameters
+    /// - `sides`: the three surfaces, each with its distance and (u, v) near the foot of `start` on it. In another order
+    ///   the point is the same within [`CORRECTOR_TARGET`], not to the last bit.
+    /// - `start`: the corner of the three surfaces themselves, in mm.
+    ///
+    /// # Returns
+    /// The point at the three distances, with its feet on the three surfaces.
+    ///
+    /// # Preconditions
+    /// `start` is finite and lies on the three surfaces within the tolerance of their corner; every distance is finite
+    /// and every `near` lies where its surface is defined. No two of the surfaces are tangent at `start` within a
+    /// tolerance above [`ANGULAR_RESOLUTION`], e.g. a round and the wall it runs into: the way the normals turn is noise
+    /// there, which can be read as an end. Not checked: only the caller knows how exactly its surfaces meet.
+    ///
+    /// # Errors
+    /// [`CornerLoss::Undetermined`] where the three normals at `start` lie in one plane within [`ANGULAR_RESOLUTION`];
+    /// [`CornerLoss::Ends`] with the share of the way at which the corner is gone.
+    ///
+    /// # Cost
+    /// Between three planes that of [`MeetingPoint::at_distances`] once, otherwise that of [`MeetingPoint::followed`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::{AtDistance, CornerLoss, MeetingPoint};
+    /// use pm_geometry::{Cylinder, Frame, Plane, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec3};
+    ///
+    /// // The x axis, the line of the planes across y and z, meets a cylinder of radius 5 about the z axis at x = 5 and
+    /// // x = −5. With the plane across y moved by 3 the two points are x = 4 and x = −4, and by 5 they are one.
+    /// let frame = |axis: Vec3, x: Vec3| Frame::new(Vec3::ZERO, axis, x).expect("a frame");
+    /// let round = Surface::Cylinder(Cylinder::new(frame(Vec3::Z, Vec3::X), 5.0));
+    /// let [side, floor] = [(Vec3::Y, Vec3::X), (Vec3::Z, Vec3::X)].map(|(n, x)| Surface::Plane(Plane::new(frame(n, x))));
+    /// let corner = |x: f64, by: f64| {
+    ///     let start = Vec3::new(x, 0.0, 0.0);
+    ///     let sides = [(&round, 0.0), (&side, by), (&floor, 0.0)].map(|(surface, distance)| AtDistance {
+    ///         surface,
+    ///         distance,
+    ///         near: surface.project(start, surface.domain(Box2::unbounded()).range).0,
+    ///     });
+    ///     MeetingPoint::followed_corner(sides, start)
+    /// };
+    /// for x in [5.0, -5.0] {
+    ///     let found = corner(x, 3.0).expect("the line still meets the cylinder");
+    ///     assert!(found.position.coincides(Vec3::new(0.8 * x, 3.0, 0.0), 1e-9));
+    ///     let Err(CornerLoss::Ends { at }) = corner(x, 10.0) else { panic!("the line has left the cylinder") };
+    ///     assert!((at - 0.5).abs() < 1e-3);
+    /// }
+    /// ```
+    pub fn followed_corner(sides: [AtDistance<'_>; 3], start: Vec3) -> Result<MeetingPoint, CornerLoss> {
+        assert!(
+            start.is_finite() && sides.iter().all(|side| side.distance.is_finite()),
+            "a corner is followed from a finite place to finite distances, got {start:?} and {sides:?}"
+        );
+        let sense = |[a, b, c]: [Vec3; 3]| classify(a.dot(b.cross(c)), ANGULAR_RESOLUTION);
+        let feet = sides.map(|side| side.near);
+        let normals = normals_at(&sides, feet).map_err(|_| CornerLoss::Undetermined)?;
+        let turns = sense(normals);
+        if turns == Comparison::Within {
+            return Err(CornerLoss::Undetermined);
+        }
+        let step = |(position, feet, normals): (Vec3, [Vec2; 3], [Vec3; 3]), share: f64| {
+            let at_share = [0, 1, 2].map(|k| AtDistance {
+                surface: sides[k].surface,
+                distance: sides[k].distance * share,
+                near: feet[k],
+            });
+            let found = MeetingPoint::at_distances(at_share, position)?;
+            let turned = normals_at(&sides, found.feet)?;
+            if sense(turned) == turns && keep_direction(normals, turned) {
+                Ok((found.position, found.feet, turned))
+            } else {
+                Err(SolveError::NotConverged)
+            }
+        };
+        // The common point of three planes moves in a straight line at one speed: the whole way is one step.
+        let straight = sides.iter().all(|side| matches!(side.surface, Surface::Plane(_)));
+        let longest = if straight { FOLLOWED_PARTS } else { FOLLOWED_STEP };
+        let (position, feet, _) =
+            followed_over_the_way((start, feet, normals), longest, step).map_err(|(_, at)| CornerLoss::Ends { at })?;
+        Ok(MeetingPoint { position, feet })
     }
 
     /// The point at the distances of three surfaces of which the first two touch: where the branch of the points at
@@ -1628,6 +1762,70 @@ mod tests {
         };
         let found = first_place(&at, range, Vec2::ZERO, tol).expect("a place at every parameter");
         (found.map(|place| place.t), asked.get())
+    }
+
+    /// The corner of a cylinder of radius 5 about the z axis with the plane across y, the plane across z and the x axis,
+    /// followed from `start` with the plane across y moved by `by` and the cylinder by `out`, the sides in `order`.
+    fn corner_on_cylinder(start: Vec3, (by, out): (f64, f64), order: [usize; 3]) -> Result<MeetingPoint, CornerLoss> {
+        let round = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
+        let side = plane(Vec3::ZERO, Vec3::Y);
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let sides = [(&round, out), (&side, by), (&floor, 0.0)].map(|(surface, distance)| AtDistance {
+            surface,
+            distance,
+            near: surface.project(start, surface.domain(Box2::unbounded()).range).0,
+        });
+        MeetingPoint::followed_corner(order.map(|k| sides[k]), start)
+    }
+
+    #[test]
+    fn a_corner_stays_the_one_it_was_where_its_surfaces_meet_twice() {
+        for x in [5.0, -5.0] {
+            let start = Vec3::new(x, 0.0, 0.0);
+            // Up to a sliver of the way before the two points are one, against x = ±√(r² − by²) in closed form.
+            for (by, out) in [(3.0, 0.0), (4.9, 0.0), (-4.9, 0.0), (4.0, 3.0), (4.0, -0.9)] {
+                let radius = 5.0 + out;
+                let expected = Vec3::new(x.signum() * sqrt(radius * radius - by * by), by, 0.0);
+                for order in [[0, 1, 2], [2, 0, 1], [1, 0, 2]] {
+                    let found = corner_on_cylinder(start, (by, out), order).expect("the two points lie apart");
+                    assert!(
+                        found.position.coincides(expected, NEAR),
+                        "{:?}, {expected:?}",
+                        found.position
+                    );
+                }
+            }
+            // The two points are one at 5, a third of the way to 15.
+            let Err(CornerLoss::Ends { at }) = corner_on_cylinder(start, (15.0, 0.0), [0, 1, 2]) else {
+                panic!("the line of the two planes has left the cylinder");
+            };
+            assert!((at - 1.0 / 3.0).abs() < 2.0 / f64::from(FOLLOWED_PARTS), "{at}");
+        }
+    }
+
+    #[test]
+    fn a_corner_of_three_planes_moves_by_their_distances() {
+        // Two planes across each other and one that leans by 3 to 4: 0.6 · x + 0.8 · z = 5 with x = 1 and y = 2.
+        let surfaces = [Vec3::X, Vec3::Y, Vec3::new(0.6, 0.0, 0.8)].map(|normal| plane(Vec3::ZERO, normal));
+        let sides = [0, 1, 2].map(|k| AtDistance {
+            surface: &surfaces[k],
+            distance: [1.0, 2.0, 5.0][k],
+            near: Vec2::ZERO,
+        });
+        let found = MeetingPoint::followed_corner(sides, Vec3::ZERO).expect("three planes across each other");
+        assert!(
+            found.position.coincides(Vec3::new(1.0, 2.0, 5.5), NEAR),
+            "{:?}",
+            found.position
+        );
+    }
+
+    #[test]
+    fn a_corner_whose_normals_lie_in_one_plane_tells_no_way() {
+        // The plane across y through the top of the cylinder touches it there.
+        let top = Vec3::new(0.0, 5.0, 0.0);
+        let found = corner_on_cylinder(top, (0.1, 0.0), [0, 1, 2]);
+        assert_eq!(found.map(|found| found.position), Err(CornerLoss::Undetermined));
     }
 
     #[test]
