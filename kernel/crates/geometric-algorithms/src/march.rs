@@ -2241,16 +2241,17 @@ fn assert_advances(from: &GuideNode, to: &GuideNode, sign: f64) {
     );
 }
 
-/// How many of its nodes `nodes` a guide keeps to run into a fixed end with the least turn altogether, over the pieces
-/// between those it keeps and the one from the last of them into the end ([`piece_turning`]); on a tie the longer
+/// How many of its nodes `nodes` a guide keeps to run into a fixed end with the least swing altogether, over the pieces
+/// between those it keeps and the one from the last of them into the end ([`piece_swing`]); on a tie the longer
 /// guide. Only the nodes in the zone of the end (`in_zone`), from the last one back to the first outside it, give way.
 /// `ended` is the end as the node after a given one, empty where it does not lie ahead of that node: there the guide
 /// cannot end. All nodes stay where it lies ahead of none.
 ///
-/// The end has the tangent and the curvature of the node before it, so the last piece turns to and fro by more than the
-/// branch does on that way. Where the branch runs into the end smoothly, each further node shortens that piece, and the
-/// guide keeps them all. A node whose tangent and curvature are not those of the branch swings the pieces beside it to
-/// one side and back, and the guide ends before it.
+/// The end has the tangent and the curvature of the node before it, so the last piece swings to and fro, the less the
+/// shorter it is and the better its node points at the end. Where the branch runs into the end, each further node
+/// shortens that piece, and the guide keeps them all, however far the branch turns on its way: that turn is no swing. A
+/// node whose tangent and curvature are not those of the branch swings the pieces beside it to one side and back, and
+/// the guide ends before it.
 ///
 /// # Preconditions
 /// At least one node.
@@ -2267,21 +2268,21 @@ fn straightest_end(
     let mut least: Option<(f64, usize)> = None;
     for (k, node) in nodes.iter().enumerate().skip(first) {
         if k > first {
-            before += piece_turning(&nodes[k - 1], node);
+            before += piece_swing(&nodes[k - 1], node);
         }
         let Some(end) = ended(node) else {
             continue;
         };
-        let turn = before + piece_turning(node, &end);
+        let swing = before + piece_swing(node, &end);
         let no_more = least.is_none_or(|(least, _)| {
             compare_exact(
-                turn,
+                swing,
                 least,
-                "the turns of a guide by where it ends, the least of which it takes; on a tie the longer guide",
+                "the swings of a guide by where it ends, the least of which it takes; on a tie the longer guide",
             ) != Ordering::Greater
         });
         if no_more {
-            least = Some((turn, k + 1));
+            least = Some((swing, k + 1));
         }
     }
     least.map_or(nodes.len(), |(_, kept)| kept)
@@ -2425,7 +2426,7 @@ impl TracedBranch {
     /// [`MARCH_MAX_ANGLE`]. A node near the end can turn it further: the normals of the surfaces are all but parallel
     /// there, and the rounding of a point or the error of a fitted surface can decide its tangent and its curvature,
     /// with which the piece would swing beside the branch. The guide then keeps its nodes only up to the one from which
-    /// it runs into the end with the least turn altogether ([`straightest_end`]).
+    /// it runs into the end with the least swing altogether ([`straightest_end`]).
     ///
     /// False, with the nodes as they were, where the end lies neither ahead of the first node of the chunk nor on it:
     /// the guide did not run into this end, and its creator finds a branch that does not end at the point it fixed.
@@ -3932,11 +3933,18 @@ fn piece_points(n0: &GuideNode, n1: &GuideNode) -> Coefficients<Joint> {
     hermite_points(n1.t - n0.t, at(n0), at(n1))
 }
 
-/// How far the piece between two nodes turns at most, in rad: the turning of its control polygon ([`turning`]), which
-/// is that of the piece where both bend one way, and more the more the piece swings to and fro.
-fn piece_turning(n0: &GuideNode, n1: &GuideNode) -> f64 {
+/// How far the piece between two nodes swings to and fro: by how much its control polygon turns ([`turning`]) beyond
+/// the angle between its tangents at both nodes, times its length. Nothing where it bends one way in a plane, by
+/// whatever angle, as a step of a branch does. A piece of the length l whose tangents both stand θ off the way between
+/// its nodes swings by 10 · θ · l, one that has the curvature κ at both ends without turning by κ · l²: each time a
+/// fixed multiple of how far the piece lies beside that way.
+///
+/// # Cost
+/// The control polygon and the five angles between its legs and between the tangents; no allocation.
+fn piece_swing(n0: &GuideNode, n1: &GuideNode) -> f64 {
     let points = piece_points(n0, n1);
-    turning(points.windows(2).map(|leg| leg[1].xyz - leg[0].xyz))
+    let turns = turning(points.windows(2).map(|leg| leg[1].xyz - leg[0].xyz));
+    (turns - n0.direction().angle(n1.direction())) * n0.position.dist(n1.position)
 }
 
 /// The piece between two nodes in the power basis.
@@ -4642,11 +4650,17 @@ mod tests {
     /// circular round and a curvature-continuous one leave their common support. Everything else of a node is that of
     /// `like`.
     fn nodes_into_a_cusp(like: GuideNode, at: &[f64]) -> Vec<GuideNode> {
+        nodes_on_an_arm(like, (1.0, 0.0), at)
+    }
+
+    /// [`nodes_into_a_cusp`] along y = `wide` · (x − `point`)^(3/2), an arm of the cusp whose point lies `point` before
+    /// the origin on the x axis, at the distances `at` from that point.
+    fn nodes_on_an_arm(like: GuideNode, (wide, point): (f64, f64), at: &[f64]) -> Vec<GuideNode> {
         let mut nodes: Vec<GuideNode> = Vec::new();
         for &x in at {
-            let (slope, bend) = (1.5 * sqrt(x), 0.75 / sqrt(x));
+            let (slope, bend) = (1.5 * wide * sqrt(x), 0.75 * wide / sqrt(x));
             let speed = sqrt(1.0 + slope * slope);
-            let position = Vec3::new(x, x * sqrt(x), 0.0);
+            let position = Vec3::new(point + x, wide * x * sqrt(x), 0.0);
             nodes.push(GuideNode {
                 t: nodes.last().map_or(0.0, |n| n.t + n.position.dist(position)),
                 position,
@@ -4751,14 +4765,62 @@ mod tests {
         nodes[n - 1] = disturbed(nodes[n - 1], 0.09, 2.4e5);
         assert!(branch.end_at(&mut nodes, zone, Direction::Ahead.sign()));
         assert_eq!(nodes.len(), n + 1);
-        // Where the zone reaches back to the third node, no node before that gives way, disturbed as it may be.
-        let (_, zone) = zone_at_the_origin(1.5e-3);
-        let mut nodes = nodes_into_a_cusp(branch.seed, &TOWARDS_THE_CORNER);
-        for node in &mut nodes[2..] {
-            *node = disturbed(*node, 0.05, 1e4);
+        // The noise begins at the third node and grows tenfold from node to node: the guide swings least from the
+        // second one into the end, and that is what it does where the zone holds them all. Where the zone ends between
+        // the third node and the fourth, it goes back no further than to the third.
+        let mut noisy = nodes_into_a_cusp(branch.seed, &TOWARDS_THE_CORNER);
+        let mut bend = 1e3;
+        for node in &mut noisy[2..] {
+            *node = disturbed(*node, 0.05, bend);
+            bend *= 10.0;
         }
+        for (reach, kept) in [(ZONE_OF_THE_CORNER, 2), (1.5e-3, 3)] {
+            let (_, zone) = zone_at_the_origin(reach);
+            let mut nodes = noisy.clone();
+            assert!(branch.end_at(&mut nodes, zone, Direction::Ahead.sign()));
+            assert_eq!(
+                nodes.len(),
+                kept + 1,
+                "the nodes that stay and the end, for a zone of {reach}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_guide_that_turns_far_within_the_zone_of_a_fixed_end_still_runs_through_the_point_before_it() {
+        // An arm of the cusp in which a round cuts a post that touches its support, traced where the range ends on the
+        // crest. Its point, a corner the caller knows, lies in the zone; the end is where the gap of the surfaces along
+        // the crest falls below the accuracy of its root, 2.2 thousandths beyond the corner. The arm turns by an angle
+        // of 0.9 rad in the zone, each step of the guide by the 0.06 rad of a regular one, and the curvature of the
+        // last node, next to the corner, would turn the last piece by 1 rad. A guide that ran into the end straight
+        // from the border of the zone would turn least of all, and pass the corner by nearly two thousandths.
+        const WIDE: f64 = 4.7;
+        const CORNER: f64 = 2.2e-3;
+        const TOWARDS_THE_POINT: [f64; 18] = [
+            5.4e-2, 4.2e-2, 3.3e-2, 2.6e-2, 2.0e-2, 1.6e-2, 1.3e-2, 1.0e-2, 8.0e-3, 6.2e-3, 4.8e-3, 3.6e-3, 2.6e-3,
+            1.8e-3, 1.2e-3, 6.6e-4, 3e-4, 6e-5,
+        ];
+        // The guide is a tenth of a millimetre long: its points at these places lie a tenth of the resolution apart.
+        const PLACES: u32 = 100_000;
+        let (branch, zone) = zone_at_the_origin(6e-2);
+        let mut nodes = nodes_on_an_arm(branch.seed, (WIDE, CORNER), &TOWARDS_THE_POINT);
+        let n = nodes.len();
+        let last = nodes[n - 1];
+        assert!(last.curvature.length() * last.position.length() > MARCH_MAX_ANGLE);
         assert!(branch.end_at(&mut nodes, zone, Direction::Ahead.sign()));
-        assert_eq!(nodes.len(), 4, "the three nodes outside the zone and the end");
+        assert_eq!(nodes[nodes.len() - 1].position, Vec3::ZERO);
+        assert!(
+            nodes.len() >= n,
+            "no regular node gives way: {} of {n}",
+            nodes.len() - 1
+        );
+        let guide = GuideSpline::new(&nodes);
+        let (t0, t1) = guide.pieces.range();
+        let beside = (0..=PLACES)
+            .map(|k| t0 + (t1 - t0) * f64::from(k) / f64::from(PLACES))
+            .map(|t| guide.pieces.derivatives_at(t, 0)[0].xyz.dist(Vec3::X * CORNER))
+            .fold(f64::INFINITY, f64::min);
+        assert!(beside < LINEAR_RESOLUTION, "{beside} beside the corner");
     }
 
     #[test]
