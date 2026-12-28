@@ -25,7 +25,7 @@ use super::needed::{Needed, whole_domain};
 use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan, at_point, passes};
 use super::vertex::{VertexPoints, place};
 use super::{EDGE_PLACES, SkinError};
-use crate::ruled::{SideClosing, SideImage, on_side_from, ruled_side, side_surface};
+use crate::ruled::{SideClosing, SideImage, SideSurface, on_side_from, ruled_side, side_surface};
 
 /// A new edge of a step face, by what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,17 +80,46 @@ fn step_side(
     let images = plans.map(|plan| SideImage::keeping(&plan.curve, range));
     let tol = floored_tolerance(larger_tolerance(plans[0].tol, plans[1].tol));
     let side = side_surface(a, range, &images, &[], tol).ok()?;
-    let region = if side.surface.is_analytic() {
-        whole_domain(&side.surface)
-    } else {
-        let at = keys.map(|key| {
-            let end = ends.iter().find(|(image, _)| *image == key);
-            end.expect("a step ends at a vertex with both its images").1
-        });
-        let beside = Needed::over(Box2::from_points(side.feet(at))).widened(&side.surface, apart);
-        side.surface.domain(beside).range
-    };
+    let at = keys.map(|key| {
+        let end = ends.iter().find(|(image, _)| *image == key);
+        end.expect("a step ends at a vertex with both its images").1
+    });
+    let region = side_region(&side, at, apart);
     Some((side.surface, region))
+}
+
+/// The region of `side` in which a section of it beside a vertex is sought: around the places of its two images at the
+/// parameters `at` of their curves, with `room` beside them; all of an analytic surface.
+///
+/// # Cost
+/// O(1).
+pub(super) fn side_region(side: &SideSurface, at: [f64; 2], room: f64) -> Box2 {
+    if side.surface.is_analytic() {
+        return whole_domain(&side.surface);
+    }
+    let beside = Needed::over(Box2::from_points(side.feet(at))).widened(&side.surface, room);
+    side.surface.domain(beside).range
+}
+
+/// A surface on which a new edge between two points of a vertex is sought ([`section_between`]).
+#[derive(Clone, Copy)]
+pub(super) struct OnSurface<'s> {
+    pub(super) surface: &'s Surface,
+    /// The part of it the edge lies in.
+    pub(super) region: Box2,
+    /// The parameters of a place of it beside the points.
+    pub(super) near: Vec2,
+}
+
+impl<'s> OnSurface<'s> {
+    /// The offset `plan` of a face, on which the vertex has the parameters `near` ([`Corner::place`]).
+    pub(super) fn offset(plan: &'s FacePlan, near: Vec2) -> OnSurface<'s> {
+        OnSurface {
+            surface: &plan.surface,
+            region: plan.region,
+            near,
+        }
+    }
 }
 
 /// A corner of a step face at a vertex on a face beside it ([`step_corner`]): the curve, its range, whether it runs
@@ -102,22 +131,23 @@ struct StepCorner {
     tol: f64,
 }
 
-/// The corner of a step face on its surface `side` between the points `from` and `to`, on the offset `plan`
-/// of the face beside it: the piece between them of the branch of the intersection of the two surfaces that crosses the
-/// plane halfway between them perpendicular to the chord, through that crossing. It is sought within the box of the
-/// two points widened by the chord in space, in the region `on_side` of the side, and in the region of the offset of
-/// the face. None where the surfaces have no such branch or it misses a point by more than `tol` and its own tolerance.
+/// The corner of a step face on its surface `side` between the points `from` and `to`, on the surface `on`
+/// beside it, as a rule the offset of a face: the piece between them of the branch of the intersection of the two
+/// surfaces that crosses the plane halfway between them perpendicular to the chord, through that crossing. It is sought
+/// within the box of the two points widened by the chord in space, in the region `on_side` of the side, and in the
+/// region of `on`. None where the surfaces have no such branch or it misses a point by more than `tol` and its own
+/// tolerance.
 ///
 /// # Preconditions
-/// `from` and `to` lie apart on both surfaces; `near` holds the parameters of a place of the offset beside them.
+/// `from` and `to` lie apart on both surfaces; `on` holds the parameters of a place beside them.
 ///
 /// # Cost
-/// A projection of one point onto the side and its foot on the offset, [`GeometricAlgorithmsSurface::branch_near`]
-/// (closed form or traced), two projections onto the branch.
+/// A projection of one point onto the side and its foot on the other surface,
+/// [`GeometricAlgorithmsSurface::branch_near`] (closed form or traced), two projections onto the branch.
 fn step_corner(
     side: &Surface,
     on_side: Box2,
-    (plan, near): (&FacePlan, Vec2),
+    on: OnSurface<'_>,
     [from, to]: [Vec3; 2],
     tol: f64,
 ) -> Option<StepCorner> {
@@ -126,13 +156,13 @@ fn step_corner(
     let middle = from + chord * 0.5;
     let region = SearchRegion {
         uv_a: on_side,
-        uv_b: plan.region,
+        uv_b: on.region,
         space: Box3::from_points([from, to]).expanded(chord.length()),
     };
-    // The nearest point of the offset to the middle of the chord lies no farther from it than an end of the chord.
-    let foot = plan.surface.foot(middle, near, plan.region, LINEAR_RESOLUTION).ok();
+    // The nearest point of the surface to the middle of the chord lies no farther from it than an end of the chord.
+    let foot = on.surface.foot(middle, on.near, on.region, LINEAR_RESOLUTION).ok();
     let is_nearest = |uv: &Vec2| {
-        let off = plan.surface.eval(uv.x, uv.y).dist(middle);
+        let off = on.surface.eval(uv.x, uv.y).dist(middle);
         compare_with_tolerance(off, from.dist(middle), tol) != Comparison::Greater
     };
     let guess = BranchGuess {
@@ -141,9 +171,9 @@ fn step_corner(
         uv_a: side.project(middle, on_side).0,
         uv_b: foot
             .filter(is_nearest)
-            .unwrap_or_else(|| plan.surface.project(middle, plan.region).0),
+            .unwrap_or_else(|| on.surface.project(middle, on.region).0),
     };
-    let found = side.branch_near(&plan.surface, &region, &guess, &[], tol).ok()??;
+    let found = side.branch_near(on.surface, &region, &guess, &[], tol).ok()??;
     let branch = &found.branch;
     let tol = floored_tolerance(larger_tolerance(tol, branch.tolerance()));
     let on_branch = |point: Vec3| {
@@ -186,24 +216,24 @@ pub(super) struct Section {
     pub(super) range: (f64, f64),
     /// Whether the curve runs from the second point to the first.
     pub(super) reversed: bool,
-    /// The curve on the offset of the face.
+    /// The curve on the first surface.
     pub(super) pcurve: PCurve,
     pub(super) tol: f64,
 }
 
-/// The new edge from `from` to `to`, two points of a vertex, on the offset `plan` of a face, on which the vertex has
-/// the parameters `near` ([`Corner::place`]), and on the surface `side` beside it, sought in its region `region`: the
+/// The new edge from `from` to `to`, two points of a vertex, on the surface `on`, as a rule the offset of a face, and
+/// on the surface `side` beside it, sought in its region `region`: the
 /// line between them where both hold it within `tol`, else the section of the two surfaces between them
-/// ([`step_corner`]). None where the points coincide, or the offset and the side have no section between them.
+/// ([`step_corner`]). None where the points coincide, or the two surfaces have no section between them.
 ///
 /// # Preconditions
-/// Both points lie on the offset and on the side, there in `region`, within `tol`.
+/// Both points lie on both surfaces, on the side in `region`, within `tol`.
 ///
 /// # Cost
-/// The line on the offset and the feet of [`EDGE_PLACES`] + 1 of its points on the side; where they do not hold it,
-/// [`step_corner`]. The offset is searched as a whole only where Newton does not lead from the vertex to a point.
+/// The line on the first surface and the feet of [`EDGE_PLACES`] + 1 of its points on the side; where they do not hold
+/// it, [`step_corner`]. The offset is searched as a whole only where Newton does not lead from the vertex to a point.
 pub(super) fn section_between(
-    (plan, near): (&FacePlan, Vec2),
+    on: OnSurface<'_>,
     side: &Surface,
     region: Box2,
     [from, to]: [Vec3; 2],
@@ -211,7 +241,7 @@ pub(super) fn section_between(
 ) -> Option<Section> {
     let holds = |off: f64| classify(off, tol) != Comparison::Greater;
     let on_offset = |curve: &Curve, range: (f64, f64), tol: f64| {
-        let (pcurve, off) = on_side_from(&plan.surface, curve, range, near)?;
+        let (pcurve, off) = on_side_from(on.surface, curve, range, on.near)?;
         (classify(off, tol) != Comparison::Greater).then_some(pcurve)
     };
     let tol = floored_tolerance(tol);
@@ -229,7 +259,7 @@ pub(super) fn section_between(
             tol,
         });
     }
-    let found = step_corner(side, region, (plan, near), [from, to], tol)?;
+    let found = step_corner(side, region, on, [from, to], tol)?;
     let tol = floored_tolerance(larger_tolerance(tol, found.tol));
     Some(Section {
         pcurve: on_offset(&found.curve, found.range, tol)?,
@@ -444,7 +474,8 @@ pub(super) fn step_vertex_plan(
                 let corner = corners.iter().find(|corner| corner.into.id() == lane);
                 let near = corner.expect("the lane a new edge hangs after ends a corner").place();
                 let offset = &faces[index[&face]].1;
-                let section = section_between((offset, near), &side, region, [from, to], tol).ok_or(failed)?;
+                let section =
+                    section_between(OnSurface::offset(offset, near), &side, region, [from, to], tol).ok_or(failed)?;
                 CornerPlan {
                     ends: if section.reversed { [ends[1], ends[0]] } else { ends },
                     curve: section.curve,
@@ -474,6 +505,7 @@ pub(super) fn step_vertex_plan(
         on,
         corners: planned,
         mitres: Vec::new(),
+        free_end: None,
     })
 }
 
@@ -649,7 +681,13 @@ mod tests {
         let (from, to) = (Vec3::new(3.0, 1.0, 0.0), Vec3::new(3.0, 5.0, 0.0));
         let between = |from, to| {
             let region = whole_domain(&side);
-            section_between((&ground, Vec2::ZERO), &side, region, [from, to], LINEAR_RESOLUTION)
+            section_between(
+                OnSurface::offset(&ground, Vec2::ZERO),
+                &side,
+                region,
+                [from, to],
+                LINEAR_RESOLUTION,
+            )
         };
         for (from, to) in [(from, to), (to, from)] {
             let found = between(from, to).expect("the line in which the planes meet");
@@ -679,8 +717,14 @@ mod tests {
         let (from, to) = (at(0.0), at(FRAC_PI_2));
         let start = Vec2::new(0.0, 2.0);
         for ends in [[from, to], [to, from]] {
-            let found = section_between((&around, start), &side, whole_domain(&side), ends, LINEAR_RESOLUTION)
-                .expect("the arc in which they meet");
+            let found = section_between(
+                OnSurface::offset(&around, start),
+                &side,
+                whole_domain(&side),
+                ends,
+                LINEAR_RESOLUTION,
+            )
+            .expect("the arc in which they meet");
             let [from, to] = ends;
             let ends = [found.range.0, found.range.1].map(|t| found.curve.eval(t));
             let ends = if found.reversed { [ends[1], ends[0]] } else { ends };
@@ -694,6 +738,15 @@ mod tests {
         // Two points that no section joins: the plane x = 9 passes beside the cylinder.
         let beside = plane(Vec3::new(9.0, 0.0, 0.0), Vec3::X, Vec3::Y);
         let region = whole_domain(&beside);
-        assert!(section_between((&around, start), &beside, region, [from, to], LINEAR_RESOLUTION).is_none());
+        assert!(
+            section_between(
+                OnSurface::offset(&around, start),
+                &beside,
+                region,
+                [from, to],
+                LINEAR_RESOLUTION
+            )
+            .is_none()
+        );
     }
 }

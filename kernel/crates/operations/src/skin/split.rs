@@ -1671,6 +1671,7 @@ impl Closure<'_> {
             on,
             corners,
             mitres: Vec::new(),
+            free_end: None,
         };
         Some((pairs, plan))
     }

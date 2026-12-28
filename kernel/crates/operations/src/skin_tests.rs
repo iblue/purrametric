@@ -1249,13 +1249,9 @@ fn a_face_that_ends_in_the_plane_across_a_cut_hands_on_to_the_one_across_its_smo
     }
 }
 
-#[test]
-fn a_rim_tangent_to_the_foot_of_a_round_wall_is_refused_at_its_vertex() {
-    // A floor in z = 0 whose straight rim y = −5 runs tangentially into the foot of a round wall of radius 5 about the
-    // z axis, which stands on it. By 1 the floor lies at z = 1 and the wall has the radius 6. The floor lies on one
-    // side of its rim only: the wall is cut at z = 1 from (6, 0) to (√11, −5) and goes down to its own foot at z = 0
-    // beyond that. So the two offsets end apart, neither of them in the plane across the foot at (0, −5).
-    let mut world = World::new();
+/// A floor in z = 0, facing +z, whose straight rim y = -5 runs tangentially into the foot of a round wall of radius 5
+/// about the z axis, 10 high, which stands on it: the floor lies between y = -5 and y = 0 from the wall to x = 20.
+pub(crate) fn floor_with_a_round_wall(world: &mut World) -> BodyId {
     let arc = crate::ProfileSegment {
         curve: Curve::Circle(Circle::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
@@ -1288,18 +1284,41 @@ fn a_rim_tangent_to_the_foot_of_a_round_wall_is_refused_at_its_vertex() {
             name(Token::Body, 2),
         )
         .expect("corners apart");
-    let sheet = world
+    world
         .knit(&[floor, wall], false, None)
         .expect("one edge in common")
-        .body;
+        .body
+}
+
+#[test]
+fn a_round_wall_goes_on_beyond_the_rim_of_the_floor_tangent_to_its_foot() {
+    // By 1 the floor lies at z = 1 and the wall has the radius 6. The floor ends at its rim: the wall is cut at z = 1
+    // from (6, 0) to (√11, -5), goes down along y = -5 to its own foot at z = 0 and along that to (0, -6).
+    let mut world = World::new();
+    let sheet = floor_with_a_round_wall(&mut world);
     let faces = faces_of(&world, sheet);
-    let before = sizes(&world);
-    let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9)).err();
-    let Some(OffsetFacesError::Skin(SkinError::OverlapsAtRim(vertex))) = failed else {
-        panic!("the offsets end apart: {failed:?}");
-    };
-    assert!(world.vertex(vertex).point().coincides(p[0], LINEAR_RESOLUTION));
-    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+    let skins = world
+        .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
+        .expect("the wall goes on beyond the floor");
+    let skin = skins[0].body;
+    let cut = acos(5.0 / 6.0);
+    let behind = (36.0 * cut - 5.0 * sqrt(11.0)) / 2.0;
+    let expected = 100.0 - (9.0 * PI - behind) + 6.0 * (10.0 * FRAC_PI_2 - (FRAC_PI_2 - cut));
+    let found = area(&world, skin);
+    assert!(
+        (found - expected).abs() < 400.0 * LINEAR_RESOLUTION,
+        "{found} for {expected}"
+    );
+    for corner in [
+        Vec3::new(sqrt(11.0), -5.0, 1.0),
+        Vec3::new(sqrt(11.0), -5.0, 0.0),
+        Vec3::new(0.0, -6.0, 0.0),
+    ] {
+        assert!(has_vertex(&world, skin, corner), "{corner:?}");
+    }
+    name_all(&mut world);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(world.deep_check(Some(skin)), vec![]);
 }
 
 /// The post of the radius 3 at the floor z = 0 that widens upwards by 45° about the z axis.

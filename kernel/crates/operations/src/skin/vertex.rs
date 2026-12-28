@@ -17,6 +17,7 @@ use super::beside::KnownEdges;
 use super::corner::{CornerPoint, corner_point};
 use super::drawn::reach_around;
 use super::edge::lever;
+use super::free_end::{LeaningEnd, free_end_plan, leaning_end};
 use super::gap::{Gaps, Node};
 use super::kind::{EdgeKind, FACES_OF_A_JOIN, free_crease_end};
 use super::lanes::{Corner, corners_at, lanes_in, lanes_of_new_edge, place_of};
@@ -93,8 +94,14 @@ pub(super) enum Ends<'w> {
     /// At a vertex of the boundary beside an edge whose faces cut into each other: the one point in which the images of
     /// the two boundary edges meet the new edge ([`end_in_one_point`]).
     OnePoint,
-    /// At such a vertex: nothing this skin covers ([`SkinError::OverlapsAtRim`]).
-    Overlapping,
+    /// At such a vertex: the wall over one of the two faces ends first ([`super::free_end`]).
+    Leaning(LeaningEnd<'w>),
+    /// At a vertex of the boundary: nothing this skin covers ([`SkinError::OverlapsAtRim`]).
+    Overlapping {
+        /// Whether the faces of an edge cut into each other there; the walls over a face and an edge beside it meet
+        /// again beside a mitre otherwise.
+        cut: bool,
+    },
     /// The points its corners end at, or its common image.
     Corners,
 }
@@ -385,18 +392,22 @@ pub(super) fn vertex_points<'w>(
             .iter()
             .any(|lane| kinds[&gaps.kept_of(lane.edge().id())] == EdgeKind::Step)
     });
-    if let (Ends::Overlapping, Some(split::Around::Fan(fan, _))) = (&ends, &around)
+    if let (&Ends::Overlapping { cut }, Some(split::Around::Fan(fan, _))) = (&ends, &around)
         && let [first, second] = &fan[..]
     {
         // Where the images of the two boundary edges reach the new edge.
         let found = |corner: &Corner<'_>, side: usize| {
             let k = corners.iter().position(|c| c.into.id() == corner.into.id())?;
-            points[k].as_ref()?.at[side]
+            let point = points[k].as_ref()?;
+            Some((point.position, point.at[side]?))
         };
-        if let (Some(from), Some(to)) = (found(first, 0), found(second, 1))
-            && end_in_one_point(node, [first, second], index, moving, [from, to])
-        {
-            ends = Ends::OnePoint;
+        if let (Some(from), Some(to)) = (found(first, 0), found(second, 1)) {
+            let pair = [first, second];
+            if end_in_one_point(node, pair, index, moving, [from.1, to.1]) {
+                ends = Ends::OnePoint;
+            } else if cut && let Some(free) = leaning_end(node, pair, index, moving, [from, to]) {
+                ends = Ends::Leaning(free);
+            }
         }
     }
     let mut apart = Vec::new();
@@ -641,7 +652,8 @@ fn side_kept(edge: EdgeRef<'_>, places: &[Vec3], face: FaceRef<'_>, moving: &Mov
 /// # Errors
 /// [`SkinError::VertexSplits`] where the vertex has no point and splits by no rule, or where its new edges end farther
 /// from its point than the largest local tolerance; [`SkinError::OverlapsAtRim`] at a
-/// vertex of the boundary where the offsets of two faces that cut into each other end apart; [`SkinError::EdgeLost`]
+/// vertex of the boundary where the offsets of two faces that cut into each other end apart by no rule
+/// ([`super::free_end`]); [`SkinError::EdgeLost`]
 /// where the branch of a new edge does not run through the image of the vertex (it ends before it); those of
 /// [`step_vertex_plan`].
 ///
@@ -659,7 +671,8 @@ pub(super) fn vertex_plan(
 ) -> Result<VertexPlan, SkinError> {
     match &at.ends {
         Ends::Mitred(ends) => return mitred_plan(vertex, ends, gaps, index, faces, edges, steps),
-        Ends::Overlapping => return Err(SkinError::OverlapsAtRim(vertex.id())),
+        Ends::Leaning(free) => return free_end_plan(vertex, free, gaps, index, faces, edges, steps),
+        Ends::Overlapping { .. } => return Err(SkinError::OverlapsAtRim(vertex.id())),
         Ends::OnePoint | Ends::Corners => {}
     }
     if at.corners.iter().any(|corner| {
@@ -719,6 +732,7 @@ pub(super) fn vertex_plan(
             on,
             corners: Vec::new(),
             mitres: Vec::new(),
+            free_end: None,
         });
     }
     // Around an annulus the new edges run between the points of its two cycles.
@@ -897,5 +911,6 @@ fn one_point(
         on,
         corners: Vec::new(),
         mitres: Vec::new(),
+        free_end: None,
     })
 }

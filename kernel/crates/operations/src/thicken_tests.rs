@@ -7,11 +7,11 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Surface};
+use pm_geometry::{Curve, CurveEval, Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan, sin, tan, tan_degrees};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, acos, atan, sin, sqrt, tan, tan_degrees};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, FaceRef, Facing, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, FaceRef, Facing, VertexId, World};
 
 use crate::boolean_tests::{block, name_all, tube};
 use crate::prelude::*;
@@ -549,7 +549,7 @@ fn a_sheet_whose_skin_fails_is_not_thickened() {
 fn face_with_an_arc(world: &mut World, frame: Frame, n: u32) -> BodyId {
     let at = |x: f64, y: f64| frame.global(Vec3::new(x, y, 0.0));
     // Where the arc starts: on its circle at x = −10.
-    let from = -20.0 + pm_numerics::sqrt(300.0);
+    let from = -20.0 + sqrt(300.0);
     let corners = vec![at(0.0, 0.0), at(0.0, 10.0), at(-10.0, 10.0), at(-10.0, from)];
     let circle = Frame::new(at(0.0, -20.0), frame.z(), frame.x()).expect("not parallel");
     let start = pm_numerics::atan2(from + 20.0, -10.0);
@@ -876,9 +876,17 @@ fn a_wall_beyond_the_centres_of_a_round_ends_as_one_at_a_sharp_edge() {
             );
         }
     }
-    // Where both go on beyond the plane by slopes of their own, the end is refused, at a vertex of the round.
+    // Both go on beyond the plane by slopes of their own, 1 / 2 and 1 / 3: the plates share more of the bar, by
+    // b / 2 - b² / (6 · a) for the smaller slope b.
     let mut world = World::new();
     let sheet = round_whose_rims_part(&mut world, 4.0, 2.0);
+    let solid = thickened(&mut world, sheet, 0.0, 3.0);
+    let more = 1.0 / 6.0 - 1.0 / 27.0;
+    let v = volume(&world, solid);
+    assert!((v - (whole(4.0, 2.0) - more)).abs() < 1e-6, "{v}");
+    // Where both rims run back over the round by one slope, the end is refused, at a vertex of the round.
+    let mut world = World::new();
+    let sheet = round_whose_rims_part(&mut world, -4.0, -3.0);
     name_all(&mut world);
     let failed = world.thicken(sheet, 0.0, 3.0, cell);
     let Err(ThickenError::Skin(SkinError::OverlapsAtRim(vertex))) = failed else {
@@ -940,12 +948,130 @@ fn rims_that_leave_the_fold_alike_close_the_wall_in_one_line() {
     assert!(has_vertex(&world, solid, Vec3::new(9.0, 10.4, -1.0)));
 }
 
+/// Thickens the sheet `sheet` by 1 behind it, or, where `turned`, by 1 in front of it turned around: the same wall.
+fn thickened_behind(world: &mut World, sheet: BodyId, turned: bool) -> BodyId {
+    if !turned {
+        return thickened(world, sheet, 0.0, 1.0);
+    }
+    let shell = world.body(sheet).shells().next().expect("a sheet").id();
+    world.reverse_shell(shell);
+    thickened(world, sheet, 1.0, 0.0)
+}
+
 #[test]
-fn offsets_that_end_apart_beside_a_side_that_leans_are_refused_at_their_vertex() {
-    // To the concave side: a rim that runs back into the sheet, alone or both, or two that leave the plane by different
-    // slopes. One face ends before the other there, beside a side that leans out of the plane y = 10.
+fn a_wall_that_ends_before_its_neighbour_beside_a_side_that_leans_leaves_the_other_free() {
+    // The plates of 1 below the ground and behind the upright face, each up to the side over its own rim. With the
+    // distances u and w from the fold in either plate they share, over the unit square, what lies before
+    // y = 10 + min(a · u, b · w), with the slopes a = ground / 10 and b = wall / 8 of the rims. The skin of the plate
+    // that goes on is cut from A, the end of the new edge.
+    let at = Vec3::new;
+    let over_the_edge = (10, 22, 14);
+    let in_the_stem = (9, 20, 13);
+    let with_a_flap = (13, 28, 17);
+    let cases = [
+        // The ground runs back and ends first: the upright plate stands free up to (9, 10, 0), over the fold.
+        (
+            (-4.0, 0.0),
+            -0.2,
+            over_the_edge,
+            [at(9.0, 9.6, -1.0), at(9.0, 9.6, 0.0), at(9.0, 10.0, 0.0)],
+        ),
+        (
+            (-4.0, 3.0),
+            -0.2,
+            over_the_edge,
+            [at(9.0, 9.6, -1.0), at(9.0, 9.6, 0.0), at(9.0, 10.0, 0.0)],
+        ),
+        // The upright face runs back and ends first.
+        (
+            (0.0, -4.0),
+            -0.25,
+            over_the_edge,
+            [at(9.0, 9.5, -1.0), at(10.0, 9.5, -1.0), at(10.0, 10.0, -1.0)],
+        ),
+        (
+            (3.0, -4.0),
+            -0.25,
+            over_the_edge,
+            [at(9.0, 9.5, -1.0), at(10.0, 9.5, -1.0), at(10.0, 10.0, -1.0)],
+        ),
+        // Both run on, the upright face by less, then the ground: the two sides meet in the line from the vertex.
+        // The part shared is b / 2 - b² / (6 · a) for the smaller slope b.
+        (
+            (4.0, 1.0),
+            0.125 / 2.0 - 0.125 * 0.125 / (6.0 * 0.4),
+            in_the_stem,
+            [
+                at(9.0, 10.125, -1.0),
+                at(10.0 - 0.3125, 10.125, -1.0),
+                at(10.0, 10.0, 0.0),
+            ],
+        ),
+        (
+            (1.0, 3.0),
+            0.1 / 2.0 - 0.1 * 0.1 / (6.0 * 0.375),
+            in_the_stem,
+            [at(9.0, 10.1, -1.0), at(9.0, 10.1, -0.1 / 0.375), at(10.0, 10.0, 0.0)],
+        ),
+        // Both run back, the ground by more, then the upright face: a wedge of the plate that ends first stands free
+        // too. They share less by a / 2 + b² / (6 · a) for the larger slope a.
+        (
+            (-4.0, -1.0),
+            -(0.4 / 2.0 + 0.125 * 0.125 / (6.0 * 0.4)),
+            with_a_flap,
+            [
+                at(9.0, 9.6, -1.0),
+                at(10.0, 9.875, -1.0),
+                at(10.0 - 0.3125, 9.875, -1.0),
+            ],
+        ),
+        (
+            (-1.0, -4.0),
+            -(0.5 / 2.0 + 0.1 * 0.1 / (6.0 * 0.5)),
+            with_a_flap,
+            [at(9.0, 9.5, -1.0), at(9.0, 9.9, 0.0), at(9.0, 9.9, -0.2)],
+        ),
+    ];
+    for ((ground, wall), shared, cells, corners) in cases {
+        let plates = 100.0 + 5.0 * ground + 80.0 + 4.0 * wall;
+        for turned in [false, true] {
+            let case = format!("{ground}, {wall}, {turned}");
+            let mut world = World::new();
+            let folded = fold_whose_rims_part(&mut world, ground, wall);
+            let solid = thickened_behind(&mut world, folded, turned);
+            let v = volume(&world, solid);
+            assert!((v - (plates - 10.0 - shared)).abs() < 1e-6, "{case}: {v}");
+            assert_eq!(counts(&world, solid), cells, "{case}");
+            for corner in corners {
+                assert!(has_vertex(&world, solid, corner), "{case}: {corner:?}");
+            }
+            // The skins lie by the thickness behind the faces.
+            for (out, from) in [(-Vec3::Z, 0.0), (-Vec3::X, 10.0)] {
+                let behind: Vec<f64> = world
+                    .body(solid)
+                    .faces()
+                    .filter(|face| face.normal(face.inner_point()).coincides(out, 1e-9))
+                    .map(|face| {
+                        let uv = face.inner_point();
+                        face.surface().eval(uv.x, uv.y).dot(-out)
+                    })
+                    .collect();
+                assert!(
+                    behind.iter().any(|place| near(*place, from - 1.0)),
+                    "{case}: {behind:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wall_that_ends_free_is_refused_where_both_rims_lean_back_or_beside_a_second_wall() {
+    // Both rims run back over the fold by one slope: a part of each plate stands free of the other, and the two parts
+    // meet in the end of the new edge.
     let v = Vec3::new(10.0, 10.0, 0.0);
-    for (ground, wall) in [(-4.0, 0.0), (0.0, -4.0), (-4.0, -3.2), (-4.0, 3.0), (4.0, 1.0)] {
+    let at_the_vertex = |world: &World, vertex: VertexId| world.vertex(vertex).point().coincides(v, LINEAR_RESOLUTION);
+    for (ground, wall) in [(-4.0, -3.2), (-1.0, -0.8)] {
         let mut world = World::new();
         let folded = fold_whose_rims_part(&mut world, ground, wall);
         name_all(&mut world);
@@ -955,13 +1081,46 @@ fn offsets_that_end_apart_beside_a_side_that_leans_are_refused_at_their_vertex()
             let Err(ThickenError::Skin(SkinError::OverlapsAtRim(vertex))) = failed else {
                 panic!("{ground}, {wall}: {failed:?}");
             };
-            assert!(world.vertex(vertex).point().coincides(v, LINEAR_RESOLUTION));
+            assert!(at_the_vertex(&world, vertex));
         }
         assert_eq!(world.bodies().iter().count(), bodies);
         // To the convex side the same faces part, and the wall ends in the mitre.
         let solid = thickened(&mut world, folded, 1.0, 0.0);
         let whole = 100.0 + 5.0 * ground + 80.0 + 4.0 * wall + 10.0;
         assert!((volume(&world, solid) - whole).abs() < 1e-6, "{ground}, {wall}");
+    }
+    // One wall that ends free, and the mitre of the wall on the other side.
+    for (ground, wall) in [(-4.0, 0.0), (0.0, -4.0), (-4.0, 3.0), (4.0, 1.0), (-4.0, -1.0)] {
+        let mut world = World::new();
+        let folded = fold_whose_rims_part(&mut world, ground, wall);
+        name_all(&mut world);
+        let failed = world.thicken(folded, 1.0, 1.0, cell);
+        let Err(ThickenError::Skin(SkinError::VertexSplits(vertex))) = failed else {
+            panic!("{ground}, {wall}: {failed:?}");
+        };
+        assert!(at_the_vertex(&world, vertex));
+    }
+}
+
+#[test]
+fn a_floor_that_ends_before_the_round_wall_on_it_leaves_the_wall_free() {
+    // The floor ends at y = -5, the wall of the radius 5 to 6 goes on below it to (0, -6). The floor, 100 less a
+    // quarter of the disc of radius 5, and the quarter of a ring 10 high share a height of 1 over the part of the ring
+    // in front of y = -5; behind it lies half a segment of the disc of radius 6.
+    let mut world = World::new();
+    let sheet = crate::skin_tests::floor_with_a_round_wall(&mut world);
+    let solid = thickened(&mut world, sheet, 1.0, 0.0);
+    let behind = (36.0 * acos(5.0 / 6.0) - 5.0 * sqrt(11.0)) / 2.0;
+    let ring = PI * 11.0 / 4.0;
+    let whole = 100.0 - PI * 25.0 / 4.0 + 10.0 * ring - (ring - behind);
+    let v = volume(&world, solid);
+    assert!((v - whole).abs() < 400.0 * LINEAR_RESOLUTION, "{v} for {whole}");
+    for corner in [
+        Vec3::new(sqrt(11.0), -5.0, 1.0),
+        Vec3::new(sqrt(11.0), -5.0, 0.0),
+        Vec3::new(0.0, -6.0, 0.0),
+    ] {
+        assert!(has_vertex(&world, solid, corner), "{corner:?}");
     }
 }
 
@@ -1132,9 +1291,9 @@ fn a_wall_over_a_crease_without_a_side_closes_beside_its_shared_vertices() {
 /// The width and the length of either face of [`ground_and_patch`].
 const SIDE: f64 = 10.0;
 
-/// Two faces that face up along a fold at x = 0, z = 0 from y = 0 to [`SIDE`]: the square ground to x = −[`SIDE`], and to
-/// x = [`SIDE`] the patch z = x · (a + b · y) that rises there to `rise` at y = 0 and at y = [`SIDE`]. Along the fold the
-/// tangent of the angle between the two is a + b · y.
+/// Two faces that face up along a fold at x = 0, z = 0 from y = 0 to [`SIDE`]: the square ground to x = −[`SIDE`], and
+/// to x = [`SIDE`] the patch z = x · (a + b · y) that rises there to `rise` at y = 0 and at y = [`SIDE`]. Along the
+/// fold the tangent of the angle between the two is a + b · y.
 pub(crate) fn ground_and_patch(world: &mut World, rise: [f64; 2]) -> BodyId {
     let level = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let ground = flat(world, level, &[(-SIDE, 0.0), (0.0, 0.0), (0.0, SIDE), (-SIDE, SIDE)], 1);
@@ -1160,9 +1319,10 @@ pub(crate) fn ground_and_patch(world: &mut World, rise: [f64; 2]) -> BodyId {
 }
 
 /// The volume of the wall of the thickness `d` over [`ground_and_patch`] with the same `rise`, in front of it for a
-/// positive `side` and behind it for a negative one: over a face d · ∫ (1 − H · d + K · d² / 3) dA with its mean and its
-/// Gaussian curvature towards that side, less, or behind plus, what the two walls share over the fold where the patch
-/// rises, d² · tan(θ / 2) per length at the angle θ. By the rule of the midpoint, whose error is of the second order.
+/// positive `side` and behind it for a negative one: over a face d · ∫ (1 − H · d + K · d² / 3) dA with its mean and
+/// its Gaussian curvature towards that side, less, or behind plus, what the two walls share over the fold where the
+/// patch rises, d² · tan(θ / 2) per length at the angle θ. By the rule of the midpoint, whose error is of the second
+/// order.
 fn wall_over_ground_and_patch(rise: [f64; 2], d: f64, side: f64) -> f64 {
     let (a, b) = (rise[0] / SIDE, (rise[1] - rise[0]) / (SIDE * SIDE));
     let parts = 400;
@@ -1176,7 +1336,7 @@ fn wall_over_ground_and_patch(rise: [f64; 2], d: f64, side: f64) -> f64 {
             // z_x = a + b y, z_y = b x, z_xy = b: with w² = 1 + z_x² + z_y² and dA = w dx dy, 2 H = −2 z_x z_y b / w³
             // and K = −b² / w⁴.
             let w2 = 1.0 + slope * slope + b * b * x * x;
-            let w = pm_numerics::sqrt(w2);
+            let w = sqrt(w2);
             let mean = -slope * b * x * b / (w2 * w);
             let gauss = -b * b / (w2 * w2);
             volume += d * (1.0 - side * mean * d + gauss * d * d / 3.0) * w * step * step;
@@ -1185,9 +1345,9 @@ fn wall_over_ground_and_patch(rise: [f64; 2], d: f64, side: f64) -> f64 {
     volume
 }
 
-/// How far the volume of a wall over [`ground_and_patch`] may lie from the one computed: its two skins, of 200 mm² each,
-/// lie within the linear resolution of where they should, and a vertex that holds two images moves the end of an edge by
-/// up to the largest local tolerance, which cuts a sliver of a thousandth of a cubic millimetre at most.
+/// How far the volume of a wall over [`ground_and_patch`] may lie from the one computed: its two skins, of 200 mm²
+/// each, lie within the linear resolution of where they should, and a vertex that holds two images moves the end of an
+/// edge by up to the largest local tolerance, which cuts a sliver of a thousandth of a cubic millimetre at most.
 const WALL_VOLUME: f64 = 400.0 * LINEAR_RESOLUTION;
 
 #[test]

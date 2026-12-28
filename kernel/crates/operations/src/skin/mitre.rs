@@ -60,7 +60,7 @@
 //! | both stop | the tip; the two sides lie in the plane and meet in the line from the vertex to the tip |
 //! | one stops, the other goes on | the tip, and for the face that goes on the plane, from the tip to its image of the vertex; the side over the flat boundary edge ends at what the plane cuts off the other |
 //! | none stops, and the images of the two boundary edges meet the new edge in one point: what that point cuts off either lies above the other face ([`end_in_one_point`]) | that point |
-//! | anything else | the one ends beside a side that leans out of the plane, up to which the other goes on: not covered ([`SkinError::OverlapsAtRim`]) |
+//! | anything else | the one ends beside a side that leans out of the plane, up to which the other goes on: the free end of [`super::free_end`], or not covered ([`SkinError::OverlapsAtRim`]) |
 //!
 //! At the end of a step the two tips lie on the offset of the face across from it, in the plane across its edges. Where
 //! each lies as seen from the image of the vertex on the face beside it decides:
@@ -89,7 +89,7 @@ use super::lanes::{Corner, end_of, own_end};
 use super::moving::Moving;
 use super::needed::whole_domain;
 use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan};
-use super::step::{StepEdge, StepPlan, section_between};
+use super::step::{OnSurface, StepEdge, StepPlan, section_between};
 use super::vertex::{Ends, PlacedEnds, corner_images, middle_of, place};
 use super::{EDGE_PLACES, SkinError};
 use crate::ruled::on_side;
@@ -97,8 +97,10 @@ use crate::ruled::on_side;
 /// The mitre at an edge at a vertex, or at two edges that run through the vertex in one line: what lies in the plane
 /// across them there between the offsets of their faces and the vertex, or the ruling that ends a step.
 ///
-/// Invariant: at least two points, each joined to the next by a new edge of one face in the plane. Established by
-/// [`mitred_plan`].
+/// At a free end ([`super::free_end`]) it is what the side over the face that stops cuts off the offset of the other.
+///
+/// Invariant: at least two points, each joined to the next by a new edge of one face in the plane, at a free end in
+/// that side. Established by [`mitred_plan`] and [`free_end_plan`](super::free_end::free_end_plan).
 pub(crate) struct Mitre {
     /// The edge between two faces it stands at, the first of two in the order of the fan.
     pub(crate) edge: EdgeId,
@@ -491,7 +493,7 @@ pub(super) fn rim_ends<'w>(
                 Beyond::GoesOn | Beyond::HandsOn { .. },
                 Beyond::GoesOn | Beyond::HandsOn { .. },
             ] => {
-                return Ends::Overlapping;
+                return Ends::Overlapping { cut: true };
             }
         }
     }
@@ -537,7 +539,7 @@ pub(super) fn rim_ends<'w>(
             }
         };
         if meets {
-            return Ends::Overlapping;
+            return Ends::Overlapping { cut: false };
         }
         first = last + 1;
     }
@@ -766,7 +768,7 @@ pub(super) fn step_ends<'w>(
 
 /// Whether the parameter `t` lies beyond the end of the edge of `lane` at the vertex the lane ends at (`entering`) or
 /// starts at, where a curve along the edge runs on; none where it is that end.
-fn is_past_end(lane: LaneRef<'_>, entering: bool, t: f64) -> Option<bool> {
+pub(super) fn is_past_end(lane: LaneRef<'_>, entering: bool, t: f64) -> Option<bool> {
     match compare_parameters(t, end_of(lane, entering)) {
         Comparison::Greater => Some(own_end(lane, entering) == 1),
         Comparison::Less => Some(own_end(lane, entering) == 0),
@@ -781,7 +783,7 @@ fn is_past_end(lane: LaneRef<'_>, entering: bool, t: f64) -> Option<bool> {
 ///
 /// # Cost
 /// One foot on the image and a normal of the face.
-fn side_over(
+pub(super) fn side_over(
     node: &Node<'_>,
     (lane, entering): (LaneRef<'_>, bool),
     of: &Moving,
@@ -965,7 +967,14 @@ pub(super) fn mitred_plan(
             let plane = Surface::Plane(*across);
             let everywhere = whole_domain(&plane);
             let joined = [points[a].0, points[b].0];
-            let section = section_between((offset, corner.place()), &plane, everywhere, joined, tol).ok_or(splits)?;
+            let section = section_between(
+                OnSurface::offset(offset, corner.place()),
+                &plane,
+                everywhere,
+                joined,
+                tol,
+            )
+            .ok_or(splits)?;
             new.push(CornerPlan {
                 ends: if section.reversed { [b, a] } else { [a, b] },
                 curve: section.curve,
@@ -1059,6 +1068,7 @@ pub(super) fn mitred_plan(
         on,
         corners: new,
         mitres,
+        free_end: None,
     })
 }
 
