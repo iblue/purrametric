@@ -33,7 +33,14 @@ import { constraintLabel } from './labels';
 import { MirrorFields } from './mirror-fields';
 import { PatternList, PatternPage } from './pattern-page';
 import { patternOnPage } from './pattern-tool';
-import { constrainedNames, isOfOwnEntities, lookupSketch, previewedFullness, selectedText } from './sketch-model';
+import {
+  constrainedNames,
+  entityPoints,
+  isOfOwnEntities,
+  lookupSketch,
+  previewedFullness,
+  selectedText,
+} from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
 import { DRAWING_TOOLS } from './tool-registry';
 import {
@@ -215,12 +222,17 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
   const text = selectedText(state.selection, lookup);
   const fullness = tool === 'conic' ? previewedFullness(lookup) : null;
   // The links to other components always show: what follows another component is no matter of the selection.
-  // Those of what a selected constraint holds show as well: it holds the image, not what the image is taken from.
-  const concerned = new Set([
+  // Those of what a selected constraint holds show as well: it holds the image, not what the image is taken from. So do
+  // those of the points a selected or held curve runs through: a line that starts at a derived point follows it.
+  const chosen = new Set([
     ...state.selection,
     ...sketch.constraints
       .filter((constraint) => selected.has(constraint.name))
       .flatMap((constraint) => constrainedNames(constraint.constraint)),
+  ]);
+  const concerned = new Set([
+    ...chosen,
+    ...sketch.entities.filter(({ name }) => chosen.has(name)).flatMap(({ geometry }) => entityPoints(geometry)),
   ]);
   const listedDerivations = sketch.derivations.filter(
     (derivation) =>
