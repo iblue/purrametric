@@ -112,6 +112,12 @@
 //!   the hints `touching` because Q has an eigenvalue zero, the pair falls away in the capsule about the point along
 //!   the null direction instead (see [`Capsule`]); a start or a candidate in a capsule is one isolated touch with its
 //!   point, a point `Touching`, whatever its second order says.
+//! - Where a branch of `known` along which the surfaces cross ends in a touch about which the gradient of their
+//!   distance does not follow the second order, no ball holds: the front of a wall that runs out without curvature,
+//!   against the slanted wall below the same edge. The pairs are dropped in a zone about that end instead, the first
+//!   circle about it on which the surfaces are farther apart than the tolerance or cross cleanly at every place over
+//!   both ranges (see [`EndZone`]). A candidate in it is the end and no point of its own; where a traced branch stops
+//!   in it short of the end, the place is an undecided region.
 //! - A branch learns the zone of touch at an end where it runs into a crossing while it is traced, not when the
 //!   crossing is resolved: the pieces of its last chunk need it, because the corrector fails within the zone.
 //! - A seed in a zone of touch (see [`Search::in_touch_zone`]) is no seed: tangent and curvature of the intersection
@@ -217,15 +223,16 @@
 //!   border of the zone. Not covered: a crest that runs along a rim of a range, or whose feet run along a rim of the
 //!   other surface; and an arm that leaves the ranges within the zone of its turn while the other one has its start in
 //!   the stretch.
-//! - **Touches along a rim both ranges share.** Where two pieces that both lie against a rim of their range are
+//! - **Curves along a rim both ranges share.** Where two pieces that both lie against a rim of their range are
 //!   nearly flat and no crest runs through them (the feet of the points of one lie beyond the range of the other),
 //!   the general way looks for the touches along the rims at once ([`Search::search_known_touches`], which otherwise
 //!   waits for a candidate at the bottom): the edge two faces share, the cross circle at a joint of two rounds. A
-//!   touch that runs along a rim of both ranges ([`Search::common_rim`]) explains the pairs of pieces on both sides
-//!   of it that face each other: the ranges lie on opposite sides of the rim, proven over the pair by the first
-//!   derivatives of both pieces ([`Search::beside_common_rim`]), so the surfaces come within the tolerance only
-//!   along the rim itself. The distance from the other surface continued beyond its rim is no measure here: it is
-//!   concave across along half of such a circle and crosses zero beyond the rim, where no surface is.
+//!   touch that runs along a rim of both ranges ([`Search::common_rim`]), and any branch of the hints `known` that
+//!   does, explains the pairs of pieces on both sides of it that face each other: the ranges lie on opposite sides of
+//!   the rim, proven over the pair by the first derivatives of both pieces ([`Search::beside_common_rim`]), so the
+//!   surfaces come within the tolerance only along the rim itself. The distance from the other surface continued
+//!   beyond its rim is no measure here: it is concave across along half of such a circle and crosses zero beyond the
+//!   rim, where no surface is.
 //! - **Singularities are declared, not searched.** Every surface names the parameter lines along which it is not
 //!   regular or not smooth ([`SurfaceEval::singularities`]); the search takes them from there and from nowhere else:
 //!   - A line of a jump (a joint across which a derivative up to the third may jump: a knot of a NURBS, a join of the
@@ -651,6 +658,16 @@ impl Strip {
 /// else.
 const BALL_DIRECTIONS: usize = 16;
 
+/// In how many directions the rim of the zone about the end of a known branch is asked ([`Search::decided_around`]):
+/// 32, steps of 11°. What lies between two of them is found by the sign of the distance or of its slope, which misses
+/// only two turns of it between two directions. A choice of the search.
+const END_DIRECTIONS: usize = 32;
+
+/// How often the step between two directions is halved to find a place between them ([`Search::decided_around`]): 30,
+/// down to 2·10⁻¹⁰ of the radius, below the tolerance for every radius within a region of a metre. A choice of the
+/// search.
+const END_HALVINGS: usize = 30;
+
 /// The largest deviation of the gradient of the distance of the surfaces about a singular point from its second order
 /// Q · x, as a fraction of |λ₁| · |x| (λ₁ the eigenvalue of Q of smaller magnitude), within its ball (see
 /// [`Search::verified_ball`]). One half: |Q · x| ≥ |λ₁| · |x|, so the gradient vanishes nowhere but at the point; and
@@ -753,13 +770,27 @@ struct Heights {
 /// A zone about a touch known before the search from the hints, in which the subdivision drops a pair whose pieces
 /// both lie: a [`Strip`] about a tangential branch of `known`, a [`Ball`] about a point of `through` at which the
 /// surfaces touch with a definite or indefinite Q, a [`Capsule`] about a point of `touching` at which Q has an
-/// eigenvalue zero.
+/// eigenvalue zero, an [`EndZone`] about the end of a branch of `known` at which Q says nothing.
 #[derive(Clone, Debug)]
 enum KnownTouch {
     Strip(Strip),
     Ball(Ball),
     Capsule(Capsule),
+    End(EndZone),
 }
+
+/// A zone about the end of a branch of the hints `known` along which the surfaces cross, where they touch at that end
+/// and part from it by a higher order than the second: a ball about the end on whose rim every place both ranges reach
+/// is decided, the surfaces farther apart than the tolerance or crossing cleanly there ([`Search::end_zone`]). Within
+/// it the tolerance cannot tell what they share from that end, which is known. A branch that left the end besides the
+/// known one would cross the rim and be found beyond it.
+///
+/// The subdivision drops a pair whose pieces both lie in the zone, a start in it has no seed, and a candidate in it is
+/// the end itself: no point of its own, and an undecided region where a traced branch stops at it.
+///
+/// Invariant: `radius` > 0. Established by [`Search::end_zone`].
+#[derive(Clone, Copy, Debug)]
+struct EndZone(Ball);
 
 impl KnownTouch {
     /// True if the box lies in the zone.
@@ -768,6 +799,17 @@ impl KnownTouch {
             KnownTouch::Strip(s) => s.holds(b),
             KnownTouch::Ball(ball) => ball.holds(b),
             KnownTouch::Capsule(c) => c.holds(b),
+            KnownTouch::End(zone) => zone.0.holds(b),
+        }
+    }
+
+    /// True if `x` lies in a zone in which the surfaces share nothing but the point it is about, whatever a search or a
+    /// second order at `x` says: a capsule or the zone of an end.
+    fn explains(&self, x: Vec3) -> bool {
+        match self {
+            KnownTouch::Capsule(c) => c.contains(x),
+            KnownTouch::End(zone) => within_bound(x.dist(zone.0.centre), zone.0.radius),
+            KnownTouch::Strip(_) | KnownTouch::Ball(_) => false,
         }
     }
 
@@ -775,12 +817,14 @@ impl KnownTouch {
     fn capsule(&self) -> Option<&Capsule> {
         match self {
             KnownTouch::Capsule(c) => Some(c),
-            KnownTouch::Strip(_) | KnownTouch::Ball(_) => None,
+            KnownTouch::Strip(_) | KnownTouch::Ball(_) | KnownTouch::End(_) => None,
         }
     }
 }
 
-/// The touches that a search for start points found while its subdivision ran: along curves where a candidate at its
+/// What a search for start points knows of the curves and points at which the surfaces meet without a subdivision: the
+/// branches of the hints along a rim both ranges share ([`Search::known_found`]), and the touches found while its
+/// subdivision ran: along curves where a candidate at its
 /// bottom asked for them ([`Search::bottom_touch`]), the touches along the rims of the region and along the contact
 /// curves of a blend surface ([`Search::region_touches`]), each with the strip about it; and at points, the balls about
 /// the tangencies the general way found about the pairs it marked ([`Search::tangency_ball`]). The subdivision drops a
@@ -792,8 +836,9 @@ impl KnownTouch {
 struct FoundTouches {
     /// Whether the touches along the rims of the region were looked for.
     searched: bool,
-    /// Those of them that run along a rim of the range of both surfaces ([`Search::common_rim`]).
-    rims: Vec<RimTouch>,
+    /// The branches of the hints `known` and, once `searched`, the touches along the rims that run along a rim of the
+    /// range of both surfaces ([`Search::common_rim`]).
+    rims: Vec<CommonRim>,
     /// The strips about those of them along which the distance follows its second order ([`Search::strip_along`]).
     strips: Vec<Strip>,
     /// The balls about the tangencies found by the subdivision, with their points; no centre lies in another ball.
@@ -810,55 +855,71 @@ impl FoundTouches {
 }
 
 /// The share of the rate at which a piece beside a rim leaves it that must be left after the turning of the rim over
-/// the pair is taken off, for the pair to count as holding nothing but the touch along the rim
+/// the pair is taken off, for the pair to count as holding nothing but the curve along the rim
 /// ([`Search::beside_common_rim`]): a half; and the rim may turn across by at most its speed along. Points within
 /// the tolerance τ of each other then lie within 4 (τ + d) of the rim over the rate of leaving it, d the distance of
-/// the two rims along the touch, at most τ: within the least size of a piece. A choice of the search.
+/// the two rims along the curve, at most τ: within the least size of a piece. A choice of the search.
 const RIM_LEFT: f64 = 0.5;
 
-/// How many places along a touch are taken to tell whether it runs along a rim of a range, and to match the
+/// How many places along a curve are taken to tell whether it runs along a rim of a range, and to match the
 /// parameters of the two rims along it ([`Search::common_rim`]): seventeen, both ends and fifteen between. The
 /// parameters between two places are matched in proportion, which a fitted curve follows to its accuracy over a
 /// sixteenth of its range. A choice of the search.
-const RIM_TOUCH_PLACES: usize = 17;
+const COMMON_RIM_PLACES: usize = 17;
 
-/// A touch along a curve that runs along a rim of the range of both surfaces: the edge two faces share, the cross
-/// circle at a joint of two rounds. Where the ranges lie on opposite sides of it, the surfaces come near each other
-/// only along it, and a pair of pieces on both sides of it holds nothing else ([`Search::beside_common_rim`]).
+/// A curve on both surfaces that runs along a rim of the range of each: the edge two faces share, the cross circle at a
+/// joint of two rounds. The surfaces may touch along it, cross along it, or cross along it and touch at places of it.
+/// Where the ranges lie on opposite sides of it, the surfaces come near each other only along it, and a pair of pieces
+/// on both sides of it holds nothing else ([`Search::beside_common_rim`]).
 ///
-/// Invariant: `lines` are the rim lines of the ranges of a and b the touch runs along; `places` the parameters along
-/// the rim of a and along the rim of b at [`RIM_TOUCH_PLACES`] places of the touch, those of a ascending and distinct,
+/// Invariant: `lines` are the rim lines of the ranges of a and b the curve runs along; `places` the parameters along
+/// the rim of a and along the rim of b at [`COMMON_RIM_PLACES`] places of the curve, distinct, those of a ascending,
 /// those of b ascending or descending. Established by [`Search::common_rim`].
 #[derive(Clone, Debug)]
-struct RimTouch {
+struct CommonRim {
     lines: [RimLine; 2],
     places: Vec<[f64; 2]>,
 }
 
-impl RimTouch {
-    /// The range of the parameter along the rim of b that belongs to the range [s0, s1] along the rim of a, ascending;
-    /// empty where [s0, s1] does not lie within the touch.
-    fn facing(&self, (s0, s1): (f64, f64)) -> Option<(f64, f64)> {
-        let (first, last) = (self.places[0], self.places[self.places.len() - 1]);
+impl CommonRim {
+    /// The range of the parameter along the rim of the other surface that belongs to the range [s0, s1] along the rim
+    /// of the surface `of` (0 for a, 1 for b), ascending; empty where [s0, s1] does not lie within the curve.
+    ///
+    /// # Cost
+    /// A binary search among the places per end; no allocation.
+    fn facing(&self, of: usize, (s0, s1): (f64, f64)) -> Option<(f64, f64)> {
+        let other = 1 - of;
+        let count = self.places.len();
+        let ascending = compare_exact(
+            self.places[0][of],
+            self.places[count - 1][of],
+            "the parameters along a rim at the ends of a curve along it, the lower of which starts it",
+        ) == Ordering::Less;
+        // The places in ascending order of the parameter along the rim of `of`.
+        let place = |k: usize| self.places[if ascending { k } else { count - 1 - k }];
         if compare_exact(
             s0,
-            first[0],
-            "a range along a rim against the start of a touch along it",
+            place(0)[of],
+            "a range along a rim against the start of a curve along it",
         ) == Ordering::Less
-            || compare_exact(s1, last[0], "a range along a rim against the end of a touch along it")
-                == Ordering::Greater
+            || compare_exact(
+                s1,
+                place(count - 1)[of],
+                "a range along a rim against the end of a curve along it",
+            ) == Ordering::Greater
         {
             return None;
         }
         let image = |s: f64| {
-            let after = self
-                .places
-                .partition_point(|p| {
-                    compare_exact(p[0], s, "places of a touch against a parameter along it") == Ordering::Less
-                })
-                .clamp(1, self.places.len() - 1);
-            let (p, q) = (self.places[after - 1], self.places[after]);
-            p[1] + (q[1] - p[1]) * (s - p[0]) / (q[0] - p[0])
+            let before = |p: &[f64; 2]| compare_exact(p[of], s, "places of a curve against a parameter along it");
+            let after = if ascending {
+                self.places.partition_point(|p| before(p) == Ordering::Less)
+            } else {
+                count - self.places.partition_point(|p| before(p) != Ordering::Less)
+            }
+            .clamp(1, count - 1);
+            let (p, q) = (place(after - 1), place(after));
+            p[other] + (q[other] - p[other]) * (s - p[of]) / (q[of] - p[of])
         };
         let (a, b) = (image(s0), image(s1));
         Some((
@@ -3765,12 +3826,9 @@ impl<'s> Search<'s> {
                 self.step_skipped("lies at a pole", &start);
                 continue;
             }
-            // In a capsule the surfaces meet only in the touch about its point: a start there is one with it.
-            let in_capsule = zones
-                .iter()
-                .filter_map(KnownTouch::capsule)
-                .any(|c| c.contains(start.position));
-            let seed = if in_capsule {
+            // In a capsule or the zone of an end the surfaces meet only in the touch about its point: a start there is
+            // one with it.
+            let seed = if zones.iter().any(|zone| zone.explains(start.position)) {
                 None
             } else {
                 pm_trace::Trace::detail(|| self.seed(&start))
@@ -4413,7 +4471,7 @@ impl<'s> Search<'s> {
                             continue 'pairs;
                         }
                     }
-                    if self.tangency_ball([&bounds_a, &bounds_b], [piece_a, piece_b], found)? {
+                    if self.tangency_ball([&bounds_a, &bounds_b], [piece_a, piece_b], zones, found)? {
                         continue 'judge;
                     }
                 }
@@ -4849,6 +4907,7 @@ impl<'s> Search<'s> {
         &self,
         bounds: [&NodeBounds; 2],
         pieces: [Box2; 2],
+        zones: &[KnownTouch],
         found: &mut FoundTouches,
     ) -> Result<bool, IntersectionError> {
         let candidate = self.suspicious(GuidePoint {
@@ -4856,6 +4915,13 @@ impl<'s> Search<'s> {
             uv_a: pieces[0].center(),
             uv_b: pieces[1].center(),
         });
+        // In a zone that explains it the candidate says nothing of an overlap, and needs no ball.
+        if candidate
+            .as_ref()
+            .is_some_and(|c| zones.iter().any(|zone| zone.explains(c.point.position)))
+        {
+            return Ok(false);
+        }
         self.overlap_ends_at(pieces, candidate.as_ref().map(|c| &c.point))?;
         Ok(candidate
             .and_then(|c| self.record_ball(c.point, found))
@@ -5079,12 +5145,8 @@ impl<'s> Search<'s> {
         if !flat(l1) {
             return Ok(());
         }
-        let resolved_before = self.at_pole(c)
-            || self.fold_near(c).is_some()
-            || zones
-                .iter()
-                .filter_map(KnownTouch::capsule)
-                .any(|k| k.contains(c.position));
+        let resolved_before =
+            self.at_pole(c) || self.fold_near(c).is_some() || zones.iter().any(|zone| zone.explains(c.position));
         if resolved_before {
             return Ok(());
         }
@@ -5166,25 +5228,25 @@ impl<'s> Search<'s> {
         Ok(())
     }
 
-    /// The touch `r` as a touch along a rim of the range of both surfaces, where it is one: at
-    /// [`RIM_TOUCH_PLACES`] places along it, its curve in the parameter plane of each surface lies within the least
+    /// The curve `r`, on both surfaces, as one along a rim of the range of each, where it is one: at
+    /// [`COMMON_RIM_PLACES`] places along it, its curve in the parameter plane of each surface lies within the least
     /// size of a piece ([`Search::min_size`]) of one rim line of the range of that surface, measured in space, and its
-    /// parameter along the rim of a moves on from place to place.
+    /// parameter along the rim of each moves on from place to place.
     ///
     /// # Cost
     /// Per place an evaluation of both curves and of both surfaces to the first order; one allocation.
-    fn common_rim(&self, r: &Raw) -> Option<RimTouch> {
-        let at = |k: usize| r.t0 + (r.t1 - r.t0) * (k as f64 / (RIM_TOUCH_PLACES - 1) as f64);
+    fn common_rim(&self, r: &Raw) -> Option<CommonRim> {
+        let at = |k: usize| r.t0 + (r.t1 - r.t0) * (k as f64 / (COMMON_RIM_PLACES - 1) as f64);
         let uv = |side: Side, t: f64| match side {
             Side::A => r.pcurve_a.eval(t),
             Side::B => r.pcurve_b.eval(t),
         };
-        // The rim line of the range of a side that the touch runs along: within the least size of a piece of it at
+        // The rim line of the range of a side that the curve runs along: within the least size of a piece of it at
         // every place.
         let line_of = |side: Side| {
             self.range_rims(side).find(|line| {
                 let across = line.axis.other();
-                (0..RIM_TOUCH_PLACES).all(|k| {
+                (0..COMMON_RIM_PLACES).all(|k| {
                     let uv = uv(side, at(k));
                     let d = self.surface_of(side).derivatives(uv.x, uv.y, 1);
                     let speed = d.along(across).at(1).length();
@@ -5199,7 +5261,7 @@ impl<'s> Search<'s> {
             })
         };
         let lines = [line_of(Side::A)?, line_of(Side::B)?];
-        let mut places: Vec<[f64; 2]> = (0..RIM_TOUCH_PLACES)
+        let mut places: Vec<[f64; 2]> = (0..COMMON_RIM_PLACES)
             .map(|k| {
                 [Side::A, Side::B].map(|side| {
                     let line = lines[side.index()];
@@ -5209,27 +5271,52 @@ impl<'s> Search<'s> {
             .collect();
         if compare_exact(
             places[0][0],
-            places[RIM_TOUCH_PLACES - 1][0],
-            "the parameters along a rim at the ends of a touch, the lower of which starts it",
+            places[COMMON_RIM_PLACES - 1][0],
+            "the parameters along a rim at the ends of a curve along it, the lower of which starts it",
         ) == Ordering::Greater
         {
             places.reverse();
         }
-        let moves_on = places.windows(2).all(|w| {
+        // The way the parameter along the rim of a side goes between two places.
+        let way = |k: usize, w: &[[f64; 2]]| {
             compare_exact(
-                w[0][0],
-                w[1][0],
-                "the parameters along a rim at neighbouring places of a touch",
-            ) == Ordering::Less
-        });
-        moves_on.then_some(RimTouch { lines, places })
+                w[0][k],
+                w[1][k],
+                "the parameters along a rim at neighbouring places of a curve",
+            )
+        };
+        let along_b = way(1, &places[..2]);
+        let moves_on = along_b != Ordering::Equal
+            && places
+                .windows(2)
+                .all(|w| way(0, w) == Ordering::Less && way(1, w) == along_b);
+        moves_on.then_some(CommonRim { lines, places })
     }
 
-    /// True if the pair of rectangles `pieces` of the parameter planes of a and b lies on both sides of a touch along
+    /// True if the pair of rectangles `pieces` of the parameter planes of a and b lies on both sides of a curve along
     /// a rim that both ranges share, facing each other across it, and the surfaces come within the tolerance of each
-    /// other over it only along that rim: what the pair holds is the touch, which is known.
+    /// other over it only along that rim: what the pair holds is the curve, which is known. How the surfaces lie to
+    /// each other along the curve (touching, crossing, or crossing and touching at an end of it) plays no part: the
+    /// ranges alone keep them apart beside it.
     ///
-    /// For a touch of `rims`: each piece lies against its rim line; that of a along within the touch, that of b along
+    /// Proven from either side ([`Search::faces_across_rim`]): where the curve ends inside a rim of one range, the
+    /// piece of that range about its end reaches beyond the curve, while the piece of the other, whose range ends
+    /// there, lies within it.
+    ///
+    /// # Cost
+    /// Nothing without such a curve or for a pair not against its rims; else once or twice two ribbons and some forty
+    /// operations on ranges.
+    fn beside_common_rim(&self, rims: &[CommonRim], pieces: [Box2; 2]) -> bool {
+        rims.iter().any(|rim| {
+            self.faces_across_rim(rim, pieces, [Side::A, Side::B])
+                || self.faces_across_rim(rim, pieces, [Side::B, Side::A])
+        })
+    }
+
+    /// The proof of [`Search::beside_common_rim`] for the curve `rim` from the side `first` of `[first, second]`, below
+    /// named a, the other one b.
+    ///
+    /// Each piece lies against its rim line; that of a along within the curve, that of b along
     /// within the part of its rim that faces the piece of a, and one length of that part beyond each end (the
     /// neighbours along, which share a point of the rim with it). Then, with ∂ₓ the derivative into the range and ∂ₛ
     /// the one along the rim, each enclosed over the piece of a and over the piece of b with the part of its rim
@@ -5240,138 +5327,135 @@ impl<'s> Search<'s> {
     /// - |∂ₓ S_a · along| ≤ ε_a, |∂ₓ S_b · along| ≤ ε_b, |∂ₛ S_b · inward| ≤ γ and v ≤ |∂ₛ S_b · along|, v positive.
     ///
     /// A point p of a at the depth x_a and a point q of b at the depth x_b, at the rim parameters s and s′, differ by
-    /// the way into a, the step between the rims at s (at most the gap d of the touch), the way along the rim of b
+    /// the way into a, the step between the rims at s (at most the gap d of the curve), the way along the rim of b
     /// from the place facing s to s′, of the length δ in its parameter, and the way out of b. So
     /// (p − q) · inward ≥ c_a x_a + c_b x_b − γ δ − d and |(p − q) · along| ≥ v δ − ε_a x_a − ε_b x_b − d. Where both are at
     /// most τ: x_a (c_a − γ ε_a / v) + x_b (c_b − γ ε_b / v) ≤ (τ + d) (1 + γ / v). With γ ≤ v and each factor at least
     /// [`RIM_LEFT`] of its c, points within the tolerance of each other lie within 4 (τ + d) / c of the rim, a few
-    /// tolerances: on the touch along it.
+    /// tolerances: on the curve along it.
     ///
     /// # Cost
-    /// Nothing without such a touch or for a pair not against its rims; else two ribbons and some forty operations
-    /// on ranges.
-    fn beside_common_rim(&self, rims: &[RimTouch], pieces: [Box2; 2]) -> bool {
-        rims.iter().any(|rim| {
-            // Each piece against its rim line, with the sign of the direction into its range.
-            let inward = |k: usize| {
-                let (line, piece) = (rim.lines[k], pieces[k]);
-                let across = line.axis.other().index();
-                let on = |x: f64| {
-                    compare_exact(
-                        x,
-                        line.at,
-                        "a side of a piece against a rim line of its range, the same value where it lies on it",
-                    ) == Ordering::Equal
-                };
-                if on(piece.min.component(across)) {
-                    Some(1.0)
-                } else if on(piece.max.component(across)) {
-                    Some(-1.0)
-                } else {
-                    None
-                }
+    /// Two ribbons and some forty operations on ranges for a pair against the rims; O(1) for any other.
+    fn faces_across_rim(&self, rim: &CommonRim, pieces: [Box2; 2], [first, second]: [Side; 2]) -> bool {
+        // Each piece against its rim line, with the sign of the direction into its range.
+        let inward = |side: Side| {
+            let (line, piece) = (rim.lines[side.index()], pieces[side.index()]);
+            let across = line.axis.other().index();
+            let on = |x: f64| {
+                compare_exact(
+                    x,
+                    line.at,
+                    "a side of a piece against a rim line of its range, the same value where it lies on it",
+                ) == Ordering::Equal
             };
-            let (Some(into_a), Some(into_b)) = (inward(0), inward(1)) else {
-                return false;
-            };
-            let along = |k: usize| {
-                let axis = rim.lines[k].axis.index();
-                (pieces[k].min.component(axis), pieces[k].max.component(axis))
-            };
-            let Some(facing) = rim.facing(along(0)) else {
-                return false;
-            };
-            let (b0, b1) = along(1);
-            let reach = facing.1 - facing.0;
-            if compare_exact(
-                b0,
-                facing.0 - reach,
-                "a piece against the start of the part of a rim that faces another",
-            ) == Ordering::Less
-                || compare_exact(
-                    b1,
-                    facing.1 + reach,
-                    "a piece against the end of the part of a rim that faces another",
-                ) == Ordering::Greater
-            {
-                return false;
+            if on(piece.min.component(across)) {
+                Some(1.0)
+            } else if on(piece.max.component(across)) {
+                Some(-1.0)
+            } else {
+                None
             }
-            // The derivatives into the range and along the rim over a rectangle, in the measure of the rectangle.
-            let derivatives = |k: usize, rectangle: Box2| {
-                let side = if k == 0 { Side::A } else { Side::B };
-                let axis = rim.lines[k].axis;
-                let half = (rectangle.max - rectangle.min) * 0.5;
-                let unit = |axis: ParameterAxis| Vec2::ZERO.with_component(axis.index(), half.component(axis.index()));
-                let ribbon = Ribbon::of(
-                    self.surface_of(side),
-                    rectangle.center(),
-                    unit(axis),
-                    unit(axis.other()),
-                )?;
-                let whole = Range::new(-1.0, 1.0);
-                Some((ribbon.over(0, 1, whole), ribbon.over(1, 0, whole)))
-            };
-            // The piece of b with the part of its rim that faces the piece of a.
-            let axis_b = rim.lines[1].axis.index();
-            let widened = Box2::new(
-                pieces[1].min.with_component(
-                    axis_b,
-                    smaller_exact(
-                        b0,
-                        facing.0,
-                        "starts of two ranges, the earlier of which starts their hull",
-                    ),
+        };
+        let (Some(into_a), Some(into_b)) = (inward(first), inward(second)) else {
+            return false;
+        };
+        let along = |side: Side| {
+            let k = side.index();
+            let axis = rim.lines[k].axis.index();
+            (pieces[k].min.component(axis), pieces[k].max.component(axis))
+        };
+        let Some(facing) = rim.facing(first.index(), along(first)) else {
+            return false;
+        };
+        let (b0, b1) = along(second);
+        let reach = facing.1 - facing.0;
+        if compare_exact(
+            b0,
+            facing.0 - reach,
+            "a piece against the start of the part of a rim that faces another",
+        ) == Ordering::Less
+            || compare_exact(
+                b1,
+                facing.1 + reach,
+                "a piece against the end of the part of a rim that faces another",
+            ) == Ordering::Greater
+        {
+            return false;
+        }
+        // The derivatives into the range and along the rim over a rectangle, in the measure of the rectangle.
+        let derivatives = |side: Side, rectangle: Box2| {
+            let axis = rim.lines[side.index()].axis;
+            let half = (rectangle.max - rectangle.min) * 0.5;
+            let unit = |axis: ParameterAxis| Vec2::ZERO.with_component(axis.index(), half.component(axis.index()));
+            let ribbon = Ribbon::of(
+                self.surface_of(side),
+                rectangle.center(),
+                unit(axis),
+                unit(axis.other()),
+            )?;
+            let whole = Range::new(-1.0, 1.0);
+            Some((ribbon.over(0, 1, whole), ribbon.over(1, 0, whole)))
+        };
+        // The piece of b with the part of its rim that faces the piece of a.
+        let axis_b = rim.lines[second.index()].axis.index();
+        let widened = Box2::new(
+            pieces[second.index()].min.with_component(
+                axis_b,
+                smaller_exact(
+                    b0,
+                    facing.0,
+                    "starts of two ranges, the earlier of which starts their hull",
                 ),
-                pieces[1].max.with_component(
-                    axis_b,
-                    larger_exact(b1, facing.1, "ends of two ranges, the later of which ends their hull"),
-                ),
-            );
-            let (Some((into_of_a, _)), Some((into_of_b, along_of_b))) =
-                (derivatives(0, pieces[0]), derivatives(1, widened))
-            else {
-                return false;
-            };
-            let middle = |r: [Range; 3]| Vec3::new(r[0].middle(), r[1].middle(), r[2].middle());
-            let Some(tangent) = middle(along_of_b).normalized() else {
-                return false;
-            };
-            let across = middle(into_of_a) * into_a;
-            let Some(inward) = (across - tangent * across.dot(tangent)).normalized() else {
-                return false;
-            };
-            let dot = |r: [Range; 3], v: Vec3| r[0].scaled(v.x).plus(r[1].scaled(v.y)).plus(r[2].scaled(v.z));
-            let c_a = dot(into_of_a, inward).scaled(into_a).lo();
-            let c_b = dot(into_of_b, inward).scaled(-into_b).lo();
-            let (e_a, e_b) = (
-                dot(into_of_a, tangent).largest_magnitude(),
-                dot(into_of_b, tangent).largest_magnitude(),
-            );
-            let turn = dot(along_of_b, inward).largest_magnitude();
-            let speed = dot(along_of_b, tangent).distance_to(0.0);
-            if sign_of_bound(speed) != Ordering::Greater {
-                return false;
-            }
-            let ratio = Range::point(turn).over(Range::point(speed));
-            // What is left of the rate c of leaving the rim after the turning of the rim: at least its share.
-            let left = |c: f64, e: f64| {
-                sign_of_bound(
-                    Range::point(c)
-                        .scaled(1.0 - RIM_LEFT)
-                        .minus(ratio.times(Range::point(e)))
-                        .lo(),
-                ) != Ordering::Less
-            };
-            sign_of_bound(c_a) == Ordering::Greater
-                && sign_of_bound(c_b) == Ordering::Greater
-                && compare_exact(
-                    turn,
-                    speed,
-                    "certified bounds of the turning of a rim and of its speed: the bound is the decision",
-                ) != Ordering::Greater
-                && left(c_a, e_a)
-                && left(c_b, e_b)
-        })
+            ),
+            pieces[second.index()].max.with_component(
+                axis_b,
+                larger_exact(b1, facing.1, "ends of two ranges, the later of which ends their hull"),
+            ),
+        );
+        let (Some((into_of_a, _)), Some((into_of_b, along_of_b))) =
+            (derivatives(first, pieces[first.index()]), derivatives(second, widened))
+        else {
+            return false;
+        };
+        let middle = |r: [Range; 3]| Vec3::new(r[0].middle(), r[1].middle(), r[2].middle());
+        let Some(tangent) = middle(along_of_b).normalized() else {
+            return false;
+        };
+        let across = middle(into_of_a) * into_a;
+        let Some(inward) = (across - tangent * across.dot(tangent)).normalized() else {
+            return false;
+        };
+        let dot = |r: [Range; 3], v: Vec3| r[0].scaled(v.x).plus(r[1].scaled(v.y)).plus(r[2].scaled(v.z));
+        let c_a = dot(into_of_a, inward).scaled(into_a).lo();
+        let c_b = dot(into_of_b, inward).scaled(-into_b).lo();
+        let (e_a, e_b) = (
+            dot(into_of_a, tangent).largest_magnitude(),
+            dot(into_of_b, tangent).largest_magnitude(),
+        );
+        let turn = dot(along_of_b, inward).largest_magnitude();
+        let speed = dot(along_of_b, tangent).distance_to(0.0);
+        if sign_of_bound(speed) != Ordering::Greater {
+            return false;
+        }
+        let ratio = Range::point(turn).over(Range::point(speed));
+        // What is left of the rate c of leaving the rim after the turning of the rim: at least its share.
+        let left = |c: f64, e: f64| {
+            sign_of_bound(
+                Range::point(c)
+                    .scaled(1.0 - RIM_LEFT)
+                    .minus(ratio.times(Range::point(e)))
+                    .lo(),
+            ) != Ordering::Less
+        };
+        sign_of_bound(c_a) == Ordering::Greater
+            && sign_of_bound(c_b) == Ordering::Greater
+            && compare_exact(
+                turn,
+                speed,
+                "certified bounds of the turning of a rim and of its speed: the bound is the decision",
+            ) != Ordering::Greater
+            && left(c_a, e_a)
+            && left(c_b, e_b)
     }
 
     /// True if the rectangle `piece` of the parameter plane of the surface of `side` lies against a rim line of the
@@ -5618,20 +5702,24 @@ impl<'s> Search<'s> {
         Ok(())
     }
 
-    /// What a search knows of the touches along the rims before it looks for any: those tangential branches of the
-    /// hints `known` ([`Search::touches_along`]) that run along a rim of the range of both surfaces
-    /// ([`Search::common_rim`]), as a touch found along the rims would ([`Search::search_known_touches`]). The pairs on
-    /// both sides of such a touch hold nothing but the touch ([`Search::beside_common_rim`]), wherever the touch is
-    /// known from: the edge two faces share is a known branch of the Boolean, not found again along the rims.
+    /// What a search knows of the rims both ranges share before it looks for any: the branches of the hints `known`
+    /// that run along a rim of the range of both surfaces ([`Search::common_rim`]), as a touch found along the rims
+    /// would ([`Search::search_known_touches`]). The pairs on both sides of such a branch hold nothing but the branch
+    /// ([`Search::beside_common_rim`]), wherever it is known from: the edge two faces share is a known branch of the
+    /// Boolean, not found again along the rims.
+    ///
+    /// Whether the surfaces touch or cross along it plays no part. A branch they cross along that ends where they touch
+    /// is the case that needs it: towards such an end the angle between the surfaces falls to nothing, the normal cones
+    /// of two pieces about it never separate, and where the surfaces touch there to a higher order than the second, no
+    /// second order tells what meets there either.
     ///
     /// # Cost
-    /// Per tangential branch of `known` [`Search::common_rim`]: its curves and both surfaces at a few places.
+    /// Per branch of `known` [`Search::common_rim`]: its curves and both surfaces at a few places.
     fn known_found(&self, hints: &Hints) -> FoundTouches {
         FoundTouches {
             rims: hints
                 .known
                 .iter()
-                .filter(|k| self.touches_along(k))
                 .filter_map(|k| {
                     let ends = (k.t0, k.t1);
                     let closed = matches!(k.ends, crate::BranchEnds::Closed);
@@ -5831,9 +5919,11 @@ impl<'s> Search<'s> {
     ///
     /// - a [`Ball`] ([`Search::verified_ball`]) where their normals are parallel or it lies in a zone of touch
     ///   ([`Search::in_touch_zone`]), and the gradient of their distance follows its second order about it;
+    /// - otherwise an [`EndZone`] ([`Search::end_zone`]) where a branch of `known` along which the surfaces cross ends
+    ///   at the point, about the point itself;
     /// - otherwise a [`Capsule`] ([`Search::verified_capsule`]) where the point is one of the hints `touching`;
     ///
-    /// none where the zone has no extent. Both reach up to half the diagonal of the space of the region. Each with its
+    /// none where the zone has no extent. All reach up to half the diagonal of the space of the region. Each with its
     /// point, which is a candidate for a singular point.
     ///
     /// Where the ball finds no radius, because the higher orders outweigh the second along the eigenvector of λ₁
@@ -5844,8 +5934,8 @@ impl<'s> Search<'s> {
     /// `hints` are those the search was made with: `self.through` holds the feet of their points.
     ///
     /// # Cost
-    /// Per point of the hints a critical point, and for a point of touch [`Search::verified_ball`], for a point
-    /// `touching` without a ball [`Search::verified_capsule`].
+    /// Per point of the hints a critical point, and for a point of touch [`Search::verified_ball`]; without a ball, for
+    /// an end of a known branch [`Search::end_zone`] and for a point `touching` [`Search::verified_capsule`].
     fn point_zones(&self, hints: &Hints) -> Vec<(GuidePoint, KnownTouch)> {
         let half = self.region.space.diagonal() / 2.0;
         self.through
@@ -5861,6 +5951,12 @@ impl<'s> Search<'s> {
                 {
                     return Some((c, KnownTouch::Ball(ball)));
                 }
+                if self.ends_a_crossing(hints, i)
+                    && self.may_be_singular(&start)
+                    && let Some(zone) = self.end_zone(&start, half)
+                {
+                    return Some((start, KnownTouch::End(zone)));
+                }
                 if !hints.touching.contains(&i) {
                     return None;
                 }
@@ -5868,6 +5964,120 @@ impl<'s> Search<'s> {
                     .map(|capsule| (c, KnownTouch::Capsule(capsule)))
             })
             .collect()
+    }
+
+    /// True if a branch of the hints `known` along which the surfaces cross ends at the point `i` of the hints
+    /// `through`.
+    ///
+    /// # Cost
+    /// Per branch that ends there [`Search::touches_along`].
+    fn ends_a_crossing(&self, hints: &Hints, i: usize) -> bool {
+        hints
+            .known
+            .iter()
+            .any(|k| matches!(k.ends, crate::BranchEnds::Open(s, e) if s == i || e == i) && !self.touches_along(k))
+    }
+
+    /// The zone about the end `p` of a known branch at which both surfaces touch (see [`EndZone`]), up to `limit`: the
+    /// first of the circles about p, from the least size of a piece ([`Search::min_size`]) on and [`MODEL_GROWTH`]
+    /// times as wide each time, on which every place is decided ([`Search::decided_around`]). None where no circle up
+    /// to the limit is: the surfaces stay within the tolerance of each other along a way across the region, and the end
+    /// explains nothing.
+    ///
+    /// # Cost
+    /// [`Search::decided_around`] per circle, at most log₂(`limit` / min_size) + 1.
+    fn end_zone(&self, p: &GuidePoint, limit: f64) -> Option<EndZone> {
+        let ([e1, e2], _) = self.second_order(p)?;
+        let heights = self.heights(p);
+        let mut radius = self.min_size();
+        while compare_exact(
+            radius,
+            limit,
+            "a radius against the limit of the check, a bound of the sampling",
+        ) != Ordering::Greater
+        {
+            if self.decided_around(p, heights, [e1, e2], radius) {
+                return Some(EndZone(Ball {
+                    centre: p.position,
+                    radius,
+                }));
+            }
+            radius *= MODEL_GROWTH;
+        }
+        None
+    }
+
+    /// True if both surfaces are decided at every place of the circle of `radius` about `p` in their common tangent
+    /// plane (`axes`) that lies over both ranges: farther apart than the tolerance, or crossing where no singular point
+    /// may lie ([`Search::may_be_singular`]).
+    ///
+    /// The circle is asked in [`END_DIRECTIONS`] directions. Between two of them the least decided places are sought by
+    /// halving: where the ranges end, where the surfaces cross, and where the distance turns round towards zero. So a
+    /// valley of the distance narrower than the step between two directions is found, where its slope along the circle
+    /// changes its sign.
+    ///
+    /// # Cost
+    /// Two feet and two normals per direction, and [`END_HALVINGS`] times that per place sought between two.
+    fn decided_around(&self, p: &GuidePoint, heights: Heights, axes: [Vec3; 2], radius: f64) -> bool {
+        // At an angle on the circle: the feet, the distance along the normal and its slope along the circle; empty
+        // where the place lies beyond a range or has no foot.
+        let at = |angle: f64| -> Option<(GuidePoint, f64, f64)> {
+            let (sin, cos) = sin_cos(angle);
+            let q = p.position + axes[0] * (radius * cos) + axes[1] * (radius * sin);
+            let mut feet = (p.uv_a, p.uv_b);
+            let gradient = self.height_gradient(heights, axes, q, &mut feet)?;
+            let x = GuidePoint {
+                position: self.a.eval(feet.0.x, feet.0.y),
+                uv_a: feet.0,
+                uv_b: feet.1,
+            };
+            let apart = (self.b.eval(feet.1.x, feet.1.y) - x.position).dot(heights.normal);
+            (self.region.uv_a.contains(feet.0) && self.region.uv_b.contains(feet.1))
+                .then(|| (x, apart, gradient.dot(Vec2::new(-sin, cos))))
+        };
+        let decided = |(x, apart, _): &(GuidePoint, f64, f64)| {
+            classify(*apart, self.tol) != Comparison::Within || !self.may_be_singular(x)
+        };
+        let sign = |value: f64| compare_exact(value, 0.0, "the sign of a sampled function, whose change is halved");
+        // The place between two angles at which `before` turns from true to false.
+        let halved = |mut low: f64, mut high: f64, before: &dyn Fn(f64) -> bool| {
+            for _ in 0..END_HALVINGS {
+                let middle = (low + high) / 2.0;
+                if before(middle) {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            (low, high)
+        };
+        // Between two places on both ranges: the crossing or the turn of the distance towards zero.
+        let between = |(t0, s0): (f64, (GuidePoint, f64, f64)), (t1, s1): (f64, (GuidePoint, f64, f64))| {
+            let place = if sign(s0.1) != sign(s1.1) {
+                halved(t0, t1, &|t| at(t).is_some_and(|s| sign(s.1) == sign(s0.1))).0
+            } else if sign(s0.1 * s0.2) == Ordering::Less && sign(s1.1 * s1.2) == Ordering::Greater {
+                halved(t0, t1, &|t| at(t).is_some_and(|s| sign(s.2) == sign(s0.2))).0
+            } else {
+                return true;
+            };
+            at(place).is_some_and(|s| decided(&s))
+        };
+        let angle = |k: usize| std::f64::consts::TAU * k as f64 / END_DIRECTIONS as f64;
+        (0..END_DIRECTIONS).all(|k| {
+            let (t0, t1) = (angle(k), angle(k + 1));
+            match (at(t0), at(t1)) {
+                (None, None) => true,
+                (Some(s0), Some(s1)) => decided(&s0) && between((t0, s0), (t1, s1)),
+                (Some(s0), None) => {
+                    let end = halved(t0, t1, &|t| at(t).is_some()).0;
+                    decided(&s0) && at(end).is_some_and(|s| decided(&s) && between((t0, s0), (end, s)))
+                }
+                (None, Some(s1)) => {
+                    let start = halved(t0, t1, &|t| at(t).is_none()).1;
+                    decided(&s1) && at(start).is_some_and(|s| decided(&s) && between((start, s), (t1, s1)))
+                }
+            }
+        })
     }
 
     /// The ball about the point `p` at which both surfaces touch, up to `limit`: its centre and how far from it the
@@ -7500,6 +7710,18 @@ impl<'s> Search<'s> {
                     continue;
                 }
                 points.push(p.as_result(PointKind::Touching));
+                continue;
+            }
+            if zones.iter().any(|zone| zone.explains(c.point.position)) {
+                // In the zone of the end of a known branch: the end, which is known.
+                if !c.ends.is_empty() {
+                    self.step_classify(
+                        &c.point,
+                        "Uncertain",
+                        "a branch ends in the zone of the end of a known one",
+                    );
+                    self.undecided_at(&c.point, &c.ends, branches);
+                }
                 continue;
             }
             if let Some(fold) = self.fold_near(&c.point) {
@@ -9587,7 +9809,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Torus};
+    use pm_geometry::{Cylinder, ExtrusionSurface, Frame, KnotVector, NurbsCurve, NurbsSurface, Plane, Sphere, Torus};
     use pm_numerics::{Box3, UpperBound};
     use pm_numerics::{acos, asin, atan2, cbrt, sin_cos};
 
@@ -14200,16 +14422,21 @@ mod tests {
             at: 0.0,
         };
         // The parameter along b falls from 3 to 1 while that along a rises from 0 to 4.
-        let rim = RimTouch {
+        let rim = CommonRim {
             lines: [line(Side::A), line(Side::B)],
             places: vec![[0.0, 3.0], [1.0, 2.5], [4.0, 1.0]],
         };
-        assert_eq!(rim.facing((0.0, 1.0)), Some((2.5, 3.0)));
-        assert_eq!(rim.facing((1.0, 4.0)), Some((1.0, 2.5)));
-        assert_eq!(rim.facing((0.5, 2.5)), Some((1.75, 2.75)));
+        assert_eq!(rim.facing(0, (0.0, 1.0)), Some((2.5, 3.0)));
+        assert_eq!(rim.facing(0, (1.0, 4.0)), Some((1.0, 2.5)));
+        assert_eq!(rim.facing(0, (0.5, 2.5)), Some((1.75, 2.75)));
+        // From the side of b, along whose rim the places descend.
+        assert_eq!(rim.facing(1, (2.5, 3.0)), Some((0.0, 1.0)));
+        assert_eq!(rim.facing(1, (1.0, 2.5)), Some((1.0, 4.0)));
+        assert_eq!(rim.facing(1, (1.75, 2.75)), Some((0.5, 2.5)));
+        assert_eq!(rim.facing(1, (0.5, 2.0)), None);
         // Beyond the touch along a: nothing faces it.
-        assert_eq!(rim.facing((3.0, 4.5)), None);
-        assert_eq!(rim.facing((-0.5, 1.0)), None);
+        assert_eq!(rim.facing(0, (3.0, 4.5)), None);
+        assert_eq!(rim.facing(0, (-0.5, 1.0)), None);
     }
 
     #[test]
@@ -15203,6 +15430,273 @@ mod tests {
                 let end = x.branches[0].curve.eval(t);
                 assert!(ends.iter().any(|e| e.coincides(end, TOL)), "{end:?}");
             }
+        }
+    }
+
+    /// The Bézier curve with the control points (x, y) `points` at the height z = 0.
+    fn outline(points: &[(f64, f64)]) -> Curve {
+        let degree = points.len() - 1;
+        let mut knots = vec![0.0; degree + 1];
+        knots.extend(vec![1.0; degree + 1]);
+        let knots = Arc::new(KnotVector::new(degree, knots, false).expect("valid knots"));
+        let points = points.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(knots, points, Vec::new()).expect("a regular curve"),
+        ))
+    }
+
+    /// The outline with a straight start along y: its curvature vanishes there and a wall along y meets it with a
+    /// touch of third order.
+    const RUNNING_OUT: [(f64, f64); 6] = [
+        (0.0, 0.0),
+        (0.0, 7.75),
+        (0.0, 14.55),
+        (6.7, 21.25),
+        (13.5, 21.25),
+        (21.25, 21.25),
+    ];
+
+    /// Two walls over `outline`, which they share at z = 0: a straight down over v [0, 25], b along (0, lean, 1) over
+    /// the range `v` of its length, both over the ranges of the parameter `u`. With the shared curve over the range
+    /// both hold as the known branch and its ends as the points of the hints, as the Boolean gives them.
+    fn walls_on_one_outline(
+        outline: &Curve,
+        lean: f64,
+        u: [(f64, f64); 2],
+        v: (f64, f64),
+    ) -> (Surface, Surface, SearchRegion, Hints) {
+        let wall = |d: Vec3| {
+            let d = d.normalized().expect("a direction");
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(outline.clone(), d)))
+        };
+        let (a, b) = (wall(-Vec3::Z), wall(Vec3::new(0.0, lean, 1.0)));
+        let range = |(u0, u1): (f64, f64), (v0, v1): (f64, f64)| Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+        let (uv_a, uv_b) = (range(u[0], (0.0, 25.0)), range(u[1], v));
+        let region = SearchRegion {
+            uv_a,
+            uv_b,
+            space: a
+                .bounding_box(uv_a)
+                .expanded(TOL)
+                .intersection(&b.bounding_box(uv_b).expanded(TOL)),
+        };
+        let (t0, t1) = (u[0].0.max(u[1].0), u[0].1.min(u[1].1));
+        let rim = || PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        let hints = Hints {
+            through: vec![outline.eval(t0), outline.eval(t1)],
+            known: vec![crate::IntersectionBranch {
+                curve: outline.clone(),
+                pcurve_a: rim(),
+                pcurve_b: rim(),
+                t0,
+                t1,
+                ends: BranchEnds::Open(0, 1),
+                contact: Contact::Transversal,
+                deviation: 0.0,
+            }],
+            ..Hints::default()
+        };
+        (a, b, region, hints)
+    }
+
+    /// Asserts that the known branch of `walls` is all the surfaces share, in either order, and returns the pairs the
+    /// search took, the larger number of both orders.
+    fn only_the_known_branch(name: &str, (a, b, region, hints): &(Surface, Surface, SearchRegion, Hints)) -> u64 {
+        let swapped = Hints {
+            known: hints
+                .known
+                .iter()
+                .map(|k| crate::IntersectionBranch {
+                    pcurve_a: k.pcurve_b.clone(),
+                    pcurve_b: k.pcurve_a.clone(),
+                    ..k.clone()
+                })
+                .collect(),
+            ..hints.clone()
+        };
+        let mut most = 0;
+        for (order, a, b, region, hints) in [
+            ("a with b", a, b, *region, hints),
+            ("b with a", b, a, region.swapped(), &swapped),
+        ] {
+            let (x, record) = pm_trace::Trace::record(
+                pm_trace::TraceLevel::Spans,
+                "Test".to_string(),
+                pm_trace::monotonic_clock,
+                || a.intersect(b, &region, hints, TOL),
+            );
+            let x = x.unwrap_or_else(|e| panic!("{name}, {order}: {e:?}"));
+            assert!(x.uncertain.is_empty(), "{name}, {order}: {:?}", x.uncertain);
+            assert!(x.regions.is_empty(), "{name}, {order}");
+            assert_eq!(x.branches.len(), 1, "{name}, {order}: {:?}", x.branches);
+            assert!(
+                x.points.iter().all(|p| p.hint.is_some()),
+                "{name}, {order}: {:?}",
+                x.points
+            );
+            let pairs = record
+                .expect("recorded")
+                .counters
+                .get(pm_trace::Counter::SubdivisionPairs);
+            most = most.max(pairs);
+        }
+        most
+    }
+
+    #[test]
+    fn walls_that_share_an_edge_and_touch_at_an_end_of_it_share_nothing_else() {
+        let mirrored = RUNNING_OUT.map(|(x, y)| (-x, y));
+        // Straight at both ends: both walls touch along y at either end of the edge.
+        let both = [
+            (0.0, 0.0),
+            (0.0, 8.0),
+            (0.0, 15.0),
+            (10.0, 22.0),
+            (10.0, 29.0),
+            (10.0, 37.0),
+        ];
+        // Curved at the start: a touch of second order there.
+        let arc = [(0.0, 0.0), (0.0, 10.0), (10.0, 20.0)];
+        let whole = [(0.0, 1.0); 2];
+        // x = y³ / 125: the walls touch in the middle of the outline, where b begins or ends.
+        let bend = [(-1.0, -5.0), (1.0, -5.0 / 3.0), (-1.0, 5.0 / 3.0), (1.0, 5.0)];
+        for (name, points, u) in [
+            ("a touch of third order", &RUNNING_OUT[..], whole),
+            ("mirrored", &mirrored[..], whole),
+            ("both ends", &both[..], whole),
+            ("a touch of second order", &arc[..], whole),
+            ("the touch inside a rim of a", &bend[..], [(0.0, 1.0), (0.5, 1.0)]),
+            (
+                "the touch inside a rim of a, from below",
+                &bend[..],
+                [(0.0, 1.0), (0.0, 0.5)],
+            ),
+        ] {
+            for lean in [1.05, -1.05, 0.2] {
+                let walls = walls_on_one_outline(&outline(points), lean, u, (0.0, 53.0));
+                let pairs = only_the_known_branch(&format!("{name}, lean {lean}"), &walls);
+                assert!(pairs < 1000, "{name}, lean {lean}: {pairs} pairs");
+            }
+        }
+    }
+
+    #[test]
+    fn walls_on_one_side_of_a_shared_edge_that_touch_at_an_end_of_it_share_nothing_else() {
+        // Both walls go down from the edge, one of them at a slant: about the touch they lie within the tolerance of
+        // each other over a zone as wide as the third root of the tolerance over the rate of their curvature.
+        let whole = [(0.0, 1.0); 2];
+        for lean in [1.05, -1.05, 0.05, -0.05] {
+            let walls = walls_on_one_outline(&outline(&RUNNING_OUT), lean, whole, (-30.0, 0.0));
+            only_the_known_branch(&format!("lean {lean}"), &walls);
+        }
+    }
+
+    #[test]
+    fn the_zone_about_a_touch_of_third_order_ends_where_the_walls_part() {
+        // x = c · y³ near the start, c = 10 · 6.7 / 38.75³: at the depth z the slanted wall, moved by k z, parts from
+        // the straight one by c · (k z)³ or more, the least where the ranges end: at the wall x = 0, or where the
+        // slanted one leaves it, k z beside the point below the start. That reaches the tolerance at z = ∛(tol / c) /
+        // k, at most √(1 + k²) times as far from the start; the circles double, so that the zone ends before twice
+        // that. It ends earlier where the walls cross cleanly before they part.
+        let c = 10.0 * 6.7 / (38.75 * 38.75 * 38.75);
+        for lean in [1.05, -1.05, 0.2] {
+            let (a, b, region, hints) =
+                walls_on_one_outline(&outline(&RUNNING_OUT), lean, [(0.0, 1.0); 2], (-30.0, 0.0));
+            let search = Search::new(&a, &b, &region, &hints, TOL).expect("a search");
+            let zones = search.point_zones(&hints);
+            let [(point, KnownTouch::End(zone))] = zones.as_slice() else {
+                panic!("the zone of the start alone: {zones:?}");
+            };
+            assert!(point.position.length() < TOL);
+            let least = cbrt(TOL / c) / lean.abs() * Vec2::new(1.0, lean).length();
+            assert!(
+                zone.0.radius < 2.0 * least,
+                "lean {lean}: {} against {least}",
+                zone.0.radius
+            );
+            assert!(zones[0].1.explains(Vec3::ZERO) && !zones[0].1.explains(Vec3::Y * 9.0 * least));
+        }
+    }
+
+    #[test]
+    fn walls_that_stay_within_the_tolerance_of_each_other_have_no_zone_about_an_end() {
+        // Slanted by a billionth the walls lie on each other over the whole region: no circle about the start is
+        // decided, and the result does not say that they share the edge alone.
+        let (a, b, region, hints) = walls_on_one_outline(&outline(&RUNNING_OUT), 1e-9, [(0.0, 1.0); 2], (-30.0, 0.0));
+        let search = Search::new(&a, &b, &region, &hints, TOL).expect("a search");
+        assert!(search.point_zones(&hints).is_empty());
+        let x = a.intersect(&b, &region, &hints, TOL).expect("a result");
+        assert!(!x.regions.is_empty() || !x.uncertain.is_empty(), "{x:?}");
+    }
+
+    #[test]
+    fn branches_that_leave_the_end_of_a_known_one_are_found_and_joined_at_it() {
+        // The graph z = x (x² − y²) meets the ground in the lines x = 0 and x = ±y, which cross at the origin, where it
+        // touches the ground to the third order. Of the six halves x = 0, y ≥ 0 is known; the zone about its end hides
+        // none of the others.
+        let breaks = vec![-1.0, 0.0, 1.0];
+        let (graph, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
+            Ok(Vec3::new(x, y, x * (x * x - y * y)))
+        })
+        .expect("a smooth graph");
+        let (a, b) = (
+            Surface::Nurbs(Arc::new(graph)),
+            Surface::Plane(Plane::new(Frame::WORLD)),
+        );
+        let range = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
+        let region = SearchRegion {
+            uv_a: range,
+            uv_b: range,
+            space: Box3::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
+        };
+        let half = || PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+        let hints = Hints {
+            through: vec![Vec3::ZERO, Vec3::Y],
+            known: vec![crate::IntersectionBranch {
+                curve: Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::Y)),
+                pcurve_a: half(),
+                pcurve_b: half(),
+                t0: 0.0,
+                t1: 1.0,
+                ends: BranchEnds::Open(0, 1),
+                contact: Contact::Transversal,
+                deviation: 0.0,
+            }],
+            ..Hints::default()
+        };
+        let search = Search::new(&a, &b, &region, &hints, TOL).expect("a search");
+        assert!(matches!(
+            search.point_zones(&hints).as_slice(),
+            [(_, KnownTouch::End(_))]
+        ));
+        let x = a.intersect(&b, &region, &hints, TOL).expect("a result");
+        assert!(x.uncertain.is_empty() && x.regions.is_empty(), "{x:?}");
+        assert_eq!(x.branches.len(), 6, "{:?}", x.branches);
+        let mut far = Vec::new();
+        for branch in &x.branches {
+            let BranchEnds::Open(first, last) = branch.ends else {
+                panic!("a half ends at the origin: {branch:?}");
+            };
+            let ends = [(first, branch.t0), (last, branch.t1)].map(|(point, t)| (point, branch.curve.eval(t)));
+            let (at_origin, beyond) = if first == 0 {
+                (ends[0], ends[1])
+            } else {
+                (ends[1], ends[0])
+            };
+            assert_eq!(at_origin.0, 0, "{branch:?}");
+            assert!(at_origin.1.coincides(Vec3::ZERO, TOL), "{branch:?}");
+            far.push(beyond.1);
+        }
+        for (x, y) in [
+            (0.0, 1.0),
+            (0.0, -1.0),
+            (1.0, 1.0),
+            (1.0, -1.0),
+            (-1.0, 1.0),
+            (-1.0, -1.0),
+        ] {
+            let end = Vec3::new(x, y, 0.0);
+            assert_eq!(far.iter().filter(|p| p.coincides(end, TOL)).count(), 1, "{end:?}");
         }
     }
 }

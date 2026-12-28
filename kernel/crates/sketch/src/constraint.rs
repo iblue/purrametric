@@ -208,7 +208,8 @@ pub enum GeometricConstraint<P, E> {
         line: E,
     },
     /// A point on a curve: on the straight line through a line, on the circle of a circle or an arc, on the whole
-    /// ellipse, parabola or hyperbola of an arc of one. On a curve projected to a point entity, the point itself.
+    /// ellipse, parabola or hyperbola of an arc of one, on a spline or a fixed curve, on the tangent at an end beyond
+    /// it. On a curve projected to a point entity, the point itself.
     PointOnCurve {
         /// The point.
         point: P,
