@@ -80,7 +80,7 @@ fn a_conic_closes_in_the_point_where_its_supports_touch() {
         (24.0, 2.0, conic(0.2), (0.0, half)),
         (24.0, 2.0, conic(0.8), (-half, half)),
         (24.0, 0.3, conic(0.3), (0.0, half)),
-        (7.25, 20.0, conic(0.5), (0.0, half)),
+        (7.25, 20.0, conic(0.3), (0.0, half)),
         (7.25, 10.0, conic(0.7), (-half, 0.5)),
     ] {
         let case = format!("tubes of {tube}, ball of {ball}, {curve:?}, {range:?}");
@@ -112,6 +112,27 @@ fn a_conic_closes_in_the_point_where_its_supports_touch() {
             assert!(normal.cross(Vec3::Z).length() < 1e-3, "{case}: {normal:?}");
         }
     }
+}
+
+/// Beside u = 0 the contacts move by the radius r of the tubes per unit of u, and the point in which the tangents at
+/// both meet by r − R for the ball R. The point of the section at the share τ of the way to it moves by r − τR: the
+/// band folds where τ = r / R lies on the section, whose largest share is ρ.
+#[test]
+fn a_conic_that_folds_is_refused() {
+    let (tube, ball) = (7.25, 20.0);
+    let curve = BallCurve::Conic {
+        rho: Law::Constant(0.5),
+    };
+    let refused = between_tubes(tube, ball, &curve, (0.0, PI / 2.0), RunOutEnd::Tangent);
+    let Err(BlendSurfaceError::NoSection(stop)) = &refused else {
+        panic!("a fold, got {refused:?}")
+    };
+    let Some(SectionRejection::Interpolation(NurbsError::Singular(at))) = stop.rejection else {
+        panic!("no regular net, got {stop:?}")
+    };
+    // For ρ = 1/2 the section is a parabola, whose share at v is (1 − v²) / 2.
+    assert!(at.x.abs() < 1e-3, "at the middle of the edge: {at:?}");
+    assert!(((1.0 - at.y * at.y) / 2.0 - tube / ball).abs() < 1e-2, "{at:?}");
 }
 
 #[test]

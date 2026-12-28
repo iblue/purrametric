@@ -347,8 +347,11 @@ impl GeometricAlgorithmsSurfaceGraph for SurfaceGraph<'_> {
 /// cells.
 ///
 /// # Cost
-/// One height enclosure per cell, the higher partials of the strip once per
-/// knot interval across.
+/// One height enclosure per cell. The higher partials of the strip once per
+/// knot interval across, and once more for each half of a cell that has no
+/// enclosure with them: beside a pole the partials across fall with the
+/// distance from it, and bounds over a whole row leave no cell there one,
+/// however short it is.
 pub(crate) fn within_heights(
     graph: &SurfaceGraph<'_>,
     strip: &NurbsSurface,
@@ -372,8 +375,8 @@ pub(crate) fn within_heights(
             region: whole,
             bounds: None,
         })?;
-        let mut pending = vec![whole];
-        while let Some(r) = pending.pop() {
+        let mut pending = vec![(whole, higher)];
+        while let Some((r, higher)) = pending.pop() {
             cells += 1;
             let heights = graph.height(strip, r, &higher);
             let part = UnverifiedClearance {
@@ -391,7 +394,13 @@ pub(crate) fn within_heights(
             if cells + pending.len() >= FIT_MAX_PATCHES {
                 return Err(part);
             }
-            pending.extend(halves(strip, r, heights).ok_or(part)?);
+            for half in halves(strip, r, heights).ok_or(part)? {
+                let higher = match heights {
+                    Some(_) => higher,
+                    None => strip.tight_higher_derivative_bounds(half).ok_or(part)?,
+                };
+                pending.push((half, higher));
+            }
         }
     }
     Ok(())

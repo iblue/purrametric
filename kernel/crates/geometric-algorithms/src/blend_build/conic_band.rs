@@ -38,8 +38,8 @@ fn failed(at: f64) -> impl Fn(SectionRejection) -> BlendSurfaceError {
 ///
 /// # Errors
 /// [`BlendSurfaceError::Unsupported`], before any section is solved, for an end whose sections are to be modelled
-/// ([`RunOutEnd::Modelled`]): the sections of the band are solved from both supports, which do not tell them there; and for a radius
-/// that varies, whose course runs over the whole range and not over the part up to the last solved section.
+/// ([`RunOutEnd::Modelled`]): the sections of the band are solved from both supports, which do not tell them there; and
+/// for a radius that varies, whose course runs over the whole range and not over the part up to the last solved section.
 /// [`BlendSurfaceError::NoSection`] with the reason where no section thin enough is found ([`Build::thin_section`]), the
 /// closing row is not proven to lie at the supports ([`Build::closed_strip`]), or the centres of the balls at the nodes
 /// of the blend surface do not give their path between them.
