@@ -1,10 +1,10 @@
 {
-  "test": "meownurbs/a-fill-that-fails-over-a-gap-it-closed-names-the-gap",
+  "test": "meownurbs/a-step-of-the-outline-of-0-05-that-only-a-line-could-close-is-named",
   "outcome": {
     "type": "featureFailed",
     "feature": 1,
     "name": "MeowNurbs 1",
-    "error": "Operation.Meow.OverGap.Operation.Meow.Folds"
+    "error": "Operation.Meow.NotClosed.Apart"
   },
   "bodies": [],
   "counters": [
@@ -20,8 +20,8 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 418059,
-        "QuadratureIntervals": 44
+        "CurveEvaluations": 160,
+        "QuadratureIntervals": 1
       }
     }
   ]

@@ -13,16 +13,18 @@
 //! | 4 Closing | one open chain closes by a short portion of a free Edge or a line between its ends; every gap closed here or in step 2 is reported ([`ClosedGap`]) |
 //! | 5 Direction | every chain runs against the lane of its first edge that bounds one face (the fill continues it) |
 //! | 6 Plane | a planar chain whose faces beside the plane keeps the continuity of, without guides, is a planar face |
-//! | 7 The fill | the surface by meowNURBS or the thin plate, then per piece its curve on the surface, and the sheet |
-//! | 8 The net | with a chosen net, the surface rebuilt as that net, held to the pieces with their continuity |
+//! | 7 Steps | a curved fill is refused over a line that closes a gap no longer than what step 2 takes in |
+//! | 8 The fill | the surface by meowNURBS or the thin plate, then per piece its curve on the surface, and the sheet |
+//! | 9 The net | with a chosen net, the surface rebuilt as that net, held to the pieces with their continuity |
 //!
-//! With a chosen net step 6 is left out, as the face is to lie on the net. The fill of step 7 is the fairest on a fine
+//! With a chosen net step 6 is left out, as the face is to lie on the net. The fill of step 8 is the fairest on a fine
 //! grid, or a net of few control points that is as good ([`pm_geometric_algorithms::meow_fill`]); whichever it is, the
 //! face lies on the chosen net, the one nearest to that fill whose rows along the boundary continue the faces beside
 //! ([`crate::freeform`]), with U along the first piece. Four pieces meet at its corners; of another number of pieces the
 //! corners of the loop part the sides.
 //!
-//! The world is changed only from step 6 on, and a fill that is no valid face or has no such net is removed again.
+//! The world is changed only at step 6 or from step 8 on, and a fill that is no valid face or has no such net is removed
+//! again.
 //!
 //! This module is a port of an earlier implementation, to be brought to the rules of this kernel.
 
@@ -53,7 +55,7 @@ use pm_numerics::{
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::align::aligned;
-use crate::chains::{Chained, Corner, Corners, OpenEnd, PieceEnd, meet};
+use crate::chains::{BesideEnd, Chained, Corner, Corners, OpenEnd, PieceEnd, meet};
 use crate::freeform::{EdgeJoint, FreeformError, FreeformSpec, JointTarget, farthest_off, freeform};
 use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_face_of_loop};
 
@@ -155,7 +157,8 @@ pub enum GapClosing {
 /// Why a meowNURBS fill is not built.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MeowError {
-    /// An end of a piece joins no other piece: the boundary does not close.
+    /// An end of a piece joins no other piece: the boundary does not close, or only by a straight line so short that a
+    /// curved fill would have a crease along it.
     NotClosed(Box<OpenEnd>),
     /// More than two pieces end at one point: their sources, sorted.
     NotAChain(Vec<Name>),
@@ -222,7 +225,8 @@ pub struct MissedPiece {
 
 /// Boundary edges between two of a fill's edges belong to its chain when together they are shorter than this share
 /// of its edges' length: too short to see or pick with the chain in view (a cut running out tangent to a rim ends a
-/// little short of the rim's vertex there, and leaves such an edge between the two).
+/// little short of the rim's vertex there, and leaves such an edge between the two). For the same reason a gap within it
+/// that only a straight line could close was not meant, and no curved fill is laid over it ([`step_of`]).
 const SLIVER_REL: f64 = 1e-3;
 /// A boundary counts as planar within this share of its size.
 const PLANAR_REL: f64 = 1e-7;
@@ -449,6 +453,9 @@ pub(crate) fn fill(
             Err(failure) => Err(failed_over(gaps, failure)),
         };
     }
+    if let Some(step) = step_of(&gaps, || reach.unwrap_or_else(|| reach_of(&parts))) {
+        return Err(MeowError::NotClosed(Box::new(step)));
+    }
     // The solver's source: one edge per part, with its face beside.
     let mut faces: Vec<FaceId> = Vec::new();
     let src = SolverSource {
@@ -626,6 +633,29 @@ fn failed_over(gaps: Vec<ClosedGap>, failure: MeowFailure) -> MeowError {
     })
 }
 
+/// The gap among `gaps` that a straight line closes though it is no longer than `reach` ([`reach_of`]), as the end that
+/// stays open; `reach` is asked for only where a line closes one. A curved fill climbs such a line with a radius of 0.2 to
+/// 0.6 of its length, a crease beside a side of the boundary. A gap as long as the reach within the resolution counts as
+/// one.
+fn step_of(gaps: &[ClosedGap], reach: impl Fn() -> f64) -> Option<OpenEnd> {
+    let step = gaps.iter().find(|gap| {
+        gap.closing == GapClosing::Line
+            && match compare_with_tolerance(gap.length, reach(), LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+    })?;
+    let [source, other] = step.between.clone();
+    Some(OpenEnd {
+        source,
+        at: step.at,
+        beside: BesideEnd::Apart {
+            source: other,
+            distance: step.length,
+        },
+    })
+}
+
 /// The joint where the part `k` of `chain` starts: the end of the part before it, and its start.
 fn joint(parts: &[Part], chain: &Chain, k: usize) -> (End, End) {
     let (part, forward) = chain[k];
@@ -765,6 +795,16 @@ fn rim_part(world: &World, edge: EdgeId, range: (f64, f64), source: Name, contin
     }
 }
 
+/// How long a gap between the chosen ones of `parts` may be to be too short to see or pick: [`SLIVER_REL`] of their
+/// length together.
+///
+/// # Cost
+/// The length of every curve.
+fn reach_of(parts: &[Part]) -> f64 {
+    let chosen = parts.iter().filter(|part| part.closing().is_none());
+    SLIVER_REL * chosen.map(Part::length).sum::<f64>()
+}
+
 /// Takes in the gaps between the chosen edges that are too short to pick, closed along the boundary of their body:
 /// from each loose end (an end of a part at a vertex that no end of another part meets, [`Corners::of`]) the shortest
 /// way over boundary edges not among them to a vertex at another loose end, within [`SLIVER_REL`] of the parts'
@@ -784,7 +824,7 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) -> Option<f64> {
     if loose.is_empty() {
         return None;
     }
-    let reach = SLIVER_REL * parts.iter().map(Part::length).sum::<f64>();
+    let reach = reach_of(parts);
     let chosen: Vec<EdgeId> = parts.iter().filter_map(Part::edge).collect();
     let mut bodies: Vec<BodyId> = chosen
         .iter()
@@ -1266,4 +1306,28 @@ fn built(
         .map(|edge| edge.expect("every part lies in one chain"))
         .collect();
     Ok(Built { body, edges })
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_naming::Token;
+
+    use super::*;
+
+    #[test]
+    fn a_gap_as_long_as_the_limit_is_a_step() {
+        let gap = |length: f64, closing: GapClosing| ClosedGap {
+            between: [1, 4].map(|n| Name::numbered(None, Token::Line, n)),
+            at: Vec3::ZERO,
+            length,
+            closing,
+        };
+        let reach = 0.04;
+        let is_step = |length: f64, closing: GapClosing| step_of(&[gap(length, closing)], || reach).is_some();
+        assert!(is_step(0.5 * reach, GapClosing::Line));
+        assert!(is_step(reach + 0.5 * LINEAR_RESOLUTION, GapClosing::Line));
+        assert!(!is_step(reach + 2.0 * LINEAR_RESOLUTION, GapClosing::Line));
+        assert!(!is_step(0.5 * reach, GapClosing::Rim));
+        assert!(!is_step(0.5 * reach, GapClosing::Vertex));
+    }
 }

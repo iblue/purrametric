@@ -3073,7 +3073,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Planar.NotPlanar': '{o0} liegt nicht in der Ebene der Grenze.',
   'error.Operation.Planar.NoPlane': 'Die Kurven liegen auf einer Geraden: Sie legen keine Ebene fest.',
   'error.Operation.Meow.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an kein anderes Stück an.',
-  'error.Operation.Meow.NotClosed.Apart': 'Die Grenze bleibt offen: Ein Ende von {o0} liegt {n0} mm neben {o1}.',
+  'error.Operation.Meow.NotClosed.Apart':
+    'Die Grenze bleibt offen: Ein Ende von {o0} liegt {n0} mm neben {o1}. Die beiden müssen sich treffen. Ist der Absatz gewollt, wähle eine eigene Linie dazwischen aus.',
   'error.Operation.Meow.NotClosed.OnClosed':
     '{o1} schließt sich selbst, aber ein Ende von {o0} liegt darauf. Statt des Ganzen das Stück wählen, an dem die Grenze entlangläuft.',
   'error.Operation.Meow.NotClosed.OnPiece':

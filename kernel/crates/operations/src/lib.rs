@@ -290,7 +290,8 @@ pub trait OperationsWorld {
     /// The Edges of the fill keep the Curves of the pieces, so Knit joins the fill with the sheets beside it.
     /// Between open chains a terminal Edge can be shortened to the unique loose end on its interior when its
     /// other end is attached. The source Edge stays whole. A single open chain closes along a short portion
-    /// of an adjacent free Edge when unique and otherwise by a straight segment. Whatever closes a gap between two given
+    /// of an adjacent free Edge when unique and otherwise by a straight segment, a curved fill only where the segment is
+    /// longer than a thousandth of the boundary: along a shorter one it would have a crease. Whatever closes a gap between two given
     /// pieces is reported ([`MeowSheet::gaps`]).
     ///
     /// # Parameters

@@ -39,7 +39,10 @@ How a remaining gap between the two loose ends of the only open chain is closed 
 |---|---|---|
 | within the sum of the tolerances of the ends (at least the linear resolution, at most the maximum local tolerance) | the ends meet: one Vertex | nothing |
 | farther than that, at most the maximum local tolerance (1e-3 mm) | one Vertex whose tolerance spans the gap; the solver takes the step between the two ends away along the whole chain, as at every joint | warning |
-| farther than the maximum local tolerance | a straight segment, or the short free rim between the ends | warning |
+| farther than the maximum local tolerance, along a short free rim between the ends | that rim | warning |
+| farther than the maximum local tolerance, at most a thousandth of the selected length, no such rim, a planar boundary | a straight segment | warning |
+| the same, a curved fill | nothing: the gap is refused before the solver | error `NotClosed.Apart` that names the gap, its length and the two pieces |
+| farther than a thousandth of the selected length | a straight segment | warning |
 | any of these gaps, and the fill cannot be built | | error that names the shortest gap, its length and the two pieces, and then the reason |
 
 A segment shorter than the maximum local tolerance cannot stand in a curved fill: the Edges lie on the fill within tolerances of that size, so the Vertices at both ends of the segment would lie on each other. A planar fill follows the same rule, so that what closes a gap does not depend on whether its boundary happens to lie in a plane.
@@ -54,9 +57,25 @@ A segment shorter than the maximum local tolerance cannot stand in a curved fill
 
 The limit is the measured distance of the two ends, never the most a Vertex may have.
 
+**Rule: no curved fill is laid over a straight segment that it would add itself and that is no longer than a thousandth of the selected length.** It is the same thousandth within which a gap may follow a free Edge: so short a gap is not seen when the boundary is selected, so it was not meant. The fill cannot make up for it. Along the segment it bends within 0.2 to 0.6 of the length of the step, whatever that length is, which is a crease. Before the rule, whether the fill was refused depended on whether the refinement happened to reach the tolerance (the table). A gap as long as the limit within the linear resolution is refused too. A short piece that was selected is a side of the fill and is not refused.
+
+The outline of a wall between two pipes, whose last line ends beside its first arc by the step, solved without the rule. The radius is the smallest one of the fill at the samples along the segment.
+
+| Step in mm | Fill | Radius beside the step in mm |
+|---|---|---|
+| 0.002, 0.010 | refused | |
+| 0.005 | built | 0.002 |
+| 0.020 | built | 0.012 |
+| 0.030, 0.0373 | refused | |
+| 0.05 | built | 0.024 |
+| 0.1 | built | 0.024 |
+| 0.2 | built | 0.041 |
+| 0.5 | built | 0.13 |
+| 1.0 | built | 0.30 |
+
 **Whatever closes a gap by itself is said.** Every gap the fill closes between two selected pieces, along a free rim, as a straight segment or by a Vertex, is a warning of the feature with its length, the two pieces whose ends it joins and the place, however short it is: the step it makes shows in the fill. In the fill and in its solver an added piece is of a kind of its own (`MeowEdgeKind`), so that no rule takes it for a side that was selected. A planar surface adds nothing: its boundary closes or fails.
 
-Compute the matches on the original ranges before trimming any of them, then join the ends again. Only the fill uses the reduced intervals, with the original Curve, PCurve and continuity. The source Body and references to its Edges stay unchanged. A remaining open chain can close by a segment only if it is now the sole chain. For m loose ends on n pieces the extra work is at most m² Curve projections, each followed by at most n pairs of corner tests. The match list takes O(m) space. A gap shorter than a thousandth of the selected length can follow part of a free Edge, subject to the same limit on arc length as for a path of whole Edges. Project the opposite terminal once per unused incident free Edge and require the foot to meet its corner alone. In the tolerance zone of the length limit, use the straight segment. A closed contour needs no projections.
+Compute the matches on the original ranges before trimming any of them, then join the ends again. Only the fill uses the reduced intervals, with the original Curve, PCurve and continuity. The source Body and references to its Edges stay unchanged. A remaining open chain can close by a segment only if it is now the sole chain. For m loose ends on n pieces the extra work is at most m² Curve projections, each followed by at most n pairs of corner tests. The match list takes O(m) space. A gap shorter than a thousandth of the selected length can follow part of a free Edge, subject to the same limit on arc length as for a path of whole Edges. Project the opposite terminal once per unused incident free Edge and require the foot to meet its corner alone. In the tolerance zone of the length limit the gap follows no Edge. A closed contour needs no projections.
 
 ### The steps between the curves
 
@@ -581,7 +600,7 @@ Every solver's energy is integrated inside the chain's outline at 16 points per 
 
 | The loose end | Error (`Operation.Meow.…`, for a planar surface `Operation.Planar.…`) |
 |---|---|
-| lies beside another piece | `NotClosed.Apart`, with the distance: "an end of X lies 0.017 mm beside Y" |
+| lies beside another piece | `NotClosed.Apart`, with the distance: "an end of X lies 0.017 mm beside Y". Also a gap that only a straight segment could close, where a curved fill would have a crease along it (section 1) |
 | lies on another piece that closes by itself (a whole circle) | `NotClosed.OnClosed`: a piece of the closed curve has to be picked ([boundary-pieces.md](boundary-pieces.md)). Also where the end lies at the place where the closed curve starts, so that three ends meet there: that is no branch |
 | lies on another piece that is open | `NotClosed.OnPiece`: the pieces between the ends have to be picked |
 | no other piece is left to measure against | `NotClosed` |

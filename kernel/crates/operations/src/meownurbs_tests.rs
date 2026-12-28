@@ -478,6 +478,71 @@ fn a_gap_one_vertex_can_span_is_closed_by_a_vertex_and_a_longer_one_by_a_line() 
     }
 }
 
+/// Four sides, the end of the last beside the start of the first by `gap`: along a plane, or with corners off every one.
+fn four_sides_apart_by(gap: f64, planar: bool) -> Vec<MeowPiece> {
+    let lift = if planar { 0.0 } else { 2.0 };
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(10.0, 0.0, lift),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, lift),
+        Vec3::new(0.0, gap, 0.0),
+    ];
+    (0..4).map(|k| line(corners[k], corners[k + 1], k as u32 + 1)).collect()
+}
+
+#[test]
+fn a_gap_only_a_line_no_longer_than_a_thousandth_of_the_boundary_could_close_stays_open() {
+    // The boundary is about 40.8 mm long, so the limit lies near 0.041 mm.
+    let mut world = World::new();
+    for gap in [0.002, 0.02, 0.04] {
+        let boundary = four_sides_apart_by(gap, false);
+        for by_thin_plate in [false, true] {
+            let filled = match by_thin_plate {
+                false => world.meow_fill(&boundary, &[], 0.0, named),
+                true => world.thin_plate_fill(&boundary, named),
+            };
+            let Err(MeowError::NotClosed(open)) = filled else {
+                panic!("a gap of {gap}: {filled:?}");
+            };
+            let mut between: Vec<Name> = open.sources().into_iter().cloned().collect();
+            between.sort();
+            assert_eq!(between, [1, 4].map(|n| Name::numbered(None, Token::Line, n)));
+            let BesideEnd::Apart { distance, .. } = open.beside else {
+                panic!("{open:?}");
+            };
+            assert!((distance - gap).abs() < 1e-12, "{distance} instead of {gap}");
+            assert!(
+                [Vec3::ZERO, Vec3::Y * gap]
+                    .iter()
+                    .any(|&end| end.coincides(open.at, LINEAR_RESOLUTION))
+            );
+        }
+        assert_eq!(world.bodies().live(), 0, "nothing is left behind");
+    }
+}
+
+#[test]
+fn a_planar_boundary_keeps_the_line_of_a_gap_a_curved_fill_refuses() {
+    let mut world = World::new();
+    let filled = world
+        .meow_fill(&four_sides_apart_by(0.02, true), &[], 0.0, named)
+        .expect("a planar face");
+    assert_eq!(filled.gaps.len(), 1);
+    assert_eq!(filled.gaps[0].closing, GapClosing::Line);
+}
+
+#[test]
+fn a_short_piece_that_was_selected_is_a_side() {
+    let gap = 0.02;
+    let mut boundary = four_sides_apart_by(gap, false);
+    boundary.push(line(Vec3::Y * gap, Vec3::ZERO, 5));
+    let mut world = World::new();
+    if let Err(MeowError::NotClosed(open)) = world.meow_fill(&boundary, &[], 0.0, named) {
+        panic!("{open:?}");
+    }
+}
+
 #[test]
 fn a_planar_boundary_that_crosses_itself_over_a_gap_names_the_gap() {
     // A square whose last side runs across the first one and ends below it, 1 mm beside the corner: a line closes the
