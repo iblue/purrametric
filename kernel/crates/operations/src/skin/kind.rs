@@ -851,7 +851,7 @@ mod tests {
         );
         match planned {
             Ok(planned) => {
-                let tol = planned.iter().fold(0.0, |most, (_, plan)| {
+                let tol = planned.edges.iter().fold(0.0, |most, (_, plan)| {
                     larger_exact(most, plan.tol, "tolerances, the largest of which is held")
                 });
                 assert!(
@@ -904,7 +904,7 @@ mod tests {
             )
         };
         for held in [[true, true], [true, false], [false, true]] {
-            let tol = planned(held).expect("the image")[0].1.tol;
+            let tol = planned(held).expect("the image").edges[0].1.tol;
             assert!(tol < 2.0 * LINEAR_RESOLUTION, "{held:?}: {tol}");
         }
         assert_eq!(planned([false, false]).map(|_| ()), Err(SkinError::EdgeLost(edge.id())));
