@@ -158,7 +158,7 @@ fn a_flat_edge_of_a_curved_net_bounds_a_planar_face_with_lines() {
         t0: 0.0,
         t1: 1.0,
         tol: LINEAR_RESOLUTION,
-        source: named(Token::Edge, 1),
+        source: named(Token::Line, 1),
     };
     let corner = |x: f64, z: f64| Vec3::new(x, 0.0, z);
     let curves = [
