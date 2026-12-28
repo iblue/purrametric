@@ -197,7 +197,7 @@ impl TraceRecord {
                 module: e.module,
                 item: match &e.item {
                     TraceItem::Begin(span) => RenderedItem::Begin(*span),
-                    TraceItem::End(span, counters) => RenderedItem::End(*span, *counters),
+                    TraceItem::End(span, counters) => RenderedItem::End(*span, Box::new(*counters)),
                     TraceItem::Event(event) => RenderedItem::Event(render_event(event, chord, angle)),
                 },
             })
@@ -272,8 +272,8 @@ pub struct RenderedEntry {
 pub enum RenderedItem {
     /// A span begins.
     Begin(Span),
-    /// A span ends, with its counters.
-    End(Span, CounterSet),
+    /// A span ends, with its counters. They are boxed, since they are several times as large as any other item.
+    End(Span, Box<CounterSet>),
     /// A drawn event.
     Event(RenderedEvent),
 }
