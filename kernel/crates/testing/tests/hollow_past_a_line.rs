@@ -12,9 +12,9 @@ use pm_features::{
     BasePlane, CutWithSurfaceFeature, Feature, FilletFeature, FilletSet, HollowFeature, HollowSide, Part, PlaneChoice,
     PlaneDefinition, PlaneFeature, PointChoice, State, TrimKeep, TrimTool,
 };
-use pm_geometric_algorithms::PROJECTION_TARGET;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, SurfaceEval};
+use pm_geometric_algorithms::{AtDistance, CornerLoss, MeetingPoint, PROJECTION_TARGET};
+use pm_geometry::{CurveEval, Surface, SurfaceEval};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec3, part_bound};
 use pm_oriented_geometry::prelude::*;
@@ -243,9 +243,128 @@ fn walls_past_the_line_between_the_bottom_and_an_end_are_as_thick_everywhere() {
     }
 }
 
-/// The thicknesses at which the walls outside are measured. From 3.6 on, not yet at 3.5, the curve
-/// followed for the rim of the slanted end reaches one end of its Edge the other way around the tube before it closes.
-const OUTSIDE: [f64; 7] = [0.5, 1.0, 2.0, 3.5, 3.6, 5.0, 7.0];
+/// The halvings of an interval in [`thickness_without`]: a line of 100 mm to 1e-10 mm.
+const HALVINGS: usize = 40;
+
+/// The thickness at which nothing is left of the line in which the plane of `floor`, moved into the solid by the
+/// thickness, crosses the plane of `end`, which stays: where the deepest point of that line lies only as deep below the
+/// surface of `side` as the floor has moved. Reckoned from that alone, without a corner.
+///
+/// # Preconditions
+/// `line` is the straight Edge between the two planes, and its two ends lie on `side`. The depth has one greatest value
+/// along the line, and the line is gone at a thickness below `most`.
+fn thickness_without(line: EdgeRef<'_>, [floor, end, side]: [FaceRef<'_>; 3], most: f64) -> f64 {
+    let ends = [line.start(), line.end()].map(|vertex| vertex.expect("a line has two ends").point());
+    let outward = |face: FaceRef<'_>, at: Vec3| {
+        let foot = face
+            .surface()
+            .project(at, face.surface().domain(Box2::unbounded()).range)
+            .0;
+        (
+            face.surface().eval(foot.x, foot.y),
+            face.surface().normal(foot.x, foot.y) * face.facing().normal_sign(),
+        )
+    };
+    let [(_, down), (_, out)] = [floor, end].map(|face| outward(face, ends[0]));
+    // In the plane of the end, across the line, by as much as lifts the floor by 1.
+    let share = down.dot(out);
+    let lift = (out * share - down) * (1.0 / (1.0 - share * share));
+    let depth = |thickness: f64, along: f64| {
+        let at = ends[0] + (ends[1] - ends[0]) * along + lift * thickness;
+        let (foot, normal) = outward(side, at);
+        (foot - at).dot(normal)
+    };
+    let deepest = |thickness: f64| {
+        let (mut from, mut to) = (0.0, 1.0);
+        // A third is cut off at each step, which is more than half in two of them.
+        for _ in 0..2 * HALVINGS {
+            let third = (to - from) / 3.0;
+            if depth(thickness, from + third) < depth(thickness, to - third) {
+                from += third;
+            } else {
+                to -= third;
+            }
+        }
+        depth(thickness, 0.5 * (from + to))
+    };
+    let (mut with, mut without) = (0.0, most);
+    assert!(deepest(without) < without, "the line is gone at {most}");
+    for _ in 0..HALVINGS {
+        let middle = 0.5 * (with + without);
+        if deepest(middle) > middle {
+            with = middle;
+        } else {
+            without = middle;
+        }
+    }
+    0.5 * (with + without)
+}
+
+#[test]
+fn both_ends_of_the_line_between_the_bottom_and_an_end_go_where_nothing_is_left_of_it() {
+    /// Beyond the thickness at which the line is gone.
+    const THICKNESS: f64 = 2.0;
+    /// The way of a corner is followed in steps down to a 1024th of it: the end is known to one such step.
+    const NEAR: f64 = THICKNESS / 1000.0;
+    let part = read();
+    let before = part.state_after(part.features().len() - 2).expect("computed");
+    let body = before.world().body(before.bodies()[0]);
+    let open = |face: FaceRef<'_>| closed_faces(before).all(|closed| closed.id() != face.id());
+    let mut gone = Vec::new();
+    // Where a round runs into its wall the two have one normal: such a corner has no turn of three normals to follow.
+    let sharp = body
+        .vertices()
+        .filter(|vertex| !vertex.edges().any(|edge| edge.is_smooth()));
+    for vertex in sharp {
+        let faces: Vec<FaceRef<'_>> = vertex.faces().collect();
+        let Ok(faces) = <[FaceRef<'_>; 3]>::try_from(faces) else {
+            continue;
+        };
+        let sides = faces.map(|face| AtDistance {
+            surface: face.surface(),
+            distance: if open(face) {
+                0.0
+            } else {
+                -THICKNESS * face.facing().normal_sign()
+            },
+            near: face.surface().project(vertex.point(), face.uv_box()).0,
+        });
+        if let Err(CornerLoss::Ends { at }) = MeetingPoint::followed_corner(sides, vertex.point()) {
+            gone.push((vertex, faces, at * THICKNESS));
+        }
+    }
+    let [(first, faces, _), (second, others, _)] = gone[..] else {
+        panic!("the two ends of the line, got {gone:?}");
+    };
+    let line = first
+        .edges()
+        .find(|edge| second.edges().any(|other| other.id() == edge.id()))
+        .expect("an Edge between the two");
+    let plane = |face: &FaceRef<'_>| matches!(face.surface(), Surface::Plane(_));
+    let floor = faces
+        .iter()
+        .find(|face| plane(face) && !open(**face))
+        .expect("the bottom");
+    let end = faces.iter().find(|face| plane(face) && open(**face)).expect("the end");
+    let side = faces.iter().find(|face| !plane(face)).expect("the tube");
+    assert!(
+        others.iter().any(|face| face.id() == side.id()),
+        "one tube at both ends"
+    );
+    let expected = thickness_without(line, [*floor, *end, *side], THICKNESS);
+    for (vertex, _, at) in gone {
+        assert!(
+            (at - expected).abs() < NEAR,
+            "{:?}: {at}, expected {expected}",
+            vertex.id()
+        );
+    }
+}
+
+/// The thicknesses at which the walls outside are measured. From 3.6 on, not yet at 3.5, the curve followed for the rim of
+/// the slanted end reaches one end of its Edge the other way around the tube before it closes. At 7.5 and at 8 different
+/// Faces at a Vertex of the slanted end would find the other of the two points their offsets share.
+const OUTSIDE: [f64; 10] = [0.5, 1.0, 2.0, 3.5, 3.6, 5.0, 7.0, 7.5, 8.0, 18.0];
 
 #[test]
 fn walls_outside_a_slanted_end_are_as_thick_everywhere() {

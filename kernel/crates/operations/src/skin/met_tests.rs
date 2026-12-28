@@ -13,12 +13,14 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
 use super::SkinError;
+use super::corner::has_tangent_faces;
 use super::gap::Gaps;
 use super::image::FaceImage;
 use super::loops::is_lens_between;
 use super::shells::solid_skin;
 use crate::BoolOp;
 use crate::boolean_tests::{ball, block, column, column_on, name_all};
+use crate::freeform_tests::rounded_block;
 use crate::local_sweep_tests::{Case, Layout, Outcome, Part, keep, run};
 use crate::prelude::*;
 
@@ -321,10 +323,44 @@ fn at_the_limit_a_line_is_there_or_gone_or_the_skin_names_its_vertex() {
                     assert_volume(volume, volume_of(&general, expected), &format!("{off} from the limit"));
                 }
                 Err(SkinError::VertexSplits(_)) => assert!(off < 1e-3, "{off} from the limit is told"),
+                Err(SkinError::VertexEnds { at, .. }) => {
+                    // The way of a vertex is followed in steps down to a 1024th of it.
+                    assert!(off < 1e-3, "{off} from the limit is told");
+                    assert!((at - limit).abs() < 1e-3 * limit, "{at} against {limit}");
+                }
                 Err(other) => panic!("{off} from the limit: {other:?}"),
             }
         }
     }
+}
+
+#[test]
+fn a_corner_is_followed_only_where_no_two_of_its_faces_are_tangent() {
+    // Every corner of the leaning column has three normals of its own. In the rounded block those at the ends of
+    // the edges along which a side runs into the round have two: no size is told there, whatever the way.
+    let tangent = |world: &World, body: BodyId| -> Vec<(bool, bool)> {
+        let body = world.body(body);
+        let index: BTreeMap<FaceId, usize> = body.faces().enumerate().map(|(k, face)| (face.id(), k)).collect();
+        let told = |vertex| has_tangent_faces(vertex, &index);
+        body.vertices()
+            .map(|vertex| (vertex.edges().any(|edge| edge.is_smooth()), told(vertex)))
+            .collect()
+    };
+    let mut world = World::new();
+    let body = leaning(&mut world, LEANING.0, 0.0, 0.0);
+    let corners = tangent(&world, body);
+    assert!(
+        !corners.is_empty() && corners.iter().all(|&found| found == (false, false)),
+        "{corners:?}"
+    );
+    let mut world = World::new();
+    let body = rounded_block(&mut world);
+    let corners = tangent(&world, body);
+    assert!(
+        corners.contains(&(true, true)) && corners.contains(&(false, false)),
+        "{corners:?}"
+    );
+    assert!(corners.iter().all(|(smooth, told)| smooth == told), "{corners:?}");
 }
 
 #[test]
@@ -380,7 +416,11 @@ fn a_face_that_alone_moves_out_past_its_two_neighbours_is_refused_at_its_vertex(
     let body = cap(&mut world, 20.0, -15.0);
     let moved = images(&world, body, 2.0, 0.0, 0.0);
     let refused = skinned(&mut world, body, &moved).expect_err("the faces beside the side do not reach past it");
-    assert!(matches!(refused, SkinError::VertexSplits(_)), "{refused:?}");
+    // The error names the way on which the rim goes: the side has moved by 1 when it touches the rim.
+    let SkinError::VertexEnds { at, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    assert!((at - 1.0).abs() < 1e-2, "{at}");
 }
 
 #[test]

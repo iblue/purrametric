@@ -348,6 +348,8 @@ describe('the codes of a Move Face', () => {
       'Operation.Offset.SurfaceEnds',
       'Operation.Offset.Collapses',
       'Operation.Offset.VertexSplits',
+      'Operation.Offset.VertexEnds',
+      'Operation.Thicken.VertexEnds',
       'Operation.Offset.OverlapsAtRim',
       'Operation.Offset.EdgeLost',
       'Operation.Offset.Steps',

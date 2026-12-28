@@ -151,7 +151,7 @@ impl From<SkinError> for OffsetFacesError {
 }
 
 /// Why faces have no skin at a distance.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SkinError {
     /// The surface of the face has no offset at the distance over the face: the distance reaches a centre of
     /// curvature in a part of it (a cone beyond its apex), or the surface ends within what the face needs; or it has
@@ -185,6 +185,15 @@ pub enum SkinError {
     /// gone ([`gap`]), and the rings of their edges do not close: one is kept by one of its faces and not by the other,
     /// a face around their lens-shaped hole would be in two parts, or a ring would have to close on a face that stays.
     VertexSplits(VertexId),
+    /// The vertex has no point at the distance: on the way out the common point of its three faces met another one they
+    /// share, and from there on they share neither, and no rule closes what it leaves. In place of
+    /// [`SkinError::VertexSplits`] where the way tells it.
+    VertexEnds {
+        /// The vertex.
+        vertex: VertexId,
+        /// How far the face that moves farthest at the vertex has moved when it is gone, in mm; above 0.
+        at: f64,
+    },
     /// The offsets of two faces that cut into each other end apart at the vertex, where the edge between the two ends
     /// at the boundary of the sheet: the offset of one face ends beside its boundary edge, which leans out of the plane
     /// across the edge, before that of the other, which goes on up to the side over it, in a way [`free_end`] does not
