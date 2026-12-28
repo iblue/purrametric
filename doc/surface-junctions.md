@@ -201,6 +201,23 @@ Where an Edge of one Body meets a Face of the other at a flat angle, it can stay
 
 The events that the cuts themselves bring count too: a cut can cross the Edge at places no other question finds. The stretches between them are asked for after the cuts. A stretch that lies on the Face costs a pass over the cuts and the distance of two Curves per cut that joins its events.
 
+**A stretch that lies on an Edge of the other Body is a section on that Edge.** An Edge that touches another one meets it in a point, as an Edge that touches a Face does. Where a second event lies within that touch, the way between the two events runs on the other Edge. It runs along the boundary of the Faces there, not inside them, so the rule for Faces does not find it. An example is a tower on a wall with a quarter round of radius 10 mm, whose outline is 1.001 times as large as that of the wall. The arc of the wall starts 0.01 mm before that of the tower and stays within the tolerance of the wall Edge of the tower for 0.014 mm (√(2 · r · tol)). Without the section over these 0.01 mm the outline of the Face both share stays open. The stretch lies on the other Edge where each of the two Curves stays within the sum of their tolerances of the other over its whole length.
+
+What the sizes give, measured with outlines scaled between 0.991 and 1.009 about a point of the wall:
+
+| Outline | The union |
+|---|---|
+| The wall runs on into the front, at a cylinder | builds at every size. As a feature it fails with `Check.EdgeTooShort` at 0.99999 and 1.00001: the step between the two arcs leaves an Edge of 0.0001 mm |
+| The wall runs on into a front without curvature at its start | builds where the tower stands upright. Leaning, it fails with `IntersectionFailed` from 0.999 to 0.9999, and in some cases at 0.99999 and 1.00001: the two fronts lie on each other within the tolerance over a stretch without a known end |
+| The front and the wall end in a cusp | fails with `Unresolved` or `NotManifold`, for a leaning tower at 1.00001 and 1.0001 also with `IntersectionFailed`: from 0.994 to 1.006 at a front without curvature, from 0.995 to 1.005 where it runs straight at both ends, and from 0.9995 to 1.0005 at a cylinder. The tips are thinner than the tolerance, and beside each other nothing tells which is the outer one |
+
+### Open points
+
+Both fail with a named error and leave the Bodies as they were.
+
+- **A leaning tower at a smooth corner whose front starts without curvature:** `IntersectionFailed(FaceFace, NotConverged)` from 0.999 to 0.9999 times the size of the wall, and in some cases at 0.99999 and 1.00001. What is missing is a rule for where the stretch ends over which the two fronts lie on each other within the tolerance.
+- **Outlines that end in a cusp:** `Unresolved`, `NotManifold` or `IntersectionFailed`, from 0.994 to 1.006 at a front without curvature, from 0.995 to 1.005 where it runs straight at both ends, and from 0.9995 to 1.0005 at a cylinder. What is missing is a rule for which of two tips thinner than the tolerance is the outer one.
+
 ## Ordering branches at a spherical pole
 
 In the parameter rectangle every meridian has the same tangent. Around a pole they form a fan of rays. For the order of departing Lanes, measure distance from the pole along a meridian and use longitude as the polar angle. This chart has the metric of the tangent plane at its origin. Measure the departure of a PCurve from its ray in this chart with the Edge tolerance in length units. The usual comparison by turn, then curvature on a shared tangent, applies.

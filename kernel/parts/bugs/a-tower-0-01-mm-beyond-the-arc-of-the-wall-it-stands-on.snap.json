@@ -1,0 +1,91 @@
+{
+  "test": "bugs/a-tower-0-01-mm-beyond-the-arc-of-the-wall-it-stands-on",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 17290.090865413193,
+      "area": 5254.889266261565,
+      "centroid": [
+        5.216245570651177,
+        -5.981186174511907,
+        6.014909011010171
+      ],
+      "min": [
+        0.0,
+        -20.009999999999998,
+        -25.0
+      ],
+      "max": [
+        10.009999999999998,
+        10.019999999999996,
+        37.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Arc 1 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Arc 1 Right)›)",
+        "Extrude 2 · Side(Sketch 2 / Arc 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 2)",
+        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Arc 1 Right)›)",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 3))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 64,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 438,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 26,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 68,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 59,
+        "Classifications": 60,
+        "CurveEvaluations": 3376,
+        "CurveSurfaceIntersections": 86,
+        "FaceIntersections": 10,
+        "Fits": 2,
+        "IsolationParts": 405,
+        "LeafCopies": 17,
+        "MatrixRounds": 8,
+        "NewtonSolves": 8,
+        "NewtonSteps": 8,
+        "Projections": 1203,
+        "RootSteps": 49,
+        "SurfaceEvaluations": 613,
+        "SurfaceIntersections": 10
+      }
+    }
+  ]
+}
