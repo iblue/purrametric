@@ -15,11 +15,12 @@ use pm_geometry::{Curve, CurveEval, Frame, Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance,
-    floored_tolerance,
+    floored_tolerance, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World,
+    BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, FaceRef, Facing, LaneRef, LaneSpec, LoopSpec, VertexId,
+    World,
 };
 
 use super::{Link, ThickenCell, ThickenError, Thickened, between, pieces_of};
@@ -34,6 +35,37 @@ struct Centres {
     body: BodyId,
     vertices: BTreeMap<VertexId, VertexId>,
     boundary: BTreeMap<EdgeId, EdgeId>,
+}
+
+/// Whether `face` is a rolling band whose offset by `radius` towards the centres shrinks to its spine: a round with a
+/// ball of that radius, facing away from the centres.
+///
+/// # Cost
+/// O(1).
+fn vanishes(face: FaceRef<'_>, radius: f64) -> bool {
+    matches!(face.surface(), Surface::Blend(_))
+        && face.facing() == Facing::Outward
+        && face
+            .surface()
+            .tube_radius()
+            .is_some_and(|r| compare_with_tolerance(r, radius, LINEAR_RESOLUTION) == Comparison::Within)
+}
+
+/// Number of equal parts of a section of a band at whose bounds [`is_about`] asks for its centre. The section turns by
+/// less than half a turn, over which the way of the centre along the spine, where it has one, bends once.
+const SECTION_PARTS: usize = 4;
+
+/// Whether every place of the edge of `lane` has its centre, by `radius` against the normal, in `centre` within the
+/// tolerance of the edge: the edge is a section of a band square to its spine, and its image is that point. Between two
+/// ends with one centre a skew section runs along the spine and back.
+///
+/// # Cost
+/// [`SECTION_PARTS`] + 1 normals.
+fn is_about(lane: LaneRef<'_>, centre: Vec3, radius: f64) -> bool {
+    let edge = lane.edge();
+    let tol = floored_tolerance(edge.largest_tolerance());
+    part_bounds(edge.t0(), edge.t1(), SECTION_PARTS)
+        .all(|t| (edge.curve().eval(t) - lane.normal(t) * radius).coincides(centre, tol))
 }
 
 impl Centres {
@@ -51,22 +83,21 @@ impl Centres {
         let mut walls = Vec::new();
         let mut pairs = Vec::new();
         for face in input.faces() {
-            if matches!(face.surface(), Surface::Blend(_))
-                && face.facing() == Facing::Outward
-                && face
-                    .surface()
-                    .tube_radius()
-                    .is_some_and(|r| compare_with_tolerance(r, radius, LINEAR_RESOLUTION) == Comparison::Within)
-            {
-                let mut contacts = face.lanes().filter_map(|l| l.partner().map(|p| p.face().id()));
-                let pair = [contacts.next()?, contacts.next()?];
-                if contacts.next().is_some() || pair[0] == pair[1] {
-                    return None;
-                }
-                pairs.push(pair);
-            } else {
+            if !vanishes(face, radius) {
                 walls.push(face.id());
+                continue;
             }
+            // The bands that go on from this one along the same spine are no walls beside it.
+            let mut contacts = face
+                .lanes()
+                .filter_map(|lane| lane.partner().map(|partner| partner.face()))
+                .filter(|&beside| !vanishes(beside, radius))
+                .map(|beside| beside.id());
+            let pair = [contacts.next()?, contacts.next()?];
+            if contacts.next().is_some() || pair[0] == pair[1] {
+                return None;
+            }
+            pairs.push(pair);
         }
         let name = input.name().clone();
         if pairs.is_empty() || walls.is_empty() {
@@ -146,7 +177,11 @@ impl Centres {
             let start = vertices[&lane.start_vertex()?.id()];
             let end = vertices[&lane.end_vertex()?.id()];
             if start == end {
-                return None;
+                // The section of a band that ends square to its spine: its side is a sector about the centre.
+                if !vanishes(lane.face(), radius) || !is_about(lane, world.vertex(start).point(), radius) {
+                    return None;
+                }
+                continue;
             }
             let mut matching = world
                 .vertex(start)
@@ -317,8 +352,36 @@ impl Side {
         })
     }
 
+    /// The side over the section `edge` of a band about its centre `centre`: the sector in the plane through the centre
+    /// and the two ends of the section, in which the lines that bound it lie. None if they are parallel.
+    ///
+    /// # Preconditions
+    /// The section turns by less than half a turn, as that of a round between two walls does.
+    ///
+    /// # Cost
+    /// O(1).
+    fn sector(world: &World, edge: EdgeId, centre: VertexId) -> Option<Side> {
+        let edge = world.edge(edge);
+        let lane = edge.lanes().next()?;
+        let [from, to] = [lane.start_vertex()?, lane.end_vertex()?];
+        let centre = world.vertex(centre).point();
+        let [first, last] = [from, to].map(|v| v.point() - centre);
+        let frame = Frame::new(centre, last.cross(first).normalized()?, first)?;
+        Some(Side {
+            original: edge.id(),
+            from: from.id(),
+            to: to.id(),
+            direction: lane.direction(),
+            plane: Surface::Plane(Plane::new(frame)),
+        })
+    }
+
     /// The loop of the side between the original Edge and its image at the centres, with the lines `links` from the
-    /// centres to the Vertices of the rim. Of the Edges in `divided` it runs over the pieces.
+    /// centres to the Vertices of the rim. Of the Edges in `divided` it runs over the pieces. None where one of them lies
+    /// farther than its tolerance from the plane of the side.
+    ///
+    /// # Cost
+    /// Per Edge its curve in the plane: a closed form, or a fit for a section of a band without one.
     fn bounded(
         &self,
         world: &World,
@@ -334,7 +397,12 @@ impl Side {
             }
             for edge in pieces {
                 let e = world.edge(edge);
-                let (pcurve, off) = on_side(&self.plane, e.curve(), (e.t0(), e.t1()), false)?;
+                let (pcurve, off) = on_side(&self.plane, e.curve(), (e.t0(), e.t1()), false).or_else(|| {
+                    // A section of a band has no closed form in the plane, or lies in it only within its tolerance.
+                    let (feet, _) = e.curve().pcurve_on(&self.plane, e.t0(), e.t1(), false).ok()?;
+                    let off = e.curve().deviation_on_surface(&self.plane, &feet, e.t0(), e.t1());
+                    Some((feet, off))
+                })?;
                 if classify(off, floored_tolerance(e.tolerance())) == Comparison::Greater {
                     return None;
                 }
@@ -475,6 +543,11 @@ pub(super) fn through(
             })
             .ok()?;
             ruled.push((lane.start_vertex()?.id(), side));
+        }
+        for edge in work.body(sheet).edges().filter(|e| e.lanes().count() == 1) {
+            if !centres.boundary.contains_key(&edge.id()) {
+                sides.push(Side::sector(&work, edge.id(), centres.vertices[&edge.start()?.id()])?);
+            }
         }
     } else {
         for edge in work.body(sheet).edges().filter(|e| e.lanes().count() == 1) {

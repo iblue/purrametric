@@ -7,22 +7,26 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Surface, SurfaceEval};
+use pm_geometry::{
+    Curve, CurveEval, Cylinder, Ellipse, Frame, KnotVector, Line, NurbsSurface, Plane, Sphere, Surface, SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, acos, asin, atan, atan2, sin, sqrt, tan, tan_degrees,
+    LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, acos, asin, atan, atan2, sin, sin_cos, sqrt, tan,
+    tan_degrees,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, FaceRef, Facing, VertexId, World};
 
-use crate::boolean_tests::{block, name_all, tube};
+use crate::blend_tests::fillet;
+use crate::boolean_tests::{block, extruded, name_all, tube};
 use crate::prelude::*;
 use crate::skin_tests::{
     area, bent_back_at, fold_into_a_round, fold_with_a_divided_ground, fold_with_rim, leaning_walls,
     round_on_a_tilted_floor, strip,
 };
 use crate::tests::{circle, faces_only, sheet, slot};
-use crate::{SkinError, SkinFace, ThickenCell, ThickenError};
+use crate::{ProfileLoop, ProfileSegment, SkinError, SkinFace, ThickenCell, ThickenError};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -129,6 +133,108 @@ fn a_round_on_an_open_sheet_shrinks_to_the_sharp_corner_and_the_walls_continue()
                 .filter(|f| matches!(f.surface(), Surface::Cylinder(_)))
                 .count();
             assert_eq!(cylinders, if behind < 5.0 { 2 } else { 1 });
+        }
+    }
+}
+
+/// The perimeter of the ellipse with the semi-axes `a` and `b`: the sum over equal steps of its angle, which converges
+/// faster than any power of the step for a periodic function without a kink.
+fn perimeter((a, b): (f64, f64)) -> f64 {
+    let steps = 256;
+    let step = 2.0 * PI / f64::from(steps);
+    (0..steps)
+        .map(|i| {
+            let (s, c) = sin_cos(f64::from(i) * step);
+            sqrt(a * a * s * s + b * b * c * c) * step
+        })
+        .sum()
+}
+
+#[test]
+fn a_round_over_several_edges_that_ends_square_shrinks_to_its_spine_and_the_walls_continue() {
+    // The half y ≥ 0 of a cup of an elliptic wall 10 high on a flat ground, with a round of 1 between them, open at the
+    // top and at y = 0. The wall is divided at the tip of its minor axis, and so is the round. The spine starts and ends
+    // square to the plane y = 0: the sections of the round there have one centre, their sides are sectors.
+    let axes = (6.0, 5.0);
+    let height = 10.0;
+    let level = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let arc = |t0: f64, n: u32| ProfileSegment {
+        curve: Curve::Ellipse(Ellipse::new(level, axes.0, axes.1)),
+        t0,
+        t1: t0 + FRAC_PI_2,
+        direction: Direction::Along,
+        name: name(Token::Arc, n),
+    };
+    let chord = ProfileSegment {
+        curve: Curve::Line(Line::new(Vec3::X * -axes.0, Vec3::X)),
+        t0: 0.0,
+        t1: 2.0 * axes.0,
+        direction: Direction::Along,
+        name: name(Token::Line, 1),
+    };
+    let outline = [ProfileLoop {
+        segments: vec![arc(0.0, 1), arc(FRAC_PI_2, 2), chord],
+        corners: vec![Vec3::X * axes.0, Vec3::Y * axes.1, Vec3::X * -axes.0],
+    }];
+    let mut source = World::new();
+    let cup = extruded(&mut source, 1, 0.0, &outline, height);
+    name_all(&mut source);
+    let foot: Vec<_> = source
+        .body(cup)
+        .edges()
+        .filter(|e| e.middle().z < 1.0 && matches!(e.curve(), Curve::Ellipse(_)))
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(foot.len(), 2);
+    fillet(&mut source, cup, &[(foot, 1.0)]).expect("the foot is rounded");
+    let open: Vec<_> = source
+        .body(cup)
+        .faces()
+        .filter(|f| {
+            let normal = f.normal(f.inner_point());
+            matches!(f.surface(), Surface::Plane(_))
+                && !normal.is_same_direction_within(-Vec3::Z, 1.0, LINEAR_RESOLUTION)
+        })
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(open.len(), 2);
+    let sheet = source.delete_faces(&open)[0];
+    let bands = |world: &World, body: BodyId| {
+        let faces = world.body(body).faces();
+        faces.filter(|f| matches!(f.surface(), Surface::Blend(_))).count()
+    };
+    assert_eq!(bands(&source, sheet), 2);
+    // The area within the curve at the distance `d` inside the ellipse.
+    let around = perimeter(axes);
+    let within = |d: f64| PI * axes.0 * axes.1 - around * d + PI * d * d;
+    for (front, behind) in [(0.0, 0.5), (0.0, 1.0), (0.0, 1.5), (0.5, 1.0), (0.5, 1.5)] {
+        // What a cup of the outer radius `r`, grown by `grown`, holds up to its rim: over the round the section at the
+        // height z lies r - √(r² - (r - z)²) inside that of the wall.
+        let held = |r: f64, grown: f64| {
+            let (first, second) = (r * r * (1.0 - PI / 4.0), r * r * r * (5.0 / 3.0 - PI / 2.0));
+            within(-grown) * (height + grown) - (around + 2.0 * PI * grown) * first + PI * second
+        };
+        let expected = (held(1.0 + front, front) - held(f64::max(1.0 - behind, 0.0), -behind)) / 2.0;
+        for reverse in [false, true] {
+            let mut world = source.clone();
+            let (f, b) = if reverse {
+                let shell = world.body(sheet).shells().next().expect("a sheet").id();
+                world.reverse_shell(shell);
+                (behind, front)
+            } else {
+                (front, behind)
+            };
+            let solid = thickened(&mut world, sheet, f, b);
+            let v = volume(&world, solid);
+            assert!(
+                (v - expected).abs() < 1e-4,
+                "{front}, {behind}, {reverse}: {v} instead of {expected}"
+            );
+            assert_eq!(
+                bands(&world, solid),
+                if behind < 1.0 { 4 } else { 2 },
+                "{front}, {behind}, {reverse}"
+            );
         }
     }
 }
