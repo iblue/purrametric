@@ -3716,11 +3716,9 @@ impl Blended {
         if let Some((_, strip, _)) = self.curvature() {
             let region = Box2::new(Vec2::new(span.lo(), -1.0), Vec2::new(span.hi(), 1.0));
             let (spans, _) = strip.net.spans(region);
-            return crate::eval::length_over_spans(
-                &spans,
-                |u| strip.centre(u),
-                |u| strip.centres.derivatives_at(strip.net.u_knots().reduce(u), 1)[1].length(),
-            );
+            return crate::eval::length_over_spans(&spans, |u| {
+                strip.centres.derivatives_at(strip.net.u_knots().reduce(u), 1)[1].length()
+            });
         }
         let speed = match self.folded() {
             Symmetry::Translation(_) => 1.0,
