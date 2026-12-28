@@ -57,6 +57,7 @@ import type { SketchResult } from "./SketchResult";
 import type { SubdFaces } from "./SubdFaces";
 import type { SurfaceLine } from "./SurfaceLine";
 import type { SurfaceOrigin } from "./SurfaceOrigin";
+import type { SweepOrientation } from "./SweepOrientation";
 import type { ThickenSide } from "./ThickenSide";
 import type { ThinWallSpec } from "./ThinWallSpec";
 import type { Thread } from "./Thread";
@@ -189,7 +190,12 @@ result: ProfileResult,
  * direction of their own (no plane, no helix): the binormal of their frame is that direction made
  * perpendicular to the tangent. None for the frame that does not turn about the path there.
  */
-direction: AxisChoice | null, } | { "type": "loft", 
+direction: AxisChoice | null, 
+/**
+ * Whether the profile turns with the path. One that keeps its direction takes no twist and no direction: both
+ * are dropped. A file without it holds a profile that turns with the path.
+ */
+orientation: SweepOrientation, } | { "type": "loft", 
 /**
  * The profile, grouped into sections: per planar face one, per sketch its regions, which form one profile, and
  * for a surface a section per chain the chosen curves of a sketch form at the points they share and per chain

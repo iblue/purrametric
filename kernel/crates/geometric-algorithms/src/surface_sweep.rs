@@ -17,7 +17,7 @@ use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
 use crate::{CoincidentRegion, GeometricAlgorithmsCurve, SearchRegion};
 
 /// The family of the common motion for a pair of sweep surfaces; empty for every other pair, and for two sweep surfaces
-/// of different motions, which are traced.
+/// of different motions or of one that does not turn its profile, which are traced.
 ///
 /// # Errors
 /// [`Unclosed::Failed`] if the intersection of the cross sections fails.
@@ -30,7 +30,8 @@ pub(crate) fn common_motion(
     let (Surface::Sweep(x), Surface::Sweep(y)) = (a, b) else {
         return Ok(None);
     };
-    if !x.motion().moves_as(y.motion()) {
+    // Profiles that are not turned may pass one place at different stations: the sheets of two curves off each other.
+    if !x.motion().follows() || !x.motion().moves_as(y.motion()) {
         return Ok(None);
     }
     let (ua, ub) = (region.uv_a, region.uv_b);

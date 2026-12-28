@@ -11,8 +11,8 @@ use crate::test_support::{
     reflection,
 };
 use crate::{
-    Curve, CurveEval, DomainLimit, Frame, KnotVector, MAX_DERIVATIVE_ORDER, NurbsError, NurbsSurface, ParameterAxis,
-    Plane, RegularRange, Singularity, SingularityKind, Surface, SurfaceEval, SurfaceSide,
+    Curve, CurveEval, DomainLimit, Frame, KnotVector, MAX_DERIVATIVE_ORDER, NurbsCurve, NurbsError, NurbsSurface,
+    ParameterAxis, Plane, RegularRange, Singularity, SingularityKind, Surface, SurfaceEval, SurfaceSide,
 };
 
 /// A clamped knot vector of `degree` over [0, 1] with the inner knots `inner`.
@@ -1837,4 +1837,44 @@ fn a_seam_of_the_same_points_with_other_weights_is_still_two_rows() {
     assert!(band(1.0).closes(ParameterAxis::U));
     // The weight 2 at one end of the seam moves the points between its ends.
     assert!(!band(2.0).closes(ParameterAxis::U));
+}
+
+#[test]
+fn a_translational_surface_is_the_sum_of_its_curves_over_the_part_asked_for() {
+    let profile_points = vec![
+        Vec3::ZERO,
+        Vec3::new(1.0, 0.5, 0.0),
+        Vec3::new(2.0, -0.5, 0.0),
+        Vec3::new(3.0, 0.0, 0.0),
+        Vec3::new(4.0, 1.0, 0.0),
+    ];
+    let path_points = vec![
+        Vec3::new(5.0, 0.0, 1.0),
+        Vec3::new(5.0, 0.0, 2.0),
+        Vec3::new(5.5, 1.0, 3.0),
+        Vec3::new(6.0, 1.0, 5.0),
+        Vec3::new(6.0, 0.5, 6.0),
+    ];
+    for (a, b) in [
+        (Vec::new(), Vec::new()),
+        (vec![1.0, 0.7, 1.2, 1.0, 0.9], Vec::new()),
+        (vec![1.0, 0.7, 1.2, 1.0, 0.9], vec![1.0, 2.0, 0.6, 1.0, 1.0]),
+    ] {
+        let rational = !a.is_empty() || !b.is_empty();
+        let profile = NurbsCurve::new(clamped(3, &[0.4]), profile_points.clone(), a).expect("regular");
+        let path = NurbsCurve::new(clamped(3, &[0.6]), path_points.clone(), b).expect("regular");
+        let region = Box2::new(Vec2::new(0.0, 0.2), Vec2::new(1.0, 0.9));
+        let s = NurbsSurface::translational(&profile, &path, 0.2, region).expect("the tangents cross");
+        assert_eq!(!s.weights().is_empty(), rational);
+        // Whole in u, cut to the part in v, which keeps the one inner knot.
+        assert_eq!(s.points().len(), 25);
+        for (u, v) in [(0.0, 0.2), (0.3, 0.5), (0.8, 0.9), (1.0, 0.6)] {
+            let sum = profile.eval(u) + path.eval(v) - path.eval(0.2);
+            assert!(s.eval(u, v).dist(sum) < 1e-13, "at ({u}, {v})");
+        }
+    }
+    // A path whose tangent runs along that of the profile gives no regular surface.
+    let profile = NurbsCurve::new(clamped(3, &[0.4]), profile_points.clone(), Vec::new()).expect("regular");
+    let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    assert!(NurbsSurface::translational(&profile, &profile, 0.0, region).is_none());
 }

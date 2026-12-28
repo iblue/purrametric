@@ -31,8 +31,8 @@ use pm_features::{
     ProjectCurveFeature, ProjectionSense as KernelSense, RevolveExtent as KernelRevolveExtent, RevolveFeature,
     RibFeature, Seed as KernelSeed, SizeKind, SketchMotion as KernelSketchMotion, SketchPlacement,
     SketchResult as KernelSketchResult, SplitAlong, SplitLineFeature, SurfaceLine as KernelSurfaceLine, SweepFeature,
-    ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    SweepOrientation as KernelSweepOrientation, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall,
+    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TransformPlacement as KernelTransformPlacement, TransformSketchFeature, Transition as KernelTransition,
     TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UnknitFeature, UpTo as KernelUpTo,
@@ -59,9 +59,9 @@ use pm_protocol::feature::{
     MoveFrame, OfTwo, Overflow, ParameterValue, PiecePick, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
     PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
     RebuildMethod, RevolveExtent, Seed, SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceLine,
-    SurfaceOrigin, SurfaceParameter, ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation, TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
-    Vary,
+    SurfaceOrigin, SurfaceParameter, SweepOrientation, ThickenSide, ThinWallSpec, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
+    VariedNumber, Vary,
 };
 use pm_sketch::SurfacePlace;
 use pm_subd::SubdFaces;
@@ -393,6 +393,10 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             twist: f.twist(),
             result: result_view(f.result(), to),
             direction: f.direction().map(|d| axis_view(d, to)),
+            orientation: match f.orientation() {
+                KernelSweepOrientation::FollowsPath => SweepOrientation::FollowsPath,
+                KernelSweepOrientation::Kept => SweepOrientation::Kept,
+            },
         },
         Feature::Loft(f) => FeatureSpec::Loft {
             profile: f.profile().iter().map(|r| to.reference(r)).collect(),
@@ -2399,12 +2403,19 @@ pub(crate) fn feature_of<O: ReadObjects>(
             twist,
             result,
             direction,
+            orientation,
         } => {
             let profile = references(profile, "a sweep sweeps at least one region or curve", read)?;
             let result = kernel_result(result, read)?;
             let path = references(path, "a sweep follows a path of at least one entity", read)?;
             let direction = direction.as_ref().map(|d| kernel_axis(d, read)).transpose()?;
-            let feature = SweepFeature::new(name, profile, path, *twist, result).with_direction(direction);
+            let orientation = match orientation {
+                SweepOrientation::FollowsPath => KernelSweepOrientation::FollowsPath,
+                SweepOrientation::Kept => KernelSweepOrientation::Kept,
+            };
+            let feature = SweepFeature::new(name, profile, path, *twist, result)
+                .with_direction(direction)
+                .with_orientation(orientation);
             Ok(Feature::Sweep(feature))
         }
         FeatureSpec::Loft {

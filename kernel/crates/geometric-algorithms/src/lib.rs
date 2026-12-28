@@ -304,8 +304,10 @@ pub trait GeometricAlgorithmsCurve {
     /// its direction ([`pm_geometry::SweepMotion::lies_across`]) where the curve is a circle in the normal plane with its
     /// centre on the spine within `tol`; for a line carried without twist, a plane along a straight spine (unless the
     /// line runs along it) and, along such a circular spine, the cylinder or the cone its turn about the axis of the
-    /// circle gives where the line lies in a plane through that axis on one side of it; otherwise a sweep surface. See
-    /// [`SweptAlong`].
+    /// circle gives where the line lies in a plane through that axis on one side of it; by a motion that does not turn
+    /// the curve ([`pm_geometry::SweepMotion::translating`]) the extrusion of the curve along a straight spine or of
+    /// the spine along a straight curve, and the NURBS surface of two NURBS curves
+    /// ([`pm_geometry::NurbsSurface::translational`]); otherwise a sweep surface. See [`SweptAlong`].
     ///
     /// # Parameters
     /// - `t0`: the start of the range of the curve, in whose middle the orientation is read.

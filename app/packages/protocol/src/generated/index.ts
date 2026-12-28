@@ -379,6 +379,7 @@ export * from './SurfaceOrigin';
 export * from './SurfaceParameter';
 export * from './SurfaceSketchView';
 export * from './SurroundingObjectView';
+export * from './SweepOrientation';
 export * from './TestFailure';
 export * from './TestOutcome';
 export * from './ThickenSide';
