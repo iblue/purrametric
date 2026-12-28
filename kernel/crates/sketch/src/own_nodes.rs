@@ -7,11 +7,14 @@
 //! along: over each span the spline stays as fast as it was ([`pm_geometry::moved_nodes`]). A spline whose points stay
 //! keeps its nodes to the last digit, and so its curve.
 
+use std::sync::Arc;
+
 use pm_geometry::moved_nodes;
 use pm_numerics::{Vec3, equal_exact};
 
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::id::{EntityId, SketchPointId};
+use crate::moving_curve::MovingCurve;
 use crate::sketch::Sketch;
 
 /// The curve of `geometry` with its points where they lie `at`, the nodes of its own gone along with them.
@@ -87,6 +90,18 @@ impl Sketch {
     pub(crate) fn carry_nodes_of(&mut self, id: EntityId, solved: &Sketch, edited: &Sketch) {
         if let Some(nodes) = self.carried_nodes(id, solved, edited) {
             self.set_nodes(id, nodes);
+        }
+    }
+
+    /// The curve of the entity `id` by its points, with the own nodes it has in `laid` ([`Sketch::path_with_nodes`]).
+    ///
+    /// # Preconditions
+    /// As [`Sketch::path_with_nodes`].
+    pub(crate) fn moving_curve(&self, id: EntityId, laid: &Sketch) -> MovingCurve<SketchPointId> {
+        let (geometry, laid) = self.path_with_nodes(id, laid);
+        MovingCurve {
+            geometry,
+            laid: laid.map(Arc::new),
         }
     }
 
