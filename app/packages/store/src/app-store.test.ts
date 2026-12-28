@@ -1644,6 +1644,18 @@ describe('createApp', () => {
     expect(app.store.getState().selection).toEqual([PLATE]);
   });
 
+  it('selects nothing when a 3D sketch is closed, whose curves may be a path, though it encloses a region', async () => {
+    const { app } = await started();
+    app.actions.beginFeature({ type: 'spatialSketch' }, null, false);
+    await app.actions.commitFeature();
+    expect(app.store.getState().mode.kind).toBe('sketch');
+    await app.actions.finishSketch();
+    const { mode, selection, views } = app.store.getState();
+    expect(mode.kind).toBe('model');
+    expect(views.Main.sketches.flatMap(({ regions }) => regions.map(({ name }) => name))).toContain(PLATE);
+    expect(selection).toEqual([]);
+  });
+
   it('selects nothing when the sketch is cancelled', async () => {
     const { app } = await started();
     await openNewSketch(app);

@@ -60,6 +60,8 @@ The kernel sends this with the region (`RegionView::starts_reversed`). The Extru
 | Rib | takes curves only, no regions, and keeps `Parameter.ProfileInSpace` |
 | wall of curves of a 3D sketch without a region | keeps `Parameter.ProfileInSpace` |
 
+Closing a sketch selects its regions for the next feature; closing a 3D sketch selects nothing. Its curves may be a path as well as a profile, and a flat path that crosses itself encloses a region that nobody drew as one: preselected, that region would join the profile of a sweep along the path. The user picks the regions in the view, or the sketch in the tree, which stands for them.
+
 A feature whose region is gone because its contour left the plane fails with `Reference.NotFlat` and the distance; if an entity of the contour is gone or the contour is open, the reference is lost as in a planar sketch.
 
 ## Costs
