@@ -328,9 +328,9 @@ fn a_chosen_net_wins_over_the_light_net_the_fill_takes_by_itself() {
         [0, 1].iter().all(|&axis| light.degree[axis] + light.spans[axis] <= 13),
         "{light:?}"
     );
-    // Finer than any light net along U, and of a degree none has along V.
+    // Finer than any light net along U, and of spans none has along V.
     let chosen = NetSpace {
-        degree: [5, 2],
+        degree: [5, 3],
         spans: [12, 3],
     };
     let fill = world
