@@ -1,0 +1,105 @@
+{
+  "test": "bugs/a-loft-added-on-a-face-whose-front-runs-out-of-the-wall-without-curvature",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 3 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 20,
+      "vertices": 13,
+      "genus": 0,
+      "volume": 532086.1317147786,
+      "area": 43701.54028782398,
+      "centroid": [
+        47.33617945964353,
+        7.220973829055284,
+        27.702982603060192
+      ],
+      "min": [
+        -17.440752947639684,
+        -56.77179724096456,
+        -0.00001
+      ],
+      "max": [
+        113.00648680520716,
+        41.40864381002724,
+        62.00001000000001
+      ],
+      "faceNames": [
+        "Extrude 3 · Side(Sketch 1 / ControlPointSpline 1)",
+        "Extrude 3 · Side(Sketch 1 / Line 7)",
+        "Extrude 3 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›)",
+        "Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 6 Left, Sketch 5 / Line 7 Left, Sketch 5 / Line 8 Left, Sketch 5 / Line 9 Left, Sketch 5 / ControlPointSpline 1 Left)›)",
+        "Loft 1 · Side(Sketch 5 / ControlPointSpline 1, Edge(Extrude 3 · Side(Sketch 1 / ControlPointSpline 1), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›)))",
+        "Loft 1 · Side(Sketch 5 / Line 6, Edge(Extrude 3 · Side(Sketch 1 / Line 7), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›)))",
+        "Merged(Extrude 3 · Side(Sketch 1 / Line 1), Loft 1 · Side(Sketch 5 / Line 8, Edge(Extrude 3 · Side(Sketch 1 / Line 1), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›))))",
+        "Merged(Extrude 3 · Side(Sketch 1 / Line 2), Loft 1 · Side(Sketch 5 / Line 7, Edge(Extrude 3 · Side(Sketch 1 / Line 2), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›))))",
+        "Merged(Extrude 3 · Side(Sketch 1 / Line 5), Loft 1 · Side(Sketch 5 / Line 9, Edge(Extrude 3 · Side(Sketch 1 / Line 5), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 1423,
+        "NewtonSolves": 141,
+        "NewtonSteps": 152,
+        "Projections": 153
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "BandParts": 34,
+        "CurveEvaluations": 5666,
+        "CurveSurfaceIntersections": 26,
+        "NewtonSolves": 281,
+        "NewtonSteps": 426,
+        "Projections": 233,
+        "QuadratureIntervals": 18,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 4170
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 800,
+        "LeafCopies": 3,
+        "NewtonSolves": 106,
+        "NewtonSteps": 98,
+        "Projections": 148
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "BandParts": 119,
+        "CandidatePairs": 201,
+        "Classifications": 45,
+        "CurveEvaluations": 20654,
+        "CurveSurfaceIntersections": 96,
+        "FaceIntersections": 15,
+        "LeafCopies": 21,
+        "NewtonSolves": 1215,
+        "NewtonSteps": 1439,
+        "NotConverged": 3,
+        "Projections": 861,
+        "QuadratureIntervals": 84,
+        "RootSteps": 93,
+        "SubdivisionPairs": 54,
+        "SurfaceEvaluations": 16717,
+        "SurfaceIntersections": 15
+      }
+    }
+  ]
+}

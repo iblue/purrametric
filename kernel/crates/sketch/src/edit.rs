@@ -847,7 +847,7 @@ impl Sketch {
     }
 
     /// Extends a line, an arc or an open spline at `end` up to its nearest intersection with `target`; the new end gets
-    /// `PointOnCurve` on `target` where the target takes that constraint: on a spline, which takes none, it is free.
+    /// `PointOnCurve` on `target`, unless the target moves with the entity ([`Sketch::moves_with_extent`]).
     /// A line and an arc go on along their line and their circle, and their end point moves; a spline keeps its shape
     /// and goes on from its old end, straight from a natural one and with its curvature fading out from any other, to a
     /// new end point.
@@ -2073,8 +2073,7 @@ impl Sketch {
             EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
             _ => wrong(e),
         };
-        // Every curve the solver holds a point on, ellipses, conics and fixed curves among them; a spline is none of
-        // them.
+        // Every curve; a text has many, and a plane is none.
         let any_curve = |e: EntityId| match kind(e) {
             EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)
@@ -2082,12 +2081,10 @@ impl Sketch {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::Conic(_)
-            | EntityGeometry::FixedCurve(_) => Ok(()),
-            EntityGeometry::Point(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
-            | EntityGeometry::Text(_)
-            | EntityGeometry::FixedPlane(_) => wrong(e),
+            | EntityGeometry::FixedCurve(_) => Ok(()),
+            EntityGeometry::Point(_) | EntityGeometry::Text(_) | EntityGeometry::FixedPlane(_) => wrong(e),
         };
         let arc = |e: EntityId| match kind(e) {
             EntityGeometry::Arc(_) => Ok(()),
