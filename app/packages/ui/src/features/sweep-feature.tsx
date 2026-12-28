@@ -1,14 +1,15 @@
 // The sweep feature: the profile of a sketch swept along a path of sketch curves, edges and construction curves,
 // which begins in the plane of the profile, the angle by which the profile twists about the path on the way (a field
-// and a mark to drag in the 3D view), the direction that orients the profile along curves of the path in space, and
-// what it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected
-// with bodies of a scope), or sheets from the contours of regions and curves.
-import type { FeatureParameter, NameId, Revived } from '@purrametric/protocol';
+// and a mark to drag in the 3D view), the direction that orients the profile along curves of the path in space, or
+// instead of both that the profile keeps its direction, and what it builds: solids from regions, with what happens to
+// them (a new body, added to, removed from or intersected with bodies of a scope), or sheets from the contours of
+// regions and curves.
+import type { FeatureParameter, NameId, Revived, SweepOrientation } from '@purrametric/protocol';
 import { inputView, type AppState, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { useUiContext } from '../context';
-import { MeasureField, Section, SelectionBox } from './fields';
+import { ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox } from './fields';
 import {
   type FeatureMeasures,
   type FeatureModule,
@@ -56,6 +57,25 @@ export function isPathCurve(state: AppState, name: NameId): boolean {
   );
 }
 
+/** How the profile can move along the path, the kernel's default first. */
+const ORIENTATIONS: readonly ChoiceOption<SweepOrientation>[] = [
+  { value: 'followsPath', label: 'sweep.orientation.followsPath' },
+  { value: 'kept', label: 'sweep.orientation.kept' },
+];
+
+/**
+ * The sweep `spec` with the profile moved as `orientation` says. A profile that keeps its direction has no twist and no
+ * direction for its frames: the sweep drops both, as the kernel does.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withOrientation(spec: SweepSpec, orientation: SweepOrientation): SweepSpec {
+  return orientation === 'kept'
+    ? { ...spec, orientation, twist: DEFAULT_SWEEP_TWIST, direction: null }
+    : { ...spec, orientation };
+}
+
 /** The twist of a new sweep in radians: none, the profile keeps its turn about the path. */
 export const DEFAULT_SWEEP_TWIST = 0;
 
@@ -69,7 +89,7 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
   value(spec, parameter) {
     switch (parameter.type) {
       case 'twist':
-        return spec.twist;
+        return spec.orientation === 'followsPath' ? spec.twist : null;
       case 'extent':
       case 'first':
       case 'second':
@@ -168,8 +188,9 @@ function complete(spec: SweepSpec): boolean {
 
 /**
  * The parameters of a new sweep that builds `kind`: the selected curves that can be part of a path (see
- * `isPathCurve`) as the path, what else the selection holds for its profile (see `selectedProfile`), no twist, no
- * direction, and sheets, or solids added to every body of the part, or a new body if it has none (see `newResult`).
+ * `isPathCurve`) as the path, what else the selection holds for its profile (see `selectedProfile`), the profile turning
+ * with the path, no twist, no direction, and sheets, or solids added to every body of the part, or a new body if it has
+ * none (see `newResult`).
  *
  * # Preconditions
  * None.
@@ -187,6 +208,7 @@ export function newSweep(state: AppState, kind: ResultKind): SweepSpec {
     twist: DEFAULT_SWEEP_TWIST,
     result: newResult(state, kind),
     direction: null,
+    orientation: 'followsPath',
   };
 }
 
@@ -202,15 +224,26 @@ function SweepPage({ spec, awaiting, failure, change }: FeaturePageProps<'sweep'
       />
       <Section title="sweep.path" icon="sweep">
         <SelectionBox field={PATH} spec={spec} change={change} />
-        <MeasureField
-          label="sweep.twist"
-          number={{ type: 'twist' }}
-          unit="angle"
-          range="any"
-          value={spec.twist}
-          change={(twist) => change({ ...spec, twist })}
+        <ChoiceField
+          label="sweep.orientation"
+          value={spec.orientation}
+          options={ORIENTATIONS}
+          change={(orientation) => change(withOrientation(spec, orientation))}
+          stacked
         />
-        <SelectionBox field={DIRECTION} spec={spec} change={change} />
+        {spec.orientation === 'followsPath' && (
+          <>
+            <MeasureField
+              label="sweep.twist"
+              number={{ type: 'twist' }}
+              unit="angle"
+              range="any"
+              value={spec.twist}
+              change={(twist) => change({ ...spec, twist })}
+            />
+            <SelectionBox field={DIRECTION} spec={spec} change={change} />
+          </>
+        )}
       </Section>
       <ThinSection {...props} failure={failure} />
       <OperationSection {...props} scope={SCOPE} />
@@ -218,9 +251,13 @@ function SweepPage({ spec, awaiting, failure, change }: FeaturePageProps<'sweep'
   );
 }
 
-/** The numbers of a sweep: its twist, and the thicknesses of a wall (see `resultNumbers`). */
+/**
+ * The numbers of a sweep: its twist where the profile turns with the path, and the thicknesses of a wall (see
+ * `resultNumbers`).
+ */
 function sweepNumbers(spec: SweepSpec): readonly Revived<FeatureParameter>[] {
-  return [{ type: 'twist' }, ...resultNumbers(spec.result)];
+  const twist: readonly Revived<FeatureParameter>[] = spec.orientation === 'followsPath' ? [{ type: 'twist' }] : [];
+  return [...twist, ...resultNumbers(spec.result)];
 }
 
 /** The sweep feature in the registry. */
@@ -229,7 +266,12 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   icon: 'sweep',
   label: 'token.Sweep',
   numbers: sweepNumbers,
-  fields: (spec) => [PROFILE[spec.result.type], PATH, DIRECTION, SCOPE],
+  fields: (spec) => [
+    PROFILE[spec.result.type],
+    PATH,
+    ...(spec.orientation === 'followsPath' ? [DIRECTION] : []),
+    SCOPE,
+  ],
   previewable: complete,
   previewModes: true,
   kernelDecides: false,

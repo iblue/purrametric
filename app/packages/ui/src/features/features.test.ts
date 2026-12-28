@@ -110,7 +110,7 @@ import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolv
 import { canStandOn, chosenPlane, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
 import { newSketch } from './sketch-feature';
-import { DEFAULT_SWEEP_TWIST, isPathCurve, newSweep } from './sweep-feature';
+import { DEFAULT_SWEEP_TWIST, isPathCurve, newSweep, SWEEP_FEATURE, withOrientation } from './sweep-feature';
 import {
   newOperation,
   operationComplete,
@@ -1052,7 +1052,24 @@ describe('newSweep', () => {
       twist: DEFAULT_SWEEP_TWIST,
       result: { type: 'solid', operation: { type: 'add', scope: [9] } },
       direction: null,
+      orientation: 'followsPath',
     });
+  });
+
+  it('loses its twist and its direction with a profile that keeps its direction, and shows neither', () => {
+    const turning: SpecOf<'sweep'> = {
+      ...newSweep(stateWithFaces([8, 6]), 'solid'),
+      twist: 1,
+      direction: { type: 'base', axis: 'Z' },
+    };
+    const kept = withOrientation(turning, 'kept');
+    expect(kept).toEqual({ ...turning, orientation: 'kept', twist: DEFAULT_SWEEP_TWIST, direction: null });
+    expect(SWEEP_FEATURE.numbers(turning)).toEqual([{ type: 'twist' }]);
+    expect(SWEEP_FEATURE.numbers(kept)).toEqual([]);
+    const [ofTurning, ofKept] = [turning, kept].map((spec) => SWEEP_FEATURE.fields(spec).map(({ id }) => id));
+    expect(ofTurning).toContain('direction');
+    expect(ofKept).not.toContain('direction');
+    expect(withOrientation(kept, 'followsPath')).toEqual({ ...kept, orientation: 'followsPath' });
   });
 
   it('keeps preselected edges in the profile of a surface sweep', () => {
@@ -1650,6 +1667,7 @@ describe('SPEC_NAMES', () => {
       twist: 0.5,
       result: { type: 'solid', operation: { type: 'newBody' } },
       direction: { type: 'on', reference: 6 },
+      orientation: 'followsPath',
     } as const;
     expect(SPEC_NAMES.names(sweep)).toEqual([1, 4, 5, 6]);
     expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({

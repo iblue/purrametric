@@ -29,7 +29,7 @@ pub(super) fn edge(curve: Curve, t0: f64, t1: f64) -> MeowEdge {
         curve,
         t0,
         t1,
-        beside: None,
+        kind: MeowEdgeKind::Chosen { beside: None },
     }
 }
 
@@ -272,18 +272,20 @@ const SECTION: f64 = 10.0;
 fn turned_patch(major: f64, turn: f64, (v0, v1): (f64, f64), continuity: Continuity) -> (MeowSource, Vec<FillEdge>) {
     let frame = || Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
     let held = |curve: Circle, (t0, t1): (f64, f64), pcurve: Line2, along: bool| MeowEdge {
-        beside: Some(MeowBeside {
-            face: 0,
-            surface: if major > 0.0 {
-                Surface::Torus(Torus::new(frame(), major, SECTION))
-            } else {
-                Surface::Sphere(Sphere::new(frame(), SECTION))
-            },
-            outward: true,
-            pcurve: PCurve::Line2(pcurve),
-            along,
-            tol: LINEAR_RESOLUTION,
-        }),
+        kind: MeowEdgeKind::Chosen {
+            beside: Some(MeowBeside {
+                face: 0,
+                surface: if major > 0.0 {
+                    Surface::Torus(Torus::new(frame(), major, SECTION))
+                } else {
+                    Surface::Sphere(Sphere::new(frame(), SECTION))
+                },
+                outward: true,
+                pcurve: PCurve::Line2(pcurve),
+                along,
+                tol: LINEAR_RESOLUTION,
+            }),
+        },
         ..edge(Curve::Circle(curve), t0, t1)
     };
     let parallel = |v: f64, along: bool| {
@@ -583,14 +585,16 @@ fn round_between_tubes(continuity: Continuity) -> (MeowSource, Vec<FillEdge>, Ve
         let from = Vec3::new(0.0, axis + radius * cos(angle), radius * sin(angle));
         let frame = Frame::new(Vec3::Y * axis, Vec3::X, Vec3::Y).expect("a frame");
         MeowEdge {
-            beside: Some(MeowBeside {
-                face,
-                surface: Surface::Cylinder(Cylinder::new(frame, radius)),
-                outward: true,
-                pcurve: PCurve::Line2(Line2::new(v2(angle, 0.0), v2(0.0, 1.0))),
-                along: face == 1,
-                tol: LINEAR_RESOLUTION,
-            }),
+            kind: MeowEdgeKind::Chosen {
+                beside: Some(MeowBeside {
+                    face,
+                    surface: Surface::Cylinder(Cylinder::new(frame, radius)),
+                    outward: true,
+                    pcurve: PCurve::Line2(Line2::new(v2(angle, 0.0), v2(0.0, 1.0))),
+                    along: face == 1,
+                    tol: LINEAR_RESOLUTION,
+                }),
+            },
             ..segment(from, from + Vec3::X * length)
         }
     };
@@ -631,14 +635,16 @@ fn held_at_a_short_end(length: f64, continuity: Continuity) -> (MeowSource, Vec<
     };
     let face = NurbsSurface::new(knots(3), knots(1), points, Vec::new()).expect("a ruled face");
     let held = MeowEdge {
-        beside: Some(MeowBeside {
-            face: 0,
-            surface: Surface::Nurbs(Arc::new(face)),
-            outward: true,
-            pcurve: PCurve::Line2(Line2::new(v2(0.0, 0.0), v2(1.0, 0.0))),
-            along: true,
-            tol: LINEAR_RESOLUTION,
-        }),
+        kind: MeowEdgeKind::Chosen {
+            beside: Some(MeowBeside {
+                face: 0,
+                surface: Surface::Nurbs(Arc::new(face)),
+                outward: true,
+                pcurve: PCurve::Line2(Line2::new(v2(0.0, 0.0), v2(1.0, 0.0))),
+                along: true,
+                tol: LINEAR_RESOLUTION,
+            }),
+        },
         ..cubic(end)
     };
     let (far, across) = (Vec3::X * length, Vec3::Y * width);
@@ -1015,14 +1021,16 @@ fn a_fill_asked_to_leave_two_planes_from_behind_is_refused_as_a_continuity_it_ca
     // it would turn over at each.
     let length = 40.0;
     let rail = |from: Vec3, normal: Vec3, face: usize| MeowEdge {
-        beside: Some(MeowBeside {
-            face,
-            surface: Surface::Plane(Plane::new(Frame::new(from, normal, Vec3::X).expect("a frame"))),
-            outward: true,
-            pcurve: PCurve::Line2(Line2::new(v2(0.0, 0.0), v2(1.0, 0.0))),
-            along: face == 1,
-            tol: LINEAR_RESOLUTION,
-        }),
+        kind: MeowEdgeKind::Chosen {
+            beside: Some(MeowBeside {
+                face,
+                surface: Surface::Plane(Plane::new(Frame::new(from, normal, Vec3::X).expect("a frame"))),
+                outward: true,
+                pcurve: PCurve::Line2(Line2::new(v2(0.0, 0.0), v2(1.0, 0.0))),
+                along: face == 1,
+                tol: LINEAR_RESOLUTION,
+            }),
+        },
         ..segment(from, from + Vec3::X * length)
     };
     let end = |x: f64| arc(Vec3::X * x, 10.0, 0.0, FRAC_PI_2);

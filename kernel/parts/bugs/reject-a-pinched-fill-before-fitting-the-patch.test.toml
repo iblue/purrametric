@@ -2,7 +2,7 @@ description = "The open chain ends against the interior of a curved Edge. Closin
 
 [fails]
 feature = "MeowNurbs 3"
-error = "Operation.Meow.NoDomain"
+error = "Operation.Meow.OverGap.Operation.Meow.NoDomain"
 
 [[bodies]]
 name = "Extrude 1 · Body()"

@@ -4,6 +4,7 @@ use pm_geometry::KnotVector;
 use pm_numerics::{Box2, CORRECTOR_TARGET, LINEAR_RESOLUTION, Range, Vec2, Vec3, sqrt};
 
 use super::*;
+use crate::RowsBeyond;
 
 /// The radius of the spring ball.
 const BALL: f64 = 2.0;
@@ -194,26 +195,46 @@ fn a_closed_band_goes_on_at_its_other_end_and_stays_on_its_side_of_the_supports(
         } else {
             [-LENGTH - 0.5, 1.0]
         };
-        let longer = core.extended(window[0], window[1]);
-        let (definition, strip, _) = longer.curvature().expect("a curvature band");
         let (_, before, _) = core.curvature().expect("a curvature band");
         let end = usize::from(sign < 0.0);
-        assert!(strip.closes(end) && !strip.closes(1 - end), "{case}");
-        assert_eq!(strip.closing_row(end), before.closing_row(end), "{case}");
-        let (lo, hi) = strip.net.u_knots().range();
-        assert!([hi, -lo][end] > LENGTH + 0.4, "{case}: reaches from {lo} to {hi}");
-        for u in [0.0, 0.01, 0.5, 5.0].map(|u| u * sign) {
-            for v in [-1.0, 0.0, 1.0] {
-                let gap = strip.net.eval(u, v).dist(before.net.eval(u, v));
-                assert!(gap < pm_numerics::FIT_ACCURACY, "{case} at {u}, {v}: moved by {gap}");
+        let owing = core.extended(window[0], window[1], RowsBeyond::Owed);
+        let (_, owes, _) = owing.curvature().expect("a curvature band");
+        let (lo, hi) = owes.net.u_knots().range();
+        let whole = Range::new(lo, hi);
+        // Only what the band went on by owes a proof, not the row that closes it, and a Face up to the point has it.
+        let beyond = if sign > 0.0 {
+            Range::new(LENGTH, hi)
+        } else {
+            Range::new(lo, -LENGTH)
+        };
+        let owed = owes.unproven_rows(whole);
+        assert!(
+            owed.len() == 1 && owed[0][0] >= beyond.lo() && *owed[0].last().unwrap() <= beyond.hi(),
+            "{case}: {owed:?} beside {beyond:?}"
+        );
+        let proven = owing
+            .proven_over(whole, whole)
+            .unwrap_or_else(|why| panic!("{case}: {why:?}"));
+        let at_once = core.extended(window[0], window[1], RowsBeyond::Proven);
+        for longer in [owing.clone(), proven, at_once] {
+            let (definition, strip, _) = longer.curvature().expect("a curvature band");
+            assert!(strip.closes(end) && !strip.closes(1 - end), "{case}");
+            assert_eq!(strip.closing_row(end), before.closing_row(end), "{case}");
+            let (lo, hi) = strip.net.u_knots().range();
+            assert!([hi, -lo][end] > LENGTH + 0.4, "{case}: reaches from {lo} to {hi}");
+            for u in [0.0, 0.01, 0.5, 5.0].map(|u| u * sign) {
+                for v in [-1.0, 0.0, 1.0] {
+                    let gap = strip.net.eval(u, v).dist(before.net.eval(u, v));
+                    assert!(gap < pm_numerics::FIT_ACCURACY, "{case} at {u}, {v}: moved by {gap}");
+                }
             }
-        }
-        let search = Box2::new(Vec2::new(lo.max(-LENGTH), -2.0), Vec2::new(hi.min(LENGTH), 2.0));
-        let kept = Range::new(lo.max(-LENGTH), hi.min(LENGTH));
-        for side in [SupportSide::Left, SupportSide::Right] {
-            let tol = pm_numerics::FIT_ACCURACY;
-            let zone = strip.verified_support_side(definition, side, search, kept, tol, tol);
-            assert!(zone.is_ok(), "{case}: {:?}", zone.err());
+            let search = Box2::new(Vec2::new(lo.max(-LENGTH), -2.0), Vec2::new(hi.min(LENGTH), 2.0));
+            let kept = Range::new(lo.max(-LENGTH), hi.min(LENGTH));
+            for side in [SupportSide::Left, SupportSide::Right] {
+                let tol = pm_numerics::FIT_ACCURACY;
+                let zone = strip.verified_support_side(definition, side, search, kept, tol, tol);
+                assert!(zone.is_ok(), "{case}: {:?}", zone.err());
+            }
         }
     }
 }

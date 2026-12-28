@@ -155,6 +155,7 @@ pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PlanePlace, PointCho
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
 pub use plane_picks::PlanePick;
 pub use pm_geometric_algorithms::Fairing;
+pub use pm_operations::SweepOrientation;
 pub use pm_oriented_geometry::SmoothNeighbours;
 pub use point_feature::{PointDefinition, PointFeature};
 pub use project_curve::{CurveReport, FaceScope, ProjectCurveFeature, ProjectionSense};
@@ -237,6 +238,8 @@ mod hole_tests;
 mod hollow_tests;
 #[cfg(test)]
 mod import_tests;
+#[cfg(test)]
+mod kept_sweep_tests;
 #[cfg(test)]
 mod knit_tests;
 #[cfg(test)]

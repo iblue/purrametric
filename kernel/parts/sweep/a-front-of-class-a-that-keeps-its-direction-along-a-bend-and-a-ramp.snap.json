@@ -1,0 +1,85 @@
+{
+  "test": "sweep/a-front-of-class-a-that-keeps-its-direction-along-a-bend-and-a-ramp",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 13,
+      "edges": 31,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 626066.3406219588,
+      "area": 52374.08384299326,
+      "centroid": [
+        47.403233458306616,
+        14.30373807774618,
+        31.0
+      ],
+      "min": [
+        -17.440752947639687,
+        -56.77179724096456,
+        -0.00001
+      ],
+      "max": [
+        113.00649680520715,
+        80.35168079061248,
+        62.00001
+      ],
+      "faceNames": [
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / ControlPointSpline 1))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / ControlPointSpline 1))",
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / ControlPointSpline 1, Sketch 2 / ControlPointSpline 1)",
+        "Sweep 1 · Side(Sketch 1 / ControlPointSpline 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / ControlPointSpline 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / ControlPointSpline 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 7, Sketch 2 / ControlPointSpline 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 7, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 7, Sketch 2 / Line 2)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 1423,
+        "NewtonSolves": 141,
+        "NewtonSteps": 152,
+        "Projections": 153
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 704,
+        "NewtonSolves": 102,
+        "NewtonSteps": 92,
+        "Projections": 134
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 131,
+        "CurveEvaluations": 7311,
+        "CurveSurfaceIntersections": 47,
+        "Fits": 2,
+        "MatrixRounds": 84,
+        "NewtonSolves": 276,
+        "NewtonSteps": 441,
+        "Projections": 285,
+        "QuadratureIntervals": 22,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 5752
+      }
+    }
+  ]
+}

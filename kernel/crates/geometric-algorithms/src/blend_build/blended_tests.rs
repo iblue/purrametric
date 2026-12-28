@@ -8,6 +8,7 @@ use std::sync::Arc;
 use pm_geometry::*;
 use pm_numerics::*;
 
+use crate::RowsBeyond;
 use crate::prelude::*;
 use pm_geometry::test_support::blend_fixtures::{
     R, box_parts, chamfer, circular, rim_of_a_bore, rim_parts, rod, round_and_hole, section, seeds, support,
@@ -1111,7 +1112,7 @@ fn a_procedural_blend_extends_its_surface_and_a_folded_one_stays() {
         .expect("builds")
     };
     let procedural = blend(false);
-    let extended = procedural.extended(-1.0, 3.0);
+    let extended = procedural.extended(-1.0, 3.0, RowsBeyond::Proven);
     let window = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 1.0));
     assert_eq!(
         procedural.surface.domain(window).limit(SurfaceSide::UMax),
@@ -1123,7 +1124,7 @@ fn a_procedural_blend_extends_its_surface_and_a_folded_one_stays() {
     assert_eq!(extended.surface.eval(0.5, 0.2), procedural.surface.eval(0.5, 0.2));
     let folded = blend(true);
     assert!(folded.symmetry.is_some());
-    assert_eq!(folded.extended(-1.0, 3.0), folded);
+    assert_eq!(folded.extended(-1.0, 3.0, RowsBeyond::Proven), folded);
 }
 
 #[test]
@@ -1185,7 +1186,7 @@ fn the_contact_points_of_the_procedural_blend_match_the_folded_one() {
     }
     // The cross section through a point, the special case of the folded blend against the general one, also
     // beyond the edge (within the range grown by its length, to which the blend surface is extended) and off the ball.
-    let procedural = procedural.extended(-1.0, 2.0);
+    let procedural = procedural.extended(-1.0, 2.0, RowsBeyond::Proven);
     for p in [
         Vec3::new(0.25, 1.0, -0.5),
         Vec3::new(-0.8, 5.0, 3.0),
@@ -1343,7 +1344,7 @@ fn the_tangent_of_a_blended_edge_runs_along_its_continuation_beyond_its_data_and
     // continuation (the general case, the direction of the line at speed 1); the blend along the line folds and
     // reads the line.
     let (data, continued, continuation, line, folded) = blends_along_the_edge_of_a_box();
-    let continued = continued.extended(-5.0, 15.0);
+    let continued = continued.extended(-5.0, 15.0, RowsBeyond::Proven);
     assert!(continued.procedural().is_some(), "a NURBS edge has no symmetry");
     assert_eq!(continued.edge_derivative(&data, 3.0), data.derivative(3.0));
     for u in [-4.0, 12.5] {
@@ -2505,7 +2506,7 @@ fn the_cross_section_through_a_point_beyond_the_data_of_a_blend_surface_ends_wit
         b.section_through(p(12.0), 5.0),
         Err(SectionThroughError::Ends(DomainLimit::EndOfData))
     );
-    let wider = b.extended(-10.0, 30.0);
+    let wider = b.extended(-10.0, 30.0, RowsBeyond::Proven);
     let u = wider
         .section_through(p(12.0), 5.0)
         .expect("a cross section on the extension");
@@ -2535,7 +2536,11 @@ fn the_cross_section_through_a_point_holds_it_in_front_of_its_plane_only() {
     // on the axis lies in every plane, on the line about which they turn, and in front of none.
     let (mantle, top, rim) = rim_parts();
     let negative = NormalSide::Negative;
-    let b = procedural((&mantle, negative), (&top, negative), section(1.0), &rim, (0.0, PI)).extended(-PI, 2.0 * PI);
+    let b = procedural((&mantle, negative), (&top, negative), section(1.0), &rim, (0.0, PI)).extended(
+        -PI,
+        2.0 * PI,
+        RowsBeyond::Proven,
+    );
     let p = Vec3::new(4.0 * cos(0.3), 4.0 * sin(0.3), 2.5);
     let u = b.section_through(p, 0.2).expect("the cross section in front");
     assert!((u - 0.3).abs() < SECTION_THROUGH_U, "{u}");

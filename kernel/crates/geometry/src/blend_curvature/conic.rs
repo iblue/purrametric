@@ -131,7 +131,7 @@ impl CurvatureStrip {
             net: Arc::new(net),
             order: SpringOrder::Normal,
             centres: Arc::new(centres),
-            motion: None,
+            proven: None,
             contacts: Arc::default(),
         })
     }

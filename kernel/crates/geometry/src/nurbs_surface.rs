@@ -798,6 +798,74 @@ impl NurbsSurface {
         NurbsSurface::new(u_knots, v_knots, points, weights)
     }
 
+    /// The translational surface S(u, v) = C(u) + P(v) − P(`at`) of the curves `profile` (C) and `path` (P) over the
+    /// part `region` of their ranges, exact: over the knots of the profile in u and those of the path in v, with the
+    /// control points Cᵢ + Pⱼ − P(`at`) and the weights aᵢ · bⱼ, none where neither curve is rational. For then the sum
+    /// Σ aᵢ·bⱼ·(Cᵢ + Pⱼ)·Nᵢ·Nⱼ over Σ aᵢ·bⱼ·Nᵢ·Nⱼ parts into the two curves. So its control points are as few as those
+    /// of its curves, and its curves of u and of v are the two curves moved.
+    ///
+    /// # Parameters
+    /// - `profile`: the curve C along u.
+    /// - `path`: the curve P along v.
+    /// - `at`: the parameter of the path where the profile lies as given.
+    /// - `region`: the part of the parameter plane the surface is of use over.
+    ///
+    /// # Returns
+    /// The surface; none where a curve winds, i.e. repeats moved, or where the surface is not proven regular over the
+    /// region: a tangent of the profile is parallel to one of the path there, or nearly.
+    ///
+    /// # Preconditions
+    /// Those of [`NurbsSurface::new_over`] on `region`; `at` lies in the domain of the path.
+    ///
+    /// # Cost
+    /// One control point per pair of control points of the curves, and that of [`NurbsSurface::new_over`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, NurbsCurve, NurbsSurface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // Two parabolas, one in y = 0 and one in x = 0: nine control points.
+    /// let profile = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X, Vec3::new(2.0, 0.0, 1.0)]).expect("regular");
+    /// let path = NurbsCurve::bezier(vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 2.0,
+    /// 1.0)]).expect("regular"); let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)); let s =
+    /// NurbsSurface::translational(&profile, &path, 0.0, region).expect("the tangents cross");
+    /// assert_eq!(s.points().len(), 9); let moved = profile.eval(0.3) + path.eval(0.8) - path.eval(0.0);
+    /// assert!(s.eval(0.3, 0.8).dist(moved) < 1e-14);
+    /// ```
+    pub fn translational(profile: &NurbsCurve, path: &NurbsCurve, at: f64, region: Box2) -> Option<NurbsSurface> {
+        let winds = |curve: &NurbsCurve| {
+            compare_exact(
+                curve.winding().length(),
+                0.0,
+                "the winding of a curve as stored: zero where it does not wind",
+            ) != Ordering::Equal
+        };
+        if winds(profile) || winds(path) {
+            return None;
+        }
+        let start = path.eval(at);
+        let (rows, columns) = (profile.points().len() as isize, path.points().len() as isize);
+        let cells = (0..rows).flat_map(|i| (0..columns).map(move |j| (i, j)));
+        let points = cells
+            .clone()
+            .map(|(i, j)| profile.point(i) + (path.point(j) - start))
+            .collect();
+        let weights = if profile.is_rational() || path.is_rational() {
+            cells.map(|(i, j)| profile.weight(i) * path.weight(j)).collect()
+        } else {
+            Vec::new()
+        };
+        NurbsSurface::new_over(
+            Arc::clone(profile.knots()),
+            Arc::clone(path.knots()),
+            points,
+            weights,
+            region,
+        )
+        .ok()
+    }
+
     /// The range of the knots in u and in v: the part of the surface its control points define, without the
     /// extension; one period in a periodic direction. Finite, e.g. for searching the whole surface as a file defines
     /// it.
@@ -1661,6 +1729,34 @@ impl NurbsSurface {
         };
         let (su, sv) = (whole(&au, pu)?, whole(&av, pv)?);
         Some(self.kept_interval(su, sv))
+    }
+
+    /// The hulls of the pieces over `region`, united; unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// The points of the patches of the pieces, for whole pieces only at the first ask ([`NurbsSurface::kept_hull`]).
+    fn hull_box(&self, region: Box2) -> Box3 {
+        let [au, av] = self.axes();
+        let mut b = Box3::empty();
+        let mut unbounded = false;
+        au.pieces(region.min.x, region.max.x, |pu| {
+            av.pieces(region.min.y, region.max.y, |pv| {
+                if !pu.is_bounded() || !pv.is_bounded() {
+                    unbounded = true;
+                    return;
+                }
+                let hull = || Box3::from_points(self.patch(&pu, &pv).hull());
+                b = b.union(&match self.kept_hull(&pu, &pv) {
+                    Some(kept) => *kept.get_or_build(hull),
+                    None => hull(),
+                });
+            });
+        });
+        if unbounded {
+            let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+            return Box3::new(inf * -1.0, inf);
+        }
+        b
     }
 
     /// Where the box of the Bézier points of the pieces `pu` × `pv` is kept: for a pair of whole knot intervals with
@@ -2683,27 +2779,12 @@ impl SurfaceEval for NurbsSurface {
     /// The hulls of the pieces over `region`, united and grown by the linear resolution for the rounding of the
     /// extraction; unbounded where a ray reaches to infinity.
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let [au, av] = self.axes();
-        let mut b = Box3::empty();
-        let mut unbounded = false;
-        au.pieces(region.min.x, region.max.x, |pu| {
-            av.pieces(region.min.y, region.max.y, |pv| {
-                if !pu.is_bounded() || !pv.is_bounded() {
-                    unbounded = true;
-                    return;
-                }
-                let hull = || Box3::from_points(self.patch(&pu, &pv).hull());
-                b = b.union(&match self.kept_hull(&pu, &pv) {
-                    Some(kept) => *kept.get_or_build(hull),
-                    None => hull(),
-                });
-            });
-        });
-        if unbounded {
-            let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
-            return Box3::new(inf * -1.0, inf);
-        }
-        b.expanded(LINEAR_RESOLUTION)
+        self.hull_box(region).expanded(LINEAR_RESOLUTION)
+    }
+
+    /// The hulls of the pieces over `region`, united and grown by the resolution of their largest coordinate.
+    fn tight_box(&self, region: Box2) -> Box3 {
+        self.hull_box(region).grown_by_rounding()
     }
 
     /// The range of the hulls of the pieces over `region` along d, grown like the bounding box; unbounded where a ray

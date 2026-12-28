@@ -944,6 +944,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'des Pfads im Raum, die keine Helix ist, bleibt das Profil zu dieser Richtung ausgerichtet. Ohne sie dreht sich ' +
     'das Profil nicht um eine solche Kurve. Kurven in einer Ebene und Helixen behalten ihre eigene.',
   'sweep.twist': 'Verdrehung',
+  'sweep.orientation': 'Ausrichtung',
+  'sweep.orientation.followsPath': 'Dreht sich mit dem Pfad',
+  'sweep.orientation.kept': 'Behält seine Richtung',
   'loft.sections': 'Querschnitte',
   'loft.sectionsHint':
     'Ebene Flächen oder Skizzenbereiche in der Reihenfolge der Ausformung wählen. Jede Fläche oder Skizze ' +
@@ -2136,6 +2139,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Freeform.NetBound':
     'Die gehaltenen Kanten binden jeden Kontrollpunkt des Netzes von {o0}: Keiner bleibt zum Verschieben. Mehr Abschnitte verwenden oder die Kanten mit einer niedrigeren Stetigkeit halten.',
   'warning.Freeform.EditsReplaced': 'Eintrag {n0} wurde an einem anderen Netz gemacht und wird angenähert angewendet.',
+  'warning.Meow.GapClosedAlongRim':
+    'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung schließt sie dazwischen entlang des Randes.',
+  'warning.Meow.GapClosedByLine':
+    'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Eine gerade Linie schließt sie, und die Füllung folgt dieser Linie. Für eine glatte Füllung müssen sich die beiden Enden treffen.',
+  'warning.Meow.GapClosedByVertex':
+    'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung verbindet die beiden Enden in einem Punkt mit einer Toleranz so breit wie die Lücke.',
   'warning.Rib.PartlyOpen':
     'Neben den Kurven {objects} schließen die Körper nicht jeden Teil der Rippe ab: Die offenen Teile werden ausgelassen.',
   'warning.Sweep.SelfIntersecting':
@@ -2532,6 +2541,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'keine ganze Zahl von Umdrehungen: Das Profil träfe am Anfang nicht auf sich selbst.',
   'error.Operation.Sweep.Reverses':
     'Der Pfad führt das Profil auf die andere Seite seiner Ebene zurück; der Körper würde sich selbst überlagern.',
+  'error.Operation.Sweep.AlongProfile':
+    'Das Profil behält seine Richtung, aber {o0} läuft in der Ebene des Profils entlang oder kehrt durch sie zurück; ' +
+    'dort überstreicht das Profil nichts. Den Pfad so ändern, dass er durchgehend von dieser Ebene wegführt, oder das ' +
+    'Profil mit dem Pfad drehen. Offene Kurven können einem solchen Pfad folgen, wenn er in einer Ebene liegt, die ' +
+    'sie in einer Richtung durchqueren.',
+  'error.Operation.Sweep.ClosedPath':
+    'Der Pfad ist geschlossen. Ein Körper, dessen Profil seine Richtung behält, kann keinem geschlossenen Pfad ' +
+    'folgen: Auf dem Rückweg liefe er durch das, was er auf dem Hinweg überstrichen hat. Den Pfad öffnen oder das ' +
+    'Profil mit dem Pfad drehen.',
   'error.Operation.Sweep.TouchesAxis':
     'Das Profil berührt die Achse zwischen {o0} und {o1}: Die Fläche träfe sich dort in einem einzigen Punkt. ' +
     'Halte das Profil von der Achse fern oder lass es dort enden.',
@@ -2765,6 +2783,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Meow.NotClosed.OnPiece':
     'Die Grenze bleibt offen: {o1} läuft über das Ende von {o0} hinaus. Nur das Stück bis dorthin wählen.',
   'error.Operation.Meow.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
+  'error.Operation.Meow.OverGap':
+    'Die gewählte Grenze ist um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung schließt diese Lücke selbst und scheitert damit: {error} Die beiden Enden müssen sich treffen.',
   'error.Operation.Meow.TooManyChains':
     'Die Stücke bilden mehr als zwei geschlossene Schleifen. Eine Füllung schließt eine Schleife oder den Ring zwischen zweien.',
   'error.Operation.Meow.NoDomain':

@@ -1,0 +1,14 @@
+# By hand 138860.172541 mm³: the section of each round drawn from its definition, the area inside the outline integrated
+# over the height.
+description = "The mouth of a lofted pocket with a curvature-continuous round of 2 on its first Edge and a conic one 1 wide on the next. The cut of both bands turns round in the corner of their contact Curves. Along the contact Curve of the conic band both part with the third power of the way there, so the second order does not tell that the cut ends."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 52
+vertices = 34
+genus = 0
+volume = 138860.1725464612
+area = 20070.11797512154
+centroid = [0.000043853226426499907, -0.0010695637605938582, 12.121317543112383]

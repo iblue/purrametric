@@ -15,12 +15,12 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
     BallCurve, BallSize, BlendSection, Circle, Curve, CurveEval, DomainLimit, EdgeChord, Ellipse, Frame, KnotVector,
-    Law, Line, NurbsCurve, NurbsSurface, PCurveEval, Plane, SupportSide, Surface, SurfaceEval,
+    Law, Line, NurbsCurve, NurbsSurface, PCurveEval, Plane, SupportSide, Surface, SurfaceEval, SurfaceSide,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, Transform, Vec2, Vec3,
-    acos, asin, atan2, cbrt, classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
+    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, Transform, Vec2,
+    Vec3, acos, asin, atan2, cbrt, classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -310,20 +310,77 @@ fn a_convex_edge_of_a_cube_loses_the_corner_of_its_quarter_cylinder() {
     assert_valid_with_volume(&mut world, body, 1000.0 - (1.0 - PI / 4.0) * 4.0 * 10.0);
 }
 
+/// A round of continuous curvature whose ball between the springs grows along the Edge from the radius 1 to 2. Its band
+/// is fitted also between two planes.
+pub(crate) fn growing_curvature_round() -> Arc<BlendSection> {
+    use pm_geometry::Sample;
+    Arc::new(BlendSection::Ball {
+        size: BallSize::Radius(Law::linear(
+            Sample { at: 0.0, value: 1.0 },
+            Sample { at: 1.0, value: 2.0 },
+        )),
+        curve: BallCurve::Curvature { shape: 0.5, g3: false },
+    })
+}
+
+/// A block 10 deep and 10 high whose end wall x = 10 + (10 − z)/2 leans outwards, with its top Edge at y = 0, which
+/// runs along x from 0 to 10 with x as its parameter: a band along the Edge goes on beyond x = 10, up to that wall.
+pub(crate) fn block_with_a_leaning_end(world: &mut World) -> (BodyId, EdgeId) {
+    let p = |x: f64, z: f64| Vec3::new(x, 0.0, z);
+    let outline = polygon(&[p(0.0, 0.0), p(0.0, 10.0), p(10.0, 10.0), p(15.0, 0.0)]);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel");
+    let body = boolean_tests::extruded_along(world, 1, frame, &[outline], Vec3::Y * 10.0);
+    name_all(world);
+    let edge = edge_between(world, body, p(0.0, 10.0), p(10.0, 10.0));
+    let x = [0.0, 10.0].map(|t| world.edge(edge).curve().eval(t).x);
+    assert_eq!([world.edge(edge).t0(), world.edge(edge).t1()], x, "the parameter is x");
+    (body, edge)
+}
+
+#[test]
+fn the_surface_of_a_band_beyond_its_edge_is_the_band_as_far_as_its_data_go() {
+    // The contacts lie as far from the Edge as the ball is large, r = 1 + x/10. The contact on the side y = 0, at
+    // z = 10 − r, meets the leaning wall at x = 10 + r/2, which is x = 10.5/0.95 = 11.0526.
+    let mut world = World::new();
+    let (body, edge) = block_with_a_leaning_end(&mut world);
+    let sets = [(vec![edge], growing_curvature_round())];
+    let result = blend_sections(&mut world, body, &sets, BlendOptions::default()).expect("the blend succeeds");
+    let [band] = result.faces[..] else {
+        panic!("one Face along the Edge")
+    };
+    let band = world.face(band);
+    let end = band.uv_box().max.x;
+    assert!((end - 10.5 / 0.95).abs() < 1e-5, "the Face ends at {end}");
+    let data = band.surface().domain(Box2::unbounded());
+    assert_eq!(data.limit(SurfaceSide::UMax), Some(DomainLimit::EndOfData));
+    assert!(data.range.min.x <= 0.0 && data.range.max.x >= end, "{data:?}");
+    for part in 0..=64 {
+        let x = data.range.min.x + (data.range.max.x - data.range.min.x) * f64::from(part) / 64.0;
+        let r = 1.0 + x / 10.0;
+        let contacts = [Vec3::new(x, r, 10.0), Vec3::new(x, 0.0, 10.0 - r)];
+        for v in [-1.0, 1.0] {
+            let at = band.surface().eval(x, v);
+            let off = contacts.map(|contact| contact.dist(at));
+            assert!(
+                off[0].min(off[1]) <= FIT_ACCURACY,
+                "at {x}, {v}: {at:?} is off by {off:?}"
+            );
+        }
+    }
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
+}
+
 /// The two spring curves of a variable fillet are independently
 /// sampled on the two original planes and the sewn Surface.
 #[test]
 fn the_two_springs_of_a_varying_curvature_band_reach_both_caps() {
-    use pm_geometry::{Continuity, Sample};
+    use pm_geometry::Continuity;
     let mut world = World::new();
     let body = cube(&mut world);
     let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
-    let radius = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
-    let section = Arc::new(BlendSection::Ball {
-        size: BallSize::Radius(radius),
-        curve: BallCurve::Curvature { shape: 0.5, g3: false },
-    });
-    let result = blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default()).unwrap();
+    let sets = [(vec![edge], growing_curvature_round())];
+    let result = blend_sections(&mut world, body, &sets, BlendOptions::default()).unwrap();
     assert_eq!(result.faces.len(), 1);
     let band = world.face(result.faces[0]);
     assert!(matches!(band.surface(), Surface::Nurbs(_)));
@@ -6738,6 +6795,44 @@ fn the_bands_of_an_arc_a_conic_and_a_curvature_continuous_section_close_in_the_p
             );
             assert_valid_with_volume(&mut world, body, volume_before + added);
         }
+    }
+}
+
+#[test]
+fn a_curvature_continuous_round_closes_in_the_point_where_a_post_touches_the_top_it_rolls_on() {
+    // A block 40 long, 30 deep and 20 high, and through it a post of radius 8 whose top line lies on the top of the
+    // block, from 5 before its front to 5 behind its back. The round along the front edge of the top leaves the top
+    // with the third power of the way, the post with the second one: they cut in the two arms of a cusp, whose point is
+    // where the round touches the top line of the post, and each arm ends there. The smaller the round, the further its
+    // arms turn on their last way into that point. What the round takes is an integral of its own over the length of
+    // the edge: the area between the round and the top at x, as far as it lies above the post.
+    const POST: f64 = 8.0;
+    let curve = pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false };
+    for (radius, taken) in [
+        (0.5, 1.256_890_901),
+        (1.0, 4.912_092_860),
+        (1.2, 7.019_715_426),
+        (1.5, 10.855_352_109),
+        (1.8, 15.485_782_493),
+        (2.0, 19.007_129_889),
+        (2.2, 22.871_410_209),
+        (2.5, 29.302_898_439),
+        (3.0, 41.687_839_014),
+    ] {
+        let mut world = World::new();
+        let block = boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0));
+        let axis = Frame::new(Vec3::new(20.0, -5.0, 20.0 - POST), Vec3::Y, Vec3::X).expect("not parallel");
+        let post = boolean_tests::column_on(&mut world, 2, axis, POST, 40.0);
+        let body = world.boolean(block, &[post], BoolOp::Unite).expect("the union").bodies[0];
+        name_all(&mut world);
+        let touch = Vec3::new(20.0, 0.0, 20.0);
+        let halves =
+            [Vec3::new(0.0, 0.0, 20.0), Vec3::new(40.0, 0.0, 20.0)].map(|p| edge_between(&world, body, p, touch));
+        let sets = [(halves.to_vec(), ball_section(radius, curve.clone()))];
+        blend_sections(&mut world, body, &sets, BlendOptions::default())
+            .unwrap_or_else(|error| panic!("a ball of {radius}: {error:?}"));
+        let before = 40.0 * 30.0 * 20.0 + PI * POST * POST * 10.0;
+        assert_valid_with_volume(&mut world, body, before - taken);
     }
 }
 

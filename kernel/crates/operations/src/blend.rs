@@ -122,8 +122,8 @@ use std::sync::Arc;
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::pair_tolerance;
 use pm_face_algorithms::{FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef};
-use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{IntersectionError, RowsBeyond};
 use pm_geometry::{BlendSection, Coincidence, DomainLimit, Surface, SurfaceEval};
 use pm_geometry::{CurveEval, SectionStop, WIDE_KINK};
 use pm_naming::Name;
@@ -261,6 +261,10 @@ pub struct BlendOptions {
     /// Whether the blend notches over the edge of a support narrower than the reach of the ball along the whole piece,
     /// after a kept cliff failed or a transfer over a smooth Edge did not sew. False for the first run.
     pub notch_beyond: bool,
+    /// What the rows of the bands beyond their Edges rest on while the blend is traced and sewn. They owe their proof
+    /// in the first run: those that a Face came to lie on are proven at the end. Where one finds no proof the blend
+    /// runs again with every row proven with its fit.
+    pub rows_beyond: RowsBeyond,
     /// What happens to older rounds in the way of the ball ([`reblend`]).
     pub older_rounds: OlderRounds,
     /// How the blends close where their faces become tangent; empty: as the faces tell ([`TangentEnds::Told`]), and
@@ -386,6 +390,7 @@ impl Default for BlendOptions {
             cliff_edges: Vec::new(),
             no_roll_edges: Vec::new(),
             notch_beyond: false,
+            rows_beyond: RowsBeyond::Owed,
             older_rounds: OlderRounds::RebuildOnFailure,
             tangent_ends: None,
             call: BlendCall::UNKNOWN.number,
@@ -498,6 +503,9 @@ struct Met {
     kept_beyond: Cell<bool>,
     /// A ball transferred over a smooth Edge from the start, where a notch may also close the sheet.
     rolled_beyond: Cell<bool>,
+    /// A row of a band beyond its Edge that found no proof although a Face lies on it ([`Sewn::unproven`]). Taken back
+    /// by [`proving_every_row_where_one_fails`], which runs the rounds again.
+    unproven_row: Cell<bool>,
     /// An end that the faces do not tell, while the blend was to close as they tell ([`TangentRule`]).
     untold_end: Cell<bool>,
 }
@@ -555,6 +563,35 @@ fn notching_beyond_where_kept_fails<T>(
         result => result,
     };
     result.inspect_err(|_| *world = before)
+}
+
+/// Runs `run`, the rounds of a blend, whose bands owe the proof of their rows beyond the Edges until the Faces are
+/// known ([`RowsBeyond::Owed`]): the rows under a Face are proven then ([`stitch::Boundary::sew`]). Where one of them
+/// finds no proof ([`Met::unproven_row`]), runs once more on the input World with every row proven with its fit
+/// ([`RowsBeyond::Proven`]), which `run` is told by true. That run alone counts then, also where the first one went on
+/// without the Face and got through.
+///
+/// # Errors
+/// Those of `run`, of the second one where there is one.
+///
+/// # Cost
+/// A clone of the World, O(1); a second run only after such a row, counted as [`Counter::BlendProofReruns`].
+fn proving_every_row_where_one_fails<T>(
+    world: &mut World,
+    met: &Met,
+    mut run: impl FnMut(&mut World, bool) -> Result<T, BlendError>,
+) -> Result<T, BlendError> {
+    let before = world.clone();
+    let first = run(world, false);
+    if !met.unproven_row.take() {
+        return first;
+    }
+    if let Err(error) = &first {
+        step_failed(world, "blend.unproven-row", error);
+    }
+    Trace::count(Counter::BlendProofReruns, 1);
+    *world = before;
+    run(world, true)
 }
 
 /// The participant carrying a boundary or meeting a piece of the sheet.
@@ -1259,8 +1296,20 @@ fn arranged<N: FnMut(&World, BlendCell) -> Option<Name>>(
     let reverse = (!single && options.order == MixedOrder::MinorityFirst).then(|| !own[0][0].convex);
     let mut on_common_surface = None;
     let build = |world: &mut World, own: Vec<Vec<Chain>>, name: &mut N, common: &mut Option<BTreeSet<usize>>| {
-        let rounds = Round::of_call(own, options).into_iter().chain(after.iter().cloned());
-        run_rounds(world, body, specs, rounds.collect(), input, name, common, met)
+        let rounds: Vec<Round> = Round::of_call(own, options)
+            .into_iter()
+            .chain(after.iter().cloned())
+            .collect();
+        proving_every_row_where_one_fails(world, met, |world, every_row| {
+            let mut rounds = rounds.clone();
+            if every_row {
+                for round in &mut rounds {
+                    round.options.rows_beyond = RowsBeyond::Proven;
+                }
+            }
+            *common = None;
+            run_rounds(world, body, specs, rounds, input, name, common, met)
+        })
     };
     let first = build(world, own, name, &mut on_common_surface);
     let error = match first {
@@ -1405,6 +1454,7 @@ fn re_blend(
     for (number, call) in (options.call + 1..).zip(reblend::calls(&spines, |_| Vec::new())) {
         let again = BlendOptions {
             notch_beyond: options.notch_beyond,
+            rows_beyond: options.rows_beyond,
             call: number,
             ..BlendOptions::again(call[0].call)
         };
@@ -1862,7 +1912,7 @@ fn run_rounds(
     };
     let pieces = traced.sheet.pieces.iter();
     let names: Vec<Name> = pieces.map(|p| named(name, input, p.cell)).collect::<Result<_, _>>()?;
-    let first = phase_c(world, &rounds[0].chains, &traced, names).inspect_err(|_| {
+    let first = phase_c(world, &rounds[0].chains, &traced, names, met).inspect_err(|_| {
         *on_common_surface = traced.separable_chains();
     })?;
     let mut built = Built::default();
@@ -2057,7 +2107,7 @@ fn phase_b(
     met: &Met,
 ) -> Result<Tracing, BlendError> {
     Trace::span(Span::BlendGeometry, Module::Operations, || {
-        let along = trace::Continuations::closing(options.tangent_ends());
+        let along = trace::Continuations::closing(options.tangent_ends()).with_rows_beyond(options.rows_beyond);
         let tracing = trace::trace(world, chains, later, options, &along);
         if along.met_opposite_round() {
             met.opposite_round.set(true);
@@ -2081,11 +2131,31 @@ fn phase_b(
 /// Phase C of a round. A sheet with an end Face in front of a wall fails with that wall, and one traced only after a
 /// retry with what made the retry necessary, whatever its sewing says ([`Traced::known_failure`]); the retries by
 /// arrangement (`BlendError::is_unsewn`) then do not run.
-fn phase_c(world: &mut World, chains: &[Chain], traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
+///
+/// # Errors
+/// Those of the sewing; [`BlendError::CannotExtend`] of an Edge whose band was sewn with a Face on a row that finds no
+/// proof, noted in `met`.
+fn phase_c(
+    world: &mut World,
+    chains: &[Chain],
+    traced: &Traced,
+    names: Vec<Name>,
+    met: &Met,
+) -> Result<Sewn, BlendError> {
     Trace::span(Span::BlendSew, Module::Operations, || {
-        stitch::boundary(world, chains, traced, names)
+        let sewn = stitch::boundary(world, chains, traced, names)
             .and_then(stitch::Boundary::sew)
-            .map_err(|failure| traced.known_failure().unwrap_or(failure))
+            .map_err(|failure| traced.known_failure().unwrap_or(failure))?;
+        match sewn.unproven {
+            None => Ok(sewn),
+            Some(edge) => {
+                met.unproven_row.set(true);
+                Err(BlendError::CannotExtend(
+                    ExtendTarget::Edge(edge),
+                    DomainLimit::NoSection,
+                ))
+            }
+        }
     })
 }
 
@@ -2306,6 +2376,7 @@ fn second_round(
         return Ok(Sewn {
             faces: Vec::new(),
             wrong_ends: Vec::new(),
+            unproven: None,
             splits: defined,
             supports: BTreeMap::new(),
         });
@@ -2323,7 +2394,7 @@ fn second_round(
         })?;
         names.push(named(name, &lineage.input, cell).map_err(|error| lineage.error(error, &chains))?);
     }
-    let mut sewn = phase_c(world, &chains, &traced, names).map_err(|error| lineage.error(error, &chains))?;
+    let mut sewn = phase_c(world, &chains, &traced, names, met).map_err(|error| lineage.error(error, &chains))?;
     sewn.splits.splice(0..0, defined);
     for (_, refusal) in &mut sewn.wrong_ends {
         *refusal = lineage.error(refusal.clone(), &chains);
@@ -2618,6 +2689,7 @@ mod tests {
         let sewn = |faces: &[FaceId], wrong: &[FaceId], supports: BTreeMap<FaceId, Vec<FaceId>>| Sewn {
             faces: faces.to_vec(),
             wrong_ends: wrong.iter().map(|&end| (end, refusal(end))).collect(),
+            unproven: None,
             splits: Vec::new(),
             supports,
         };
@@ -2762,6 +2834,89 @@ mod tests {
             assert!(world.same_version(&before));
             assert_eq!(failure.before_notch.as_deref(), keep.then_some(&initial));
             assert_eq!(&failure.error, if keep { &next } else { &initial });
+        }
+    }
+
+    #[test]
+    fn a_row_without_a_proof_under_a_face_lets_the_rounds_run_once_more_with_every_row_proven() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::cube(&mut world);
+        let edge = world.body(body).edges().next().expect("a cube has Edges").id();
+        let before = world.clone();
+        let refusal = BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::NoSection);
+        for (unproven, first_closes, second_closes) in [
+            (false, false, true),
+            (false, true, false),
+            (true, false, true),
+            (true, false, false),
+            (true, true, false),
+        ] {
+            let met = Met::default();
+            let mut runs = Vec::new();
+            let result = proving_every_row_where_one_fails(&mut world, &met, |w, every_row| {
+                assert!(w.same_version(&before));
+                runs.push(every_row);
+                w.edge_mut(edge).set_smooth(true);
+                met.unproven_row.set(unproven && !every_row);
+                let closes = if every_row { second_closes } else { first_closes };
+                if closes { Ok(every_row) } else { Err(refusal.clone()) }
+            });
+            let counts = if unproven { second_closes } else { first_closes };
+            assert_eq!(runs, if unproven { vec![false, true] } else { vec![false] });
+            assert_eq!(result, if counts { Ok(unproven) } else { Err(refusal.clone()) });
+            assert!(!met.unproven_row.get(), "the note is taken back");
+            world = before.clone();
+        }
+    }
+
+    #[test]
+    fn a_face_on_a_row_without_a_proof_is_refused_with_its_edge() {
+        // The band of a round that grows along its Edge goes on beyond the Edge up to a wall that leans outwards. With
+        // the path of its centre moved on the rows there nothing proves them any more.
+        let mut world = World::new();
+        let (body, edge) = crate::blend_tests::block_with_a_leaning_end(&mut world);
+        let spec = BlendChainSpec {
+            edges: vec![edge],
+            section: crate::blend_tests::growing_curvature_round(),
+            skip_unblendable: false,
+            courses: SectionCourses::default(),
+        };
+        let along_none = (|_| false, Propagation::default().kink());
+        let chains = definition::chains_of_whole_edges(&world, body, &[spec], along_none).expect("a blendable Edge");
+        for moved in [false, true] {
+            let mut world = world.clone();
+            let met = Met::default();
+            let tracing = phase_b(&world, &chains, &[], &BlendOptions::default(), &met);
+            let Ok(Tracing::Traced(mut traced)) = tracing else {
+                panic!("the sheet of one round")
+            };
+            let [piece] = &mut traced.pieces[..] else {
+                panic!("one piece along the Edge")
+            };
+            let (definition, strip, reference) = piece.blended.curvature().expect("a fitted band");
+            let end = world.edge(edge).t1();
+            assert_eq!(strip.proven.expect("the rows of the Edge").rows.hi(), end);
+            let breaks = strip.centres.breaks().to_vec();
+            let centres = std::iter::zip(&breaks, strip.centres.coefficients()).map(|(&from, piece)| {
+                let mut piece = *piece;
+                if moved && from >= end {
+                    piece[0] = piece[0] + Vec3::Z * LINEAR_RESOLUTION;
+                }
+                piece
+            });
+            let strip = pm_geometry::CurvatureStrip {
+                centres: Arc::new(pm_geometry::Pieces::from_power(breaks.clone(), centres.collect())),
+                ..strip.clone()
+            };
+            let band = pm_geometry::Blended::with_curvature(definition.clone(), strip, *reference);
+            piece.blended = band.expect("the frame of the band");
+            let names = std::iter::zip(1.., &traced.sheet.pieces)
+                .map(|(n, _)| Name::numbered(None, pm_naming::Token::Circle, n))
+                .collect();
+            let sewn = phase_c(&mut world, &chains, &traced, names, &met).map(|sewn| sewn.faces.len());
+            let refusal = BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::NoSection);
+            assert_eq!(sewn, if moved { Err(refusal) } else { Ok(1) });
+            assert_eq!(met.unproven_row.get(), moved);
         }
     }
 

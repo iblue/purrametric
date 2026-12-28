@@ -119,6 +119,10 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// direction of their own (no plane, no helix): the binormal of their frame is that direction made
         /// perpendicular to the tangent. None for the frame that does not turn about the path there.
         direction: Option<AxisChoice<R, N>>,
+        /// Whether the profile turns with the path. One that keeps its direction takes no twist and no direction: both
+        /// are dropped. A file without it holds a profile that turns with the path.
+        #[serde(default)]
+        orientation: SweepOrientation,
     },
     /// Sections lofted through: planar faces, the regions of sketches, and for a surface chains of curves and edges.
     Loft {
@@ -1736,6 +1740,18 @@ pub enum EndCondition<R = NameId> {
     /// Through every body the extrusion acts on (those of the scope, for a new body every body of the part), a
     /// little beyond the far side of their box; the kernel derives the length at every regeneration.
     ThroughAll,
+}
+
+/// How the profile of a sweep moves along the path.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SweepOrientation {
+    /// It turns with the path, in the place relative to it in which it is drawn.
+    #[default]
+    FollowsPath,
+    /// It keeps its direction in space: every point of it runs along the path moved to it.
+    Kept,
 }
 
 /// What an extrusion, a revolution or a sweep builds from its profile: the dimension of what it sweeps decides the

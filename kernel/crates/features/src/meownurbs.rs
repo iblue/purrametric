@@ -24,7 +24,7 @@ use pm_operations::prelude::*;
 use pm_operations::{BoundaryCurve, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
 use pm_sketch::SketchError;
 
-use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot};
@@ -179,7 +179,8 @@ impl MeowNurbsFeature {
     ///    linear resolution).
     /// 3. **The guides:** every reference resolved the same way, each hit its curve between its ends.
     /// 4. **The fill** ([`OperationsWorld::meow_fill`], by the thin plate [`OperationsWorld::thin_plate_fill`]): a
-    ///    sheet `Body()` of one face `Face(sources of its boundary)`; every edge is `Copy(source)`.
+    ///    sheet `Body()` of one face `Face(sources of its boundary)`; every edge is `Copy(source)`. A gap of the boundary
+    ///    that the fill closed by itself is a warning.
     /// 5. **Naming** at the end of the feature, as for every feature: the vertices.
     ///
     /// # Errors
@@ -281,14 +282,14 @@ impl MeowNurbsFeature {
             MeowCell::Edge(source) => creator.created(Token::Copy, vec![source.clone()]),
         };
         let fairing = self.fairing;
-        ctx.operation(OperationKind::MeowFill, |world| match fairing {
+        let filled = ctx.operation(OperationKind::MeowFill, |world| match fairing {
             Fairing::MeowNurbs => world.meow_fill(&pieces, &guides, strength, name),
             Fairing::ThinPlate => world.thin_plate_fill(&pieces, name),
-        })
-        .map(|_| ())
-        .map_err(|error| {
+        });
+        let sheet = filled.map_err(|error| {
             let (objects, position) = match &error {
                 MeowError::NotClosed(open) => (open.sources().into_iter().cloned().collect(), Some(open.at)),
+                MeowError::OverGap(gap, _) => (gap.between.to_vec(), Some(gap.at)),
                 MeowError::NotAChain(sources) => (sources.clone(), None),
                 MeowError::TooManyChains | MeowError::Fill(_) => (Vec::new(), None),
             };
@@ -298,6 +299,10 @@ impl MeowNurbsFeature {
                 objects,
                 position,
             })
-        })
+        })?;
+        for gap in sheet.gaps {
+            ctx.warn(FeatureWarning::BoundaryGapClosed(gap));
+        }
+        Ok(())
     }
 }

@@ -315,11 +315,11 @@ impl Surface {
                 let at = sweep.motion().at();
                 let tangent = spine.derivative(at).normalized()?;
                 let own = profile.radius();
-                // The motion keeps the tangent of the spine as the z of its frame: a profile about the spine and
-                // across it there stays so along the whole spine.
+                // A motion that follows the spine keeps its tangent as the z of its frame: a profile about the spine
+                // and across it there stays so along the whole spine.
                 let about = classify(profile.frame().origin().dist(spine.eval(at)), LINEAR_RESOLUTION);
                 let across = profile.frame().z().is_parallel_within(tangent, own, LINEAR_RESOLUTION);
-                if about != Comparison::Within || !across {
+                if about != Comparison::Within || !across || !sweep.motion().follows() {
                     return None;
                 }
                 (spine.clone(), 1, own)

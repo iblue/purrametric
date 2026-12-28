@@ -97,7 +97,9 @@ pub use loft::{
     GuideInfluence, LoftAlignment, LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint,
     SheetConnection, SheetGuide,
 };
-pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
+pub use meownurbs::{
+    ClosedGap, GapClosing, MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSheet, MeowSource,
+};
 pub use patch::PatchError;
 pub use pipe_cut::{PipeCutError, PipeCutRim, PipeCutSource};
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
@@ -109,7 +111,7 @@ pub use sheet::SheetError;
 pub use skin::{FaceImage, OffsetFacesError, Skin, SkinCell, SkinError, SkinFace};
 pub use solid_offset::SolidOffsetError;
 pub use subd::SubdCell;
-pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
+pub use sweep::{SweepCell, SweepEnd, SweepError, SweepOrientation, SweepPath, SweepPiece};
 pub use thicken::{ThickenCell, ThickenError, Thickened};
 
 use std::fmt::Debug;
@@ -274,12 +276,14 @@ pub trait OperationsWorld {
 
     /// A meowNURBS fill: a sheet body of one face on the fairest NURBS surface through the closed boundary of
     /// `pieces` (one closed chain, or two for the ring between them), meeting the face beside each boundary edge of a
-    /// sheet with the continuity asked for, drawn toward `guides` by `strength` (0 to 1); returns the sheet.
+    /// sheet with the continuity asked for, drawn toward `guides` by `strength` (0 to 1); returns the sheet
+    /// with the gaps of the boundary it closed by itself.
     ///
     /// The Edges of the fill keep the Curves of the pieces, so Knit joins the fill with the sheets beside it.
     /// Between open chains a terminal Edge can be shortened to the unique loose end on its interior when its
     /// other end is attached. The source Edge stays whole. A single open chain closes along a short portion
-    /// of an adjacent free Edge when unique and otherwise by a straight segment.
+    /// of an adjacent free Edge when unique and otherwise by a straight segment. Whatever closes a gap between two given
+    /// pieces is reported ([`MeowSheet::gaps`]).
     ///
     /// # Parameters
     /// - `pieces`: the boundary, edges of bodies and curves, in any order and direction.
@@ -298,12 +302,12 @@ pub trait OperationsWorld {
         guides: &[MeowGuide],
         strength: f64,
         name: impl FnMut(MeowCell<'_>) -> Name,
-    ) -> Result<BodyId, MeowError>;
+    ) -> Result<MeowSheet, MeowError>;
 
     /// A fill by the thin plate, the default fairing of the earlier application's fill: a sheet body of one face through
     /// the closed boundary of `pieces` as [`OperationsWorld::meow_fill`] makes it, its surface of one chain the fill of
     /// least bending, of two the band of profiles from rim to rim ([`pm_geometric_algorithms::thin_plate_fill`]); it
-    /// takes no guides. Returns the sheet.
+    /// takes no guides. Returns the sheet with the gaps it closed.
     ///
     /// # Parameters
     /// - `pieces`: the boundary, edges of bodies and curves, in any order and direction.
@@ -318,7 +322,7 @@ pub trait OperationsWorld {
         &mut self,
         pieces: &[MeowPiece],
         name: impl FnMut(MeowCell<'_>) -> Name,
-    ) -> Result<BodyId, MeowError>;
+    ) -> Result<MeowSheet, MeowError>;
 
     /// The bodies of the surface of a cage: one per component of `complex`, a solid where the component is closed and
     /// a sheet where it has a boundary; returns them in the order of the components.
@@ -622,6 +626,11 @@ pub trait OperationsWorld {
     /// the tolerance, and caps only at the ends of an open path. Everything else as for [`OperationsWorld::extrude`]
     /// and [`OperationsWorld::revolve`], per segment.
     ///
+    /// Along a path of [`SweepOrientation::Kept`] every segment translates the profile instead: every point runs along
+    /// the path moved to it, a side face is the sum of its edge and the segment (a plane, a cylinder, an extrusion or a
+    /// NURBS surface where it is one), and a corner of the path needs no mitre, the copies of the edges there are the
+    /// profile itself. The volume is the area of the profile times the way of the path across its plane.
+    ///
     /// A segment that brings the profile back to itself, or to that of the segment after it, fails
     /// ([`SweepError::MeetsItself`]). Not checked: whether two segments that do not follow each other sweep through
     /// each other, nor two on both sides of a corner; the result is then not valid, and its faces, which share no edge,
@@ -640,6 +649,8 @@ pub trait OperationsWorld {
     /// it faster than it moves); [`SweepError::MeetsItself`] where the path comes nearer to itself than the profile is
     /// wide; [`SweepError::TwistDoesNotClose`] for a closed path whose twist with the turn its frames gather around it
     /// is no whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
+    /// For a profile that keeps its direction, [`SweepError::AlongProfile`] for a segment that runs along the plane of
+    /// the profile somewhere or turns back through it, [`SweepError::ClosedPath`] for a closed path, and [`SweepError::PathCorner`] only where the path runs back.
     ///
     /// # Cost
     /// O(objects of the profile × segments of the path), see the extrusion per segment.
@@ -1012,7 +1023,10 @@ pub trait OperationsWorld {
     ///
     /// # Errors
     /// Those of [`OperationsWorld::sweep`]; [`SweepError::TouchesAxis`] as for
-    /// [`OperationsWorld::revolve_curves`], for a vertex on the axis of every segment.
+    /// [`OperationsWorld::revolve_curves`], for a vertex on the axis of every segment. Contours that keep their
+    /// direction also follow a path that runs along their plane or turns back through it, if it lies in a plane that
+    /// every contour crosses to one side; else [`SweepError::AlongProfile`], [`SweepError::MeetsItself`] where such
+    /// a path meets itself and [`SweepError::CrossesItself`] where a contour does.
     ///
     /// # Cost
     /// O(objects of the profile × segments of the path) plus O(faces of the world) to tell the pieces apart.
@@ -3555,7 +3569,7 @@ impl OperationsWorld for World {
         guides: &[MeowGuide],
         strength: f64,
         name: impl FnMut(MeowCell<'_>) -> Name,
-    ) -> Result<BodyId, MeowError> {
+    ) -> Result<MeowSheet, MeowError> {
         meownurbs::fill(self, pieces, meownurbs::Faired::MeowNurbs { guides, strength }, name)
     }
 
@@ -3563,7 +3577,7 @@ impl OperationsWorld for World {
         &mut self,
         pieces: &[MeowPiece],
         name: impl FnMut(MeowCell<'_>) -> Name,
-    ) -> Result<BodyId, MeowError> {
+    ) -> Result<MeowSheet, MeowError> {
         meownurbs::fill(self, pieces, meownurbs::Faired::ThinPlate, name)
     }
 
@@ -3970,6 +3984,8 @@ mod face_motion_sweep_tests;
 mod face_motion_tests;
 #[cfg(test)]
 mod freeform_tests;
+#[cfg(test)]
+mod kept_sweep_tests;
 #[cfg(test)]
 mod knit_gap_tests;
 #[cfg(test)]

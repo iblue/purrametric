@@ -1,0 +1,5 @@
+description = "The outline of a wall between two pipes, whose last line ends 0.005 mm beside its first arc: too far for one Vertex, and no fill follows so short a step. The error names the gap."
+
+[fails]
+feature = "MeowNurbs 1"
+error = "Operation.Meow.OverGap.Operation.Meow.Folds"

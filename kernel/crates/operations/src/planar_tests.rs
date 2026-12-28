@@ -7,7 +7,10 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface, SurfaceCurve};
+use pm_geometry::{
+    Circle, Curve, CurveEval, Cylinder, Frame, KnotVector, Line, Line2, NurbsSurface, PCurve, Plane, Surface,
+    SurfaceCurve,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
@@ -138,6 +141,38 @@ fn near(a: f64, b: f64) -> bool {
 }
 
 const RECTANGLE: [(f64, f64); 4] = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)];
+
+#[test]
+fn a_flat_edge_of_a_curved_net_bounds_a_planar_face_with_lines() {
+    // The Edge of a rebuilt Face is the row y = 0 of its net, an arc in that plane, as a curve on the net, which rises
+    // out of the plane. Three lines close it at the tolerance of the Edge, the linear resolution.
+    let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("a parabola"));
+    let points = [(0.0, 0.0), (20.0, 12.0), (40.0, 0.0)]
+        .into_iter()
+        .flat_map(|(x, z)| [(0.0, 0.0), (4.0, 1.0), (8.0, 4.0)].map(|(y, up)| Vec3::new(x, y, z + up)))
+        .collect();
+    let net = NurbsSurface::new(knots.clone(), knots, points, vec![1.0; 9]).expect("a net");
+    let row = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+    let edge = BoundaryCurve {
+        curve: Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Nurbs(Arc::new(net)), row))),
+        t0: 0.0,
+        t1: 1.0,
+        tol: LINEAR_RESOLUTION,
+        source: named(Token::Line, 1),
+    };
+    let corner = |x: f64, z: f64| Vec3::new(x, 0.0, z);
+    let curves = [
+        edge,
+        line(corner(40.0, 0.0), corner(40.0, 30.0), 1),
+        line(corner(40.0, 30.0), corner(0.0, 30.0), 2),
+        line(corner(0.0, 30.0), corner(0.0, 0.0), 3),
+    ];
+    let mut world = World::new();
+    let sheets = faces(&mut world, PlanarSide::default(), &curves);
+    assert_eq!(sheets.len(), 1);
+    // 40 · 30 less the area below the arc, two thirds of its width times its height of 6.
+    assert!((area(&world, sheets[0]) - (1200.0 - 160.0)).abs() < 1e-3);
+}
 
 #[test]
 fn a_closed_chain_given_in_any_order_and_direction_bounds_one_face() {
