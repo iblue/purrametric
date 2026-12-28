@@ -14,8 +14,8 @@ use pm_geometry::{
     NurbsSurface, PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact, larger_exact,
-    same_parameter, total_order_key,
+    Box2, Comparison, ContactBudget, FIT_ACCURACY, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact,
+    larger_exact, largest_exact, same_parameter, total_order_key,
 };
 use pm_trace::Module;
 
@@ -449,6 +449,29 @@ pub(super) fn row_graph<'w>(
 /// Normalized transverse coordinates in the order of the supports.
 pub(super) const SPRINGS: [f64; 2] = [-1.0, 1.0];
 
+/// The part of the position budget that a station may take where the rows are proven after their fit. The deviation of
+/// a quintic between its nodes is largest near the middle of a row, where the station measures it, and a bound over the
+/// whole row adds little to it. More than a half, which the projection across may take on its own
+/// ([`pm_numerics::TRANSVERSE_FIT_ACCURACY`]) and no further row along the strip takes away.
+const STATION_POSITION_PART: f64 = 0.75;
+
+/// The part of the budget of its row that the contact may take at a station and at both nodes of the row where the rows
+/// are proven after their fit. The normals and second forms of the two Surfaces differ at the nodes too, and a bound
+/// over the row encloses their difference with what it varies between the three places: a half leaves it as much again.
+const STATION_CONTACT_PART: f64 = 0.5;
+
+/// What the stations ask of a fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StationDemand {
+    /// The position of the section and of both contacts within the fit budget. The checks of the intervals, which
+    /// follow the stations, decide on the rest and divide a row that fails.
+    Position,
+    /// The parts [`STATION_POSITION_PART`] of the fit budget for the position of the section and of both contacts and
+    /// [`STATION_CONTACT_PART`] of the budget of the row for the normals and second forms at both contacts, so that a
+    /// proof of the row that comes later finds room.
+    LaterProof,
+}
+
 /// End conditions of a single march. Only open strips have adjoining chunks.
 #[derive(Clone, Copy)]
 pub(super) struct Ends<'a> {
@@ -499,12 +522,53 @@ impl Spring {
         })
     }
 
+    /// Both springs of `strip` on the `supports` of the solver.
+    ///
+    /// # Errors
+    /// Those of [`Self::new`].
+    pub(super) fn both(strip: &CurvatureStrip, supports: [&Surface; 2]) -> Result<[Self; 2], SectionRejection> {
+        Ok([Self::new(strip, supports[0], 0)?, Self::new(strip, supports[1], 1)?])
+    }
+
+    /// Require both contact images on the solver supports to agree to
+    /// second order with their parameter lines on the net of `strip` over the
+    /// whole row between the knots `interval`. The proofs are kept with the
+    /// strip ([`Self::verify_kept`]).
+    ///
+    /// # Preconditions
+    /// `springs` are those of `strip` ([`Self::both`]).
+    ///
+    /// # Errors
+    /// The first spring whose contact is not proven.
+    pub(super) fn check_contacts(
+        springs: &[Self; 2],
+        strip: &CurvatureStrip,
+        interval: (f64, f64),
+    ) -> Result<(), SectionRejection> {
+        let span = Range::new(interval.0, interval.1);
+        for side in [SupportSide::Left, SupportSide::Right] {
+            springs[side.index()].verify_kept(strip, side, span, span)?;
+        }
+        Ok(())
+    }
+
     /// The local tangent lengths of the entire station interval, fixed
     /// through any subdivision of its contact proof.
     pub(super) fn budget(&self, span: Range) -> Option<ContactBudget> {
         let steps = [span.reach_from(span.lo()), UpperBound::new(1.0)];
         ContactBudget::over(self.band.tangent_lengths(span, steps)?, LINEAR_RESOLUTION)
     }
+
+    /// The part of the budget of the row over `span` that the differential contact takes at the place `u` in it
+    /// ([`ContactBudget::part_taken`]), infinite where the budget or a basis is not resolved.
+    fn part_taken(&self, span: Range, u: f64) -> f64 {
+        let taken = || {
+            let measured = self.band.contact_at(&self.support, self.side, u)?;
+            Some(self.budget(span)?.part_taken(measured.normal, measured.curvature))
+        };
+        taken().unwrap_or(f64::INFINITY)
+    }
+
     /// [`Self::verify_on`] against the support of the solver along the spring itself, kept with `strip`
     /// ([`KeptContacts::proven`]): a row whose data a kept proof read, to the bit, holds without proving it again.
     ///
@@ -609,11 +673,10 @@ impl Net {
                     });
                 }
             }
-            let spring = |k| Spring::new(&strip, supports[k], k);
             pieces.push(Self {
                 reference: sections[a + i].arc,
                 stations: solutions[a..=b].to_vec(),
-                springs: [spring(0)?, spring(1)?],
+                springs: Spring::both(&strip, supports)?,
                 strip,
             });
         }
@@ -632,8 +695,12 @@ impl Net {
     }
 
     /// Compare the fitted position to the exact section and each of the
-    /// spring images to the corresponding ball contact.
-    fn measure(&self, s: &SectionSolution, station: &CurvatureStation) -> Residual {
+    /// spring images to the corresponding ball contact. Where the rows wait
+    /// for their proof, the normals and second forms at the station and at
+    /// both nodes of its row count too, and a residual is the length whose
+    /// share of the fit budget is the largest share taken of the part each
+    /// of these may take ([`StationDemand::LaterProof`]).
+    fn measure(&self, s: &SectionSolution, station: &CurvatureStation, demand: StationDemand) -> Residual {
         let bound = station.residual(self.spline(), s.u);
         let contacts = [0, 1].map(|i| {
             let exact = s.contacts[i];
@@ -644,18 +711,45 @@ impl Net {
                 "both images must meet the contact budget",
             )
         });
-        Residual {
-            section: if bound.unresolved_orientation {
-                f64::INFINITY
-            } else {
-                larger_exact(
-                    bound.position,
-                    s.ball.dist(self.strip.centres.eval(s.u)),
-                    "the section and its centre must both meet the position budget",
-                )
-            },
-            contacts,
+        let section = if bound.unresolved_orientation {
+            f64::INFINITY
+        } else {
+            larger_exact(
+                bound.position,
+                s.ball.dist(self.strip.centres.eval(s.u)),
+                "the section and its centre must both meet the position budget",
+            )
+        };
+        match demand {
+            StationDemand::Position => Residual { section, contacts },
+            StationDemand::LaterProof => {
+                let row = self.row_at(s.u);
+                let differentials = self.springs.each_ref().map(|spring| {
+                    let taken = [row.lo(), s.u, row.hi()].map(|u| spring.part_taken(row, u));
+                    let most = largest_exact(taken, 0.0, "shares of one budget, the largest of which counts");
+                    most / STATION_CONTACT_PART * FIT_ACCURACY
+                });
+                Residual {
+                    section: section / STATION_POSITION_PART,
+                    contacts: [0, 1].map(|i| {
+                        larger_exact(
+                            contacts[i] / STATION_POSITION_PART,
+                            differentials[i],
+                            "the budget whose largest share is taken decides, equal shares are the same",
+                        )
+                    }),
+                }
+            }
         }
+    }
+
+    /// The row between two consecutive nodes of the fit that holds `u`, at a node the one behind it.
+    fn row_at(&self, u: f64) -> Range {
+        let after = self
+            .stations
+            .partition_point(|node| total_order_key(node.u) <= total_order_key(u));
+        let i = after.clamp(1, self.stations.len() - 1);
+        Range::new(self.stations[i - 1].u, self.stations[i].u)
     }
 
     /// Compare the entire fitted row. The stations come from this trial,
@@ -681,15 +775,9 @@ impl Net {
         build.verify_row(row, ends, enclose, |_, _| {})
     }
 
-    /// Require both contact images on the solver supports to agree to
-    /// second order with their parameter lines on the net. The proofs are
-    /// kept with the strip ([`Spring::verify_kept`]).
-    fn check_contacts(&self, interval: (f64, f64)) -> Result<(), SectionRejection> {
-        let span = Range::new(interval.0, interval.1);
-        for side in [SupportSide::Left, SupportSide::Right] {
-            self.springs[side.index()].verify_kept(&self.strip, side, span, span)?;
-        }
-        Ok(())
+    /// Both contacts over the row between the nodes `interval` ([`Spring::check_contacts`]).
+    pub(super) fn check_contacts(&self, interval: (f64, f64)) -> Result<(), SectionRejection> {
+        Spring::check_contacts(&self.springs, &self.strip, interval)
     }
 }
 
@@ -702,20 +790,22 @@ impl Build<'_> {
     /// stations use the solver's support coordinates.
     ///
     /// # Errors
-    /// The first failed march, layout or interpolation, or an interval
-    /// whose section, spring or additional check remains unresolved.
+    /// The first failed march, layout or interpolation, a station that
+    /// misses what `demand` asks at the finest grid, or an interval whose
+    /// `check` remains unresolved.
     ///
     /// # Cost
-    /// The checks of the rows of a trial, the contacts and `check`, side
-    /// by side on the threads of the pool ([`pm_trace::map_slots`]). The
-    /// strips of the trials share `contacts`, which keeps their contact
-    /// proofs ([`Net::check_contacts`]).
+    /// The checks of the rows of a trial side by side on the threads of the
+    /// pool ([`pm_trace::map_slots`]). The strips of the trials share
+    /// `contacts`, which keeps the contact proofs that `check` asks for
+    /// ([`Net::check_contacts`]).
     pub(super) fn curvature_fit<R>(
         &self,
         shape: f64,
         limits: Ends<'_>,
         ends: &[f64],
         contacts: &Arc<KeptContacts>,
+        demand: StationDemand,
         check: impl Fn(&Net, (f64, f64)) -> Result<R, SectionRejection> + Sync,
     ) -> Result<(Vec<Net>, Vec<R>), SectionRejection>
     where
@@ -754,7 +844,7 @@ impl Build<'_> {
                         let (lo, hi) = net.spline().u_knots().range();
                         let station = CurvatureStation::on_interval(supports, s, shape, Range::new(lo, hi))
                             .map_err(|error| SectionRejection::Layout { at: s.u, error })?;
-                        Ok(net.measure(s, &station))
+                        Ok(net.measure(s, &station, demand))
                     },
                     Result::is_err,
                 )
@@ -763,7 +853,6 @@ impl Build<'_> {
             |nets, intervals| {
                 pm_trace::map_slots(Module::GeometricAlgorithms, intervals, |&interval| {
                     let net = Net::containing(nets, Range::new(interval.0, interval.1).middle());
-                    net.check_contacts(interval)?;
                     check(net, interval)
                 })
             },

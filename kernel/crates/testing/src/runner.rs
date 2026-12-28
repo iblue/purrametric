@@ -2147,8 +2147,8 @@ mod tests {
         }
         let (_, fillet) = phases.iter().find(|(f, _)| f == "Fillet 1").expect("the fillet");
         for path in [
-            &["Feature", "Blend", "BlendGeometry", "BlendOfEdge"][..],
-            &["Feature", "Blend", "BlendGeometry", "BlendPiece"],
+            &["Feature", "Blend", "BlendGeometry", "Slot", "BlendOfEdge"][..],
+            &["Feature", "Blend", "BlendGeometry", "Slot", "BlendPiece"],
             &["Feature", "Blend", "BlendGeometry", "BlendChangeSupports"],
             &["Feature", "FeatureCheck"],
         ] {

@@ -36,6 +36,7 @@ use pm_numerics::{
 use crate::analytic_box::{box3, ranges3, segment};
 use crate::approximation::{HigherDerivativeBounds, composed_bounds};
 use crate::bernstein::{cone_of_ranges, derivative_coefficient_ranges, magnitude_of};
+use crate::closed_form::SectionForm;
 use crate::curve::Curve;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
@@ -1309,6 +1310,29 @@ impl LoftSection {
         match (self.piece_over(own), other.piece_over(theirs)) {
             (Some(a), Some(b)) => a == b,
             _ => false,
+        }
+    }
+
+    /// The section over `range` in closed form ([`SectionForm`]); none where its curve or its map has none there, and
+    /// where the range reaches over the end at which a ray begins.
+    ///
+    /// # Preconditions
+    /// `range` is finite, has a width and lies in the domain of the section.
+    pub(crate) fn form_over(&self, range: Range) -> Option<SectionForm> {
+        let on_piece = |p: &CurvePiece| SectionForm::of_piece(&p.curve, &p.map, range);
+        match &self.shape {
+            SectionShape::Piece(p) => on_piece(p),
+            SectionShape::Straight(p) => {
+                let parts = p.parts(range.lo(), range.hi());
+                let on_ray = |end: usize| SectionForm::of_ray(p.end(end), p.rays[end]);
+                match (parts.inside, parts.rays) {
+                    (Some(_), [None, None]) => on_piece(&p.piece),
+                    (None, [Some(_), None]) => Some(on_ray(0)),
+                    (None, [None, Some(_)]) => Some(on_ray(1)),
+                    _ => None,
+                }
+            }
+            SectionShape::Point(point) => Some(SectionForm::of_point(*point)),
         }
     }
 

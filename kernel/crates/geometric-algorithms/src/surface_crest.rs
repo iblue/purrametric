@@ -69,6 +69,11 @@
 //! ([`Crest::covers`]), since another part of it may come near the ribbon too. A stretch of the band is a touch along
 //! the crest, as a curve on P ([`Crest::curve_over`]); a stretch between two parts over which the least gap lies below the
 //! band has the two crossings beside the crest ([`Crest::below`], [`Crest::crossings`]).
+//!
+//! **Without a decided band.** Where a part of the band is undecided the crest proves nothing. In a point in which the
+//! surfaces are known to touch, the values of m still show whether a branch turns round there, as measured: where they
+//! leave the band downward on one side of it and upward on the other ([`Crest::turn_about`]). The two arms of that
+//! branch pass the lower border beside the crest ([`Crest::arms`]).
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -80,8 +85,8 @@ use pm_geometry::{
     Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Band, BandBounds, BandError, BandPart, Box2, DISPLACEMENT_FACTOR, Jet, Jet3, MIN_FEATURE_FACTOR, Mat3, Range,
-    Roots, Vec2, Vec3, Verdict, clamp_exact, compare_exact, cross_of_ranges, is_regular_within,
+    Band, BandBounds, BandError, BandPart, Box2, Comparison, DISPLACEMENT_FACTOR, Jet, Jet3, MIN_FEATURE_FACTOR, Mat3,
+    Range, Roots, Vec2, Vec3, Verdict, clamp_exact, classify, compare_exact, cross_of_ranges, is_regular_within,
     is_same_curvature_within, is_same_normal_within, larger_exact, largest_exact, parameter_resolution_at, proven_sign,
     same_parameter, second_order_reach, sign_of_bound, smaller_exact, smallest_exact, sqrt,
 };
@@ -1792,6 +1797,25 @@ pub(crate) enum CrestPart {
     Turn { s: f64, zone: (f64, f64) },
 }
 
+/// The zone of a turn as the least gap measured along a crest shows it ([`Crest::turn_about`]).
+///
+/// Invariant: `zone` ascending. Established by [`Crest::turn_about`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MeasuredTurn {
+    /// The stretch along the crest over which the least gap lies within the tolerance of zero.
+    pub(crate) zone: (f64, f64),
+    /// Whether the least gap rises along the crest: from below the band before the zone to above it beyond.
+    pub(crate) rises: bool,
+}
+
+impl MeasuredTurn {
+    /// The border of the zone beyond which the least gap lies below the band: there the two arms of the branch that
+    /// turns round lie, one on each side of the crest.
+    pub(crate) fn below(&self) -> f64 {
+        if self.rises { self.zone.0 } else { self.zone.1 }
+    }
+}
+
 impl CrestPart {
     /// The range along the crest that the part covers: the stretch of a touch along it, the zone of a point.
     pub(crate) fn extent(&self) -> (f64, f64) {
@@ -2891,7 +2915,7 @@ impl<'s> Crest<'s> {
     /// and the rim of the ribbon or of the part the crest explains on that side, the farther, or the end of the domain
     /// of P where that reaches beyond it. None on a side where the gap is not positive at that rim, or has no value
     /// on the way (the other surface ends there): the surfaces then cross beyond what the crest explains, or not on
-    /// P.
+    /// P, or before the other surface ends within the step that lost it ([`Crest::arms`] tells which).
     ///
     /// The place where the gap turns positive is sought outward from the crest, the distance from it doubled from the
     /// half width of the ribbon, each foot on the other surface sought from the one before: from the foot of the
@@ -2993,6 +3017,117 @@ impl<'s> Crest<'s> {
             }
         }
         crossings
+    }
+
+    /// The places on the line across at `s` at which the arms of the branches beside the crest pass, at most one on
+    /// each side, where the least gap is negative there: where the gap vanishes ([`Crest::crossings`]), and on a side
+    /// where that finds no place, where the gap vanishes by its second order at the crest, √(2 |g| / ∂ₜₜ g) beside it.
+    /// The other surface may end within the first step of that search, the half width of the ribbon, before the arm or
+    /// beyond it, and the search does not tell which; the place by the second order does, but for the third order of
+    /// the gap. A side has none where the domain of P ends before that place, and none where the crest is held at the
+    /// rim of the range on that side. Whether a place lies in the ranges of both surfaces is left to the caller. Empty
+    /// where the least gap is not negative at `s` or the point of the crest is lost.
+    ///
+    /// # Cost
+    /// That of [`Crest::crossings`], and a point of the crest.
+    pub(crate) fn arms(&self, s: f64) -> Option<Vec<Vec2>> {
+        let valley = self.valley(s).filter(|v| sign_of_bound(v.gap) == Ordering::Less)?;
+        let (across, domain) = (self.across.index(), self.domain_about(self.width));
+        let beside = second_order_reach(valley.across, valley.gap.abs());
+        let mut arms = self.crossings(s);
+        for (t, side, rim) in [
+            (valley.t - beside, Ordering::Less, Held::Lower),
+            (valley.t + beside, Ordering::Greater, Held::Upper),
+        ] {
+            let found = arms.iter().any(|uv| {
+                compare_exact(
+                    uv.component(across),
+                    valley.t,
+                    "a crossing beside a crest against the crest on the same line across, for its side",
+                ) == side
+            });
+            let arm = self.uv(s, t);
+            if !found && valley.held != rim && domain.contains(arm) {
+                arms.push(arm);
+            }
+        }
+        Some(arms)
+    }
+
+    /// The zone of the turn in the point of the crest at `s` as the values of the least gap show it: the stretch about
+    /// `s` over which that gap lies within the tolerance of zero, where it lies below the band beyond the one end of
+    /// the stretch and above it beyond the other. Empty where the gap lies beyond the band at `s` itself, where it does
+    /// not leave the band on both sides as far as the crest was followed, where it leaves it with one sign on both (the
+    /// surfaces touch there, or two branches cross), and where a point of the crest is lost.
+    ///
+    /// The zone is that of a [`CrestPart::Turn`], for a crest whose band is not decided ([`Crest::band`]): measured,
+    /// not proven. On each side the first node of the crest beyond the band brackets the border, so a gap that leaves
+    /// the band and comes back between two nodes is not seen, and nothing is said of the rest of the ribbon.
+    ///
+    /// # Preconditions
+    /// `s` lies in the range of the crest.
+    ///
+    /// # Cost
+    /// O(nodes), and per side a root search along the crest, each value a point of the crest by Newton across.
+    pub(crate) fn turn_about(&self, s: f64) -> Option<MeasuredTurn> {
+        if classify(self.valley(s)?.gap, self.tol) != Comparison::Within {
+            return None;
+        }
+        // The border of the band between the last node within it from `s` on, or `s` itself, and the first beyond it,
+        // with the side of the band on which the gap leaves it.
+        let border = |nodes: &mut dyn Iterator<Item = &Node>| {
+            let mut inside = s;
+            for node in nodes {
+                let side = classify(node.gap, self.tol);
+                let bound = match side {
+                    Comparison::Within => {
+                        inside = node.s;
+                        continue;
+                    }
+                    Comparison::Less => -self.tol,
+                    Comparison::Greater => self.tol,
+                };
+                let past_bound = |s: f64| self.valley(s).map(|v| (v.gap - bound, v.slope));
+                let from = smaller_exact(
+                    inside,
+                    node.s,
+                    "two places of a crest, the first of which starts a bracket",
+                );
+                let to = larger_exact(
+                    inside,
+                    node.s,
+                    "two places of a crest, the last of which ends a bracket",
+                );
+                let (at_from, at_to) = (past_bound(from)?, past_bound(to)?);
+                // Within the rounding of the gap the node beyond the band is the border itself.
+                if !Roots::brackets(at_from.0, at_to.0) {
+                    return Some((node.s, side));
+                }
+                let lost = (f64::NAN, f64::NAN);
+                let value = |s: f64| past_bound(s).unwrap_or(lost);
+                let at = Roots::find_in_from(value, (from, at_from), (to, at_to), PROJECTION_TARGET).ok()?;
+                return Some((at, side));
+            }
+            None
+        };
+        let at_or_before = self.nodes.partition_point(|n| {
+            compare_exact(n.s, s, "nodes of a crest against a parameter along it") != Ordering::Greater
+        });
+        let (nodes_before, nodes_after) = self.nodes.split_at(at_or_before);
+        let (start, before) = border(&mut nodes_before.iter().rev())?;
+        let (end, after) = border(&mut nodes_after.iter())?;
+        let rises = match (before, after) {
+            (Comparison::Less, Comparison::Greater) => true,
+            (Comparison::Greater, Comparison::Less) => false,
+            (Comparison::Less, Comparison::Less)
+            | (Comparison::Greater, Comparison::Greater)
+            | (Comparison::Within, _)
+            | (_, Comparison::Within) => return None,
+        };
+        Some(MeasuredTurn {
+            zone: (start, end),
+            rises,
+        })
     }
 
     /// The points of the crest, in the parameter plane of P, at which the least gap lies within [`CREST_FAR`]
@@ -4237,6 +4372,148 @@ mod tests {
             CrestPart::Touch { zone, .. } => ("touch", zone),
             CrestPart::Saddle { zone, .. } => ("saddle", zone),
             CrestPart::Turn { zone, .. } => ("turn", zone),
+        }
+    }
+
+    /// The least gap along the crest of a test, over the parameter along it.
+    type LeastGap = fn(f64) -> f64;
+
+    /// The zone of a turn measured along a crest is that of its band, the general case, from any place within it: where
+    /// the least gap leaves zero to the third order and where it does to the first, with the arms of the branch towards
+    /// either end of the crest, the gap measured by the signed distance and at feet.
+    #[test]
+    fn the_zone_of_a_turn_measured_along_a_crest_is_that_of_its_band_from_any_place_within_it() {
+        const C: f64 = 0.05;
+        const RISE: f64 = 1e-5;
+        let (level, half) = (ground(0.0), pm_numerics::cbrt(TOL / C));
+        // Per case the least gap along y, half the width of its zone, and whether it rises along the crest.
+        let cases: [(LeastGap, f64, bool); 3] = [
+            (|y| -C * y * y * y, half, false),
+            (|y| C * y * y * y, half, true),
+            (|y| -RISE * y, TOL / RISE, false),
+        ];
+        for (k, (least, half, rises)) in cases.into_iter().enumerate() {
+            let surface = graph(|x, y| x * x / 50.0 + least(y), vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
+            for by_foot in [false, true] {
+                let crest = crest_against(&surface, &level, (by_foot, square()), Vec2::new(0.3, 0.02), square());
+                let parts = crest.band().expect("decided");
+                let [CrestPart::Turn { zone, .. }] = parts.as_slice() else {
+                    panic!("case {k}: one turn on the crest, got {parts:?}");
+                };
+                for s in [0.0, 0.9 * half, -0.9 * half] {
+                    let turn = crest.turn_about(s).expect("a turn");
+                    // The root searches end where the gap is within a billionth of a millimetre of the border of the
+                    // band, a ten-thousandth of the tolerance.
+                    let apart = [
+                        turn.zone.0 - zone.0,
+                        turn.zone.1 - zone.1,
+                        turn.zone.0 + half,
+                        turn.zone.1 - half,
+                    ];
+                    assert!(
+                        apart.iter().all(|d| d.abs() < 1e-3 * half),
+                        "case {k} from {s}: {turn:?} against {zone:?} and {half}"
+                    );
+                    assert_eq!(turn.rises, rises, "case {k} from {s}: {turn:?}");
+                    let below = if rises { turn.zone.0 } else { turn.zone.1 };
+                    assert_eq!(turn.below(), below, "case {k} from {s}: {turn:?}");
+                }
+            }
+        }
+    }
+
+    /// No turn is measured where the least gap leaves the band with one sign on both sides, where it does not leave it
+    /// on one side as far as the crest runs, and from a place beyond the band.
+    #[test]
+    fn no_turn_is_measured_where_the_least_gap_does_not_change_its_side_of_the_band() {
+        let level = ground(0.0);
+        let turn = |least: LeastGap, range: Box2, s: f64| {
+            let surface = graph(|x, y| x * x / 50.0 + least(y), vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
+            crest_against(&surface, &level, (false, square()), Vec2::new(0.3, 0.02), range).turn_about(s)
+        };
+        assert_eq!(turn(|y| y * y / 50.0, square(), 0.0), None, "a touch in a point");
+        assert_eq!(turn(|y| -y * y / 50.0, square(), 0.0), None, "two branches cross");
+        assert_eq!(turn(|_| 0.0, square(), 0.0), None, "a touch along the whole crest");
+        let short = Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 1.0));
+        assert_eq!(turn(|y| -1e-5 * y, short, 0.0), None, "the crest ends within the band");
+        assert_eq!(turn(|y| -1e-5 * y, square(), 3.0), None, "from a place below the band");
+        assert_eq!(turn(|y| -1e-5 * y, square(), -3.0), None, "from a place above it");
+    }
+
+    /// Beside a turn the arms pass the border of its zone where the surfaces cross there, and on a side where the other
+    /// surface ends within the first step of the search across at the place by the second order; the crest held at the
+    /// rim of the range has none beyond it.
+    #[test]
+    fn the_arms_beside_a_turn_are_told_also_where_the_other_surface_ends_beside_the_crest() {
+        const C: f64 = 0.05;
+        const BEND: f64 = 1.0 / 25.0;
+        // The gap BEND · x² / 2 − C · y³: at the border below the band it is −τ on the crest and vanishes at
+        // x = ±√(2τ / BEND).
+        let surface = graph(
+            |x, y| BEND * x * x / 2.0 - C * y * y * y,
+            vec![-5.0, -2.5, 0.0, 2.5, 5.0],
+        );
+        let level = ground(0.0);
+        let (border, beside) = (pm_numerics::cbrt(TOL / C), sqrt(2.0 * TOL / BEND));
+        // The arms and the crossings beside the crest sought up to `range`, against the plane up to `feet`.
+        let found = |range: f64, feet: f64| {
+            let up_to = |x: f64| Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(x, 5.0));
+            let crest = crest_against(
+                &surface,
+                &level,
+                (true, up_to(feet)),
+                Vec2::new(-0.02, 0.02),
+                up_to(range),
+            );
+            assert_eq!(crest.arms(-border), None, "no arm above the band");
+            (crest.arms(border).expect("below the band"), crest.crossings(border))
+        };
+        let at = |case: &str, arms: &[Vec2], places: &[f64]| {
+            assert_eq!(arms.len(), places.len(), "{case}: {arms:?} against {places:?}");
+            for (arm, x) in arms.iter().zip(places) {
+                assert!(
+                    arm.coincides(Vec2::new(*x, border), TOL),
+                    "{case}: {arms:?} against {places:?}"
+                );
+            }
+        };
+        let (arms, crossings) = found(5.0, 5.0);
+        at("both surfaces run on", &arms, &[-beside, beside]);
+        assert_eq!(arms, crossings, "the crossings, where the search finds both");
+        // The other surface ends beyond the arm and before it: the place of the arm is told in both.
+        for feet in [3.0 * beside, 0.5 * beside] {
+            let (arms, crossings) = found(5.0, feet);
+            at("the crossings where the other surface ends", &crossings, &[-beside]);
+            at("the arms where the other surface ends", &arms, &[-beside, beside]);
+        }
+        // The crest held at the rim of the range, a tenth of the way to the arm before its free place.
+        let (arms, _) = found(-0.1 * beside, 5.0);
+        at("the crest lies on the rim", &arms, &[-beside]);
+    }
+
+    /// A trough whose lowest line at x = 0 lies τ below a plane, and whose lines of constant v meet in one point at
+    /// x = `fold`, beyond which it does not go on: an arm lies on each side of the crest, but none on the side on which
+    /// the trough ends first.
+    #[test]
+    fn a_side_on_which_the_surface_of_a_crest_ends_before_the_arm_has_none() {
+        const BEND: f64 = 1.0 / 25.0;
+        let (level, beside) = (ground(0.0), sqrt(2.0 * TOL / BEND));
+        for (fold, arms) in [(3.0 * beside, vec![-beside, beside]), (0.5 * beside, vec![-beside])] {
+            let along = vec![-5.0, -2.5, 0.0, 2.5, 5.0];
+            let trough = |u: f64, v: f64| Ok(Vec3::new(u, v * (fold - u), BEND * u * u / 2.0 - TOL));
+            let (trough, _) =
+                NurbsSurface::fit(vec![-5.0, -2.5, fold / 2.0], along, [false; 2], trough).expect("smooth");
+            let trough = Surface::Nurbs(Arc::new(trough));
+            let range = Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(fold / 2.0, 5.0));
+            let crest = crest_against(&trough, &level, (false, range), Vec2::new(-0.02, 0.02), range);
+            let found = crest.arms(0.0).expect("below zero");
+            assert_eq!(found.len(), arms.len(), "up to {fold}: {found:?} against {arms:?}");
+            for (arm, x) in found.iter().zip(&arms) {
+                assert!(
+                    arm.coincides(Vec2::new(*x, 0.0), TOL),
+                    "up to {fold}: {found:?} against {arms:?}"
+                );
+            }
         }
     }
 

@@ -49,7 +49,7 @@ mod strip;
 pub use contacts::KeptContacts;
 pub use moving::RowProofs;
 pub use projection::{CurvatureFit, KeptProjections, SectionResidual};
-pub use strip::{CurvatureBoundary, CurvatureBounds, CurvatureStrip, CurvatureTouch};
+pub use strip::{CurvatureBoundary, CurvatureBounds, CurvatureStrip, CurvatureTouch, ProvenRows};
 
 /// The nodes of the Gauss–Legendre rule over a transition. The tangent of a transition turns by at most shape · θ < π
 /// over it, a quadratic of the arc length, and a rule of 16 nodes integrates the sine and the cosine of such a
@@ -1923,8 +1923,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn strip_limits_and_held_boundaries_preserve_the_same_translation() {
+    /// A ball of radius 1 that moves along z between the walls x = 1 and y = 1 from z = 0 to 2: its cross sections and
+    /// the stations of the strip at 0, 1 and 2.
+    fn along_two_walls() -> ([SectionSolution; 3], [CurvatureStation; 3]) {
         use crate::{Frame, Plane};
         let walls = [Vec3::X, Vec3::Y].map(|n| Plane::new(Frame::new(n, n, Vec3::Z).unwrap()));
         let jets = walls.map(|p| p.derivatives(0.0, 0.0, 3));
@@ -1938,7 +1939,75 @@ mod tests {
                 ..at_rest(centre, [centre + Vec3::X, centre + Vec3::Y], [u, 0.0, u, 0.0])
             }
         });
-        let sections = balls.map(|s| CurvatureStation::from_derivatives(jets.each_ref(), &s, 0.5).unwrap());
+        let stations = balls.map(|s| CurvatureStation::from_derivatives(jets.each_ref(), &s, 0.5).unwrap());
+        (balls, stations)
+    }
+
+    #[test]
+    fn a_joined_strip_is_proven_where_both_parts_are_and_otherwise_where_this_one_is() {
+        let (balls, sections) = along_two_walls();
+        let [a, m, b] = sections;
+        let halves = CurvatureStrip::interpolate(
+            &balls,
+            &[a, m, m, b],
+            &[1],
+            false,
+            [None; 2],
+            &KeptProjections::default(),
+        )
+        .unwrap();
+        let whole = Range::new(0.0, 2.0);
+        let rows =
+            |strip: &CurvatureStrip| Range::spanning(strip.net.u_knots().range().0, strip.net.u_knots().range().1);
+        let proven = |strip: &CurvatureStrip, position: f64| {
+            let (lo, hi) = strip.net.v_knots().range();
+            let motion = CurvatureBounds {
+                position: UpperBound::new(position),
+                reach: [-1.0 - lo, hi - 1.0].map(LowerBound::new),
+                forward: LowerBound::new(0.5),
+                intervals: 1,
+            };
+            strip.clone().with_proof(rows(strip), motion)
+        };
+        for end in [0, 1] {
+            // The other half, fitted to the end of this one.
+            let kept = &halves[1 - end];
+            let held = kept.boundary(end);
+            let mut joins = [None; 2];
+            joins[1 - end] = Some(&held);
+            let added = CurvatureStrip::interpolate(
+                &balls[end..=end + 1],
+                &sections[end..=end + 1],
+                &[],
+                false,
+                joins,
+                &KeptProjections::default(),
+            )
+            .unwrap()
+            .pop()
+            .unwrap();
+            assert_eq!(kept.continued_by(&added, end).unwrap().proven, None);
+            for (joined, of) in [
+                (proven(kept, 1e-7).continued_by(&added, end), kept),
+                (kept.continued_by(&proven(&added, 1e-7), end), &added),
+            ] {
+                let joined = joined.unwrap();
+                assert_eq!(joined.proven.expect("the proof of one half").rows, rows(of));
+                assert_eq!(joined.unproven_rows(whole).len(), 1);
+            }
+            let both = proven(kept, 1e-7).continued_by(&proven(&added, 2e-7), end).unwrap();
+            let carried = both.proven.expect("both halves are proven");
+            assert_eq!(carried.rows, whole);
+            assert_eq!(carried.motion.intervals, 2);
+            let position = carried.motion.position.value();
+            assert!((2e-7..2e-7 + CORRECTOR_TARGET).contains(&position), "{position}");
+            assert!(both.unproven_rows(whole).is_empty());
+        }
+    }
+
+    #[test]
+    fn strip_limits_and_held_boundaries_preserve_the_same_translation() {
+        let (balls, sections) = along_two_walls();
         let [a, m, b] = sections;
         let whole = CurvatureStrip::interpolate(&balls, &sections, &[], false, [None; 2], &KeptProjections::default())
             .unwrap()
