@@ -366,6 +366,77 @@ fn a_knot_line_takes_the_place_of_the_nearest_uniform_knot() {
 }
 
 #[test]
+fn knot_lines_closer_than_the_spans_come_in_addition_and_leave_the_knots_farther_away() {
+    let inner = |grid: &Grid| grid.ku[6..grid.ku.len() - 6].to_vec();
+    let with = |spans: usize, lines: &[f64]| {
+        inner(&Grid::new(5, (0.0, spans as f64), (0.0, 4.0), spans, 4).with_lines(lines, &[], 1))
+    };
+    // three lines in one span: the knots at its two ends give way, the next ones stay
+    assert_eq!(with(6, &[2.25, 2.5, 2.75]), vec![1.0, 2.25, 2.5, 2.75, 4.0, 5.0]);
+    // more lines than knots
+    assert_eq!(with(2, &[0.5, 1.25, 1.75]), vec![0.5, 1.25, 1.75]);
+    // round a closed axis too
+    let grid = Grid::closed_u(5, (0.0, 6.0), (0.0, 4.0), 6, 4).with_lines(&[2.25, 2.5, 2.75], &[], 1);
+    assert_eq!(grid.range_knots(0), [0.0, 1.0, 2.25, 2.5, 2.75, 4.0, 5.0, 6.0]);
+}
+
+/// A sheet between a straight side and one that waves up and down in `arcs` arcs of 60 degrees and 4 mm radius, each
+/// tangent to the next: the curvature jumps at every joint, which lie closer together than the spans of the first grid.
+fn waved_sheet(arcs: usize) -> (MeowSource, Vec<FillEdge>) {
+    const RADIUS: f64 = 4.0;
+    let sixth = std::f64::consts::FRAC_PI_3;
+    // (an arc of 60 degrees spans its radius)
+    let length = arcs as f64 * RADIUS;
+    let corner = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let mut edges = Vec::new();
+    for k in 0..arcs {
+        let up = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let middle = Vec3::new(
+            (k as f64 + 0.5) * RADIUS,
+            -up * RADIUS * pm_numerics::cos(sixth / 2.0),
+            0.0,
+        );
+        // (from the end of the arc to its start as the curve runs, so that an arc bent up is run against it)
+        let frame = Frame::new(
+            middle,
+            Vec3::Z * up,
+            Vec3::new(0.5, up * pm_numerics::cos(sixth / 2.0), 0.0),
+        );
+        edges.push(MeowEdge {
+            curve: Curve::Circle(Circle::new(frame.expect("a frame"), RADIUS)),
+            t0: 0.0,
+            t1: sixth,
+            kind: MeowEdgeKind::Chosen { beside: None },
+        });
+    }
+    edges.push(segment(corner(length, 0.0, 0.0), corner(length, 30.0, 10.0)));
+    edges.push(segment(corner(length, 30.0, 10.0), corner(0.0, 30.0, 10.0)));
+    edges.push(segment(corner(0.0, 30.0, 10.0), corner(0.0, 0.0, 0.0)));
+    let mut fills = chain(edges.len(), Continuity::G0);
+    fills[..arcs].iter_mut().for_each(|piece| piece.forward = false);
+    (MeowSource { edges }, fills)
+}
+
+#[test]
+fn a_side_with_more_joints_than_the_grid_has_knots_is_filled() {
+    let (src, fills) = waved_sheet(24);
+    for (a, b) in fills.iter().zip(&fills[1..]) {
+        let gap = src
+            .curve(a.edge)
+            .eval(range(&src, a).1)
+            .dist(src.curve(b.edge).eval(range(&src, b).0));
+        assert!(gap < LINEAR_RESOLUTION, "the chain is closed, {gap}");
+    }
+    let fill = meow_fill(&src, &[fills], &Guides::NONE).expect("a fill");
+    assert!(
+        fill.deviation <= fill.tolerance,
+        "{} of {}",
+        fill.deviation,
+        fill.tolerance
+    );
+}
+
+#[test]
 fn a_grid_takes_the_middle_of_a_halved_interval_as_a_knot() {
     let grid = Grid::new(5, (0.0, 4.0), (0.0, 1.0), 4, 2);
     assert_eq!(grid.within_intervals(1, 2), vec![0.125, 0.375, 0.625, 0.875]);

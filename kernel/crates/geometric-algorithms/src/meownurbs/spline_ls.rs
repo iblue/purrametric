@@ -14,7 +14,7 @@
         reason = "ported solver, to be brought to the three-valued comparisons"
     )
 )]
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Comparison, Vec2, Vec3, compare_with_tolerance, parameter_resolution_at, total_order_key};
 
 use super::domain::greville;
 use super::support::{Banded, MAX_DERS, MAX_ORDER, V3, ders_basis_funs, find_span, powi, v2};
@@ -177,12 +177,14 @@ impl Grid {
         (Vec2::new(self.unwrap_near(a.x, b.x), a.y) - b).length()
     }
     /// The grid of `new` with a knot line of multiplicity `mult` at each of `us` (the lines u = x) and `vs` (v = y):
-    /// per line the uniform interior knot nearest to it gives way to it, so that the spans stay about as long as
-    /// before. More freedom about the lines than elsewhere, at the cost of `mult` − 1 more control points across each.
+    /// per line the uniform interior knot nearest to it that is left within one span gives way to it, so that the
+    /// spans stay about as long as before. Where lines lie closer together than the spans, the ones without such a knot
+    /// come in addition: no knot farther away goes, for its span has no line of its own. More freedom about the lines
+    /// than elsewhere, at the cost of `mult` − 1 more control points across each, `mult` where no knot gives way.
     ///
     /// # Preconditions
-    /// Each line lies inside the range of its axis; the lines of an axis lie apart and are at most as many as the
-    /// uniform interior knots of that axis; `mult` is at most the degree less two (the curvature stays continuous).
+    /// Each line lies inside the range of its axis; the lines of an axis lie apart; `mult` is at most the degree less
+    /// two (the curvature stays continuous).
     pub fn with_lines(mut self, us: &[f64], vs: &[f64], mult: usize) -> Grid {
         let p = self.p;
         assert!(
@@ -193,7 +195,8 @@ impl Grid {
             let count = k.len() - p - 1;
             let (lo, hi) = (k[p], k[count]);
             let mut uniform: Vec<f64> = k[p + 1..count].to_vec();
-            assert!(lines.len() <= uniform.len(), "at most one line per uniform knot");
+            let span = (hi - lo) / (uniform.len() + 1) as f64;
+            let resolution = parameter_resolution_at(lo.abs().max(hi.abs()));
             let mut inner = Vec::with_capacity(uniform.len() + lines.len() * mult);
             for &x in lines {
                 assert!(
@@ -201,9 +204,13 @@ impl Grid {
                     "a knot line inside the range, got {x} in [{lo}, {hi}]"
                 );
                 let nearest = (0..uniform.len())
-                    .min_by(|&a, &b| (uniform[a] - x).abs().total_cmp(&(uniform[b] - x).abs()))
-                    .expect("a uniform knot is left");
-                uniform.remove(nearest);
+                    .min_by_key(|&k| total_order_key((uniform[k] - x).abs()))
+                    .filter(|&k| {
+                        compare_with_tolerance((uniform[k] - x).abs(), span, resolution) != Comparison::Greater
+                    });
+                if let Some(nearest) = nearest {
+                    uniform.remove(nearest);
+                }
                 inner.extend(std::iter::repeat_n(x, mult));
             }
             inner.extend(uniform);
