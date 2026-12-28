@@ -16,7 +16,7 @@ use pm_numerics::StableHasher;
 
 use crate::NO_RANK;
 use crate::keys::{self, NameKey};
-use crate::link::{Evidence, Link, LinkKind};
+use crate::link::{Evidence, Link};
 use crate::order;
 use crate::token::Token;
 
@@ -697,7 +697,16 @@ impl Name {
     /// assert!(!edge(piece(1)).has_links_of(&edge(side.clone())));
     /// ```
     pub fn has_links_of(&self, other: &Name) -> bool {
-        self.same_node(other) || self.links_within() == other.links_within()
+        let told = |name: &Name| {
+            let mut links: Vec<_> = name
+                .links_within()
+                .into_iter()
+                .map(|link| (link.kind(), link.feature().clone()))
+                .collect();
+            links.sort();
+            links
+        };
+        self.same_node(other) || told(self) == told(other)
     }
 
     /// Whether the name tells the same as `other`: it is equal to it, and its links, with those of the names it is made
@@ -739,8 +748,29 @@ impl Name {
         self.same_node(other) || (self.hash() == other.hash() && order::tell_the_same(self, other))
     }
 
-    /// The kind and the feature of every link of the name and of the names it is made of, sorted.
-    fn links_within(&self) -> Vec<(LinkKind, Name)> {
+    /// Every link of the name and of the names it is made of, at any depth, in the order of a walk from the outside in;
+    /// [`Name::links`] gives only the outer ones.
+    ///
+    /// # Returns
+    /// The links; one that occurs several times in the name occurs as often here.
+    ///
+    /// # Cost
+    /// O(nodes of the name).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
+    ///
+    /// let side = Name::created(Name::numbered(None, Token::Extrude, 1), Token::Side, vec![]);
+    /// let key = Key { evidence: Evidence::Stored(vec![1]), rank: NO_RANK, ambiguous: false };
+    /// let link = Link::new(LinkKind::Piece, Name::numbered(None, Token::SplitLine, 1), key, None);
+    /// let piece = Name::linked(side, link.clone());
+    /// // The image of the piece is made of it: the link lies within, not outside.
+    /// let image = Name::created(Name::numbered(None, Token::Thicken, 1), Token::Back, vec![piece]);
+    /// assert!(image.links().is_empty());
+    /// assert_eq!(image.links_within(), [&link]);
+    /// ```
+    pub fn links_within(&self) -> Vec<&Link> {
         let mut links = Vec::new();
         let mut stack = vec![self];
         while let Some(name) = stack.pop() {
@@ -754,12 +784,11 @@ impl Name {
                 | NameBody::Vertex { around: names }
                 | NameBody::Merged { parts: names } => stack.extend(names),
                 NameBody::Linked { base, link } => {
-                    links.push((link.kind(), link.feature().clone()));
+                    links.push(link);
                     stack.push(base);
                 }
             }
         }
-        links.sort();
         links
     }
 
@@ -1159,7 +1188,7 @@ mod tests {
     use super::*;
     use crate::FIRST_NUMBER;
     use crate::group::SplitGroup;
-    use crate::link::{Bound, Key, RegionSide};
+    use crate::link::{Bound, Key, LinkKind, RegionSide};
 
     fn feature(kind: Token, k: u32) -> Name {
         Name::numbered(None, kind, k)
