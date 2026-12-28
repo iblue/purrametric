@@ -1,0 +1,23 @@
+{
+  "test": "meownurbs/a-step-of-the-outline-too-far-for-one-vertex-is-named",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 1,
+    "name": "MeowNurbs 1",
+    "error": "Operation.Meow.NotClosed.Apart"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 160,
+        "QuadratureIntervals": 1
+      }
+    }
+  ]
+}

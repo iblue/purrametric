@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 1,
     "name": "MeowNurbs 1",
-    "error": "Operation.Meow.OverGap.Operation.Meow.Surface"
+    "error": "Operation.Meow.NotClosed.Apart"
   },
   "bodies": [],
   "counters": [
@@ -15,15 +15,8 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 192163,
-        "Fits": 8,
-        "MatrixRounds": 9018,
-        "NewtonSolves": 55268,
-        "NewtonSteps": 482731,
-        "NotConverged": 5752,
-        "Projections": 758,
-        "QuadratureIntervals": 20,
-        "SurfaceEvaluations": 2433086
+        "CurveEvaluations": 160,
+        "QuadratureIntervals": 1
       }
     }
   ]

@@ -2648,7 +2648,8 @@ export const en = {
   'error.Operation.Planar.NotPlanar': '{o0} does not lie in the plane of the boundary.',
   'error.Operation.Planar.NoPlane': 'The curves lie on one line: they span no plane.',
   'error.Operation.Meow.NotClosed': 'The boundary stays open: an end of {o0} joins no other piece.',
-  'error.Operation.Meow.NotClosed.Apart': 'The boundary stays open: an end of {o0} lies {n0} mm beside {o1}.',
+  'error.Operation.Meow.NotClosed.Apart':
+    'The boundary stays open: an end of {o0} lies {n0} mm beside {o1}. Let the two meet, or select a line between them if the step is meant.',
   'error.Operation.Meow.NotClosed.OnClosed':
     '{o1} closes by itself, but an end of {o0} lies on it. Pick the piece of it that the boundary runs along instead of the whole.',
   'error.Operation.Meow.NotClosed.OnPiece':
