@@ -54,7 +54,9 @@ use super::drawn::drawn_region;
 use super::edge::held_on;
 use super::gap::{Gaps, Node};
 use super::kind::EdgeKind;
-use super::lanes::{Corner, Inner, corners_at, end_of, inner_loops_at, lane_end, lanes_of_new_edge, place_of};
+use super::lanes::{
+    Corner, Inner, corners_at, end_of, inner_loops_at, lane_beyond, lane_end, lanes_of_new_edge, place_of,
+};
 use super::moving::Moving;
 use super::needed::search_region;
 use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan, at_point};
@@ -737,7 +739,17 @@ fn edge_meets(
                 vec![(layout.faces[before].face, foot), (layout.faces[apex].face, found.foot)],
             ))
         }
-        EdgeKind::Sharp => {
+        EdgeKind::Bisector if known.places.get(&image.edge())?[at_end * EDGE_PLACES]?.open => {
+            let other = lane_beyond(lane, index, gaps);
+            let curve = Moving::bisector([of(before), of(after)], [lane.pcurve(), other.pcurve()]);
+            let from = known.places.get(&image.edge())?[at_end * EDGE_PLACES]?;
+            let found = curve.reaching(of(apex).side(near(apex, from.position)), t).ok()?;
+            let feet = [(before, lane), (after, other)]
+                .map(|(i, lane)| (layout.faces[i].face, of(i).carry.point(lane.pcurve().eval(found.t))));
+            let feet = feet.into_iter().chain([(layout.faces[apex].face, found.foot)]);
+            Some((found.position, Vec::new(), feet.collect()))
+        }
+        EdgeKind::Bisector | EdgeKind::Sharp => {
             let from = known.places.get(&image.edge())?[at_end * EDGE_PLACES]?;
             let sides = [before, after, apex].map(|i| of(i).side(near(i, from.position)));
             let met = MeetingPoint::at_distances(sides, from.position).ok()?;
@@ -1659,6 +1671,7 @@ impl Closure<'_> {
             on,
             corners,
             mitres: Vec::new(),
+            free_end: None,
         };
         Some((pairs, plan))
     }

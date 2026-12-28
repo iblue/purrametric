@@ -52,6 +52,23 @@ pub(crate) enum NoSideFace {
     Fails(EdgeId),
 }
 
+/// How a surface that stands on the edge of `lane`, one of the lanes of the edge, faces away from the face of the lane:
+/// against the direction into that face, at the middle of the edge. Asked with the surface and the place on it over that
+/// middle; none where its normal runs across that direction.
+pub(crate) fn out_of(lane: LaneRef<'_>) -> impl Fn(&Surface, Vec2) -> Option<Facing> {
+    let edge = lane.edge();
+    let outwards = -lane.inward((edge.t0() + edge.t1()) / 2.0);
+    move |surface, uv| match compare_exact(
+        surface.normal(uv.x, uv.y).dot(outwards),
+        0.0,
+        "the normal of a side surface against the direction out of the sheet, which it runs along or against",
+    ) {
+        Ordering::Greater => Some(Facing::Outward),
+        Ordering::Less => Some(Facing::Inward),
+        Ordering::Equal => None,
+    }
+}
+
 /// The side face at a boundary edge of a sheet, planned. `L`: the name of a link ([`Run`]).
 pub(crate) struct SideFace<L> {
     pub(crate) edge: EdgeId,
@@ -130,22 +147,7 @@ impl<L: Copy> SideFace<L> {
         let links: Vec<SideClosing<'_>> = runs()
             .map(|(_, run)| (&run.curve, run.range, larger_tolerance(tol, run.tol)))
             .collect();
-        // The face faces away from the sheet: against the direction into the face of the edge, at the middle of the
-        // side.
-        let facing = |surface: &Surface, uv: Vec2| {
-            let middle = (range.0 + range.1) / 2.0;
-            let outwards = -lane.inward(middle);
-            match compare_exact(
-                surface.normal(uv.x, uv.y).dot(outwards),
-                0.0,
-                "the normal of a side surface against the direction out of the sheet, which it runs along or against",
-            ) {
-                Ordering::Greater => Some(Facing::Outward),
-                Ordering::Less => Some(Facing::Inward),
-                Ordering::Equal => None,
-            }
-        };
-        let side = ruled_side(lane, range, &on_images, &links, tol, facing).map_err(|miss| match miss {
+        let side = ruled_side(lane, range, &on_images, &links, tol, out_of(lane)).map_err(|miss| match miss {
             SideMiss::Image | SideMiss::Facing => fails,
             SideMiss::Closing(k) => {
                 let (vertex, _) = runs().nth(k).expect("one of the links given");

@@ -2594,6 +2594,8 @@ export const en = {
   'error.Operation.Thicken.OverlapsAtRim':
     'At {o0} an edge meets the boundary of the surface. The offset faces beside it overlap there in a way that cannot be built yet.',
   'error.Operation.Thicken.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
+  'error.Operation.Thicken.FacesPart':
+    'The wall cannot be closed at {o0}: at the marked place the faces beside it turn by {a0}° against each other, and at this thickness their offsets no longer meet. Reduce the thickness, change the side, or round the edge.',
   'error.Operation.Thicken.Steps':
     'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
   'error.Operation.Thicken.LayersCross':

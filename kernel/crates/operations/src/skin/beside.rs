@@ -2,14 +2,14 @@
 //! beside places of the old one, and per edge its curves as far as its image needs them.
 
 use pm_geometric_algorithms::{AtDistance, MeetingPoint};
-use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, Plane, Surface};
+use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Plane, Surface};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_parameters, part_bound};
 use pm_topology::{EdgeId, EdgeRef, LaneRef};
 use std::collections::BTreeMap;
 
 use super::EDGE_PLACES;
 use super::edge::lever;
-use super::kind::{EdgeKind, PlaceImages};
+use super::kind::{EdgeKind, PlaceImages, is_open_at, open_sine, parted_by};
 use super::moving::Moving;
 
 /// A point of the new curve of a sharp edge beside a place of the old one: the point at the distances of its two faces
@@ -23,6 +23,10 @@ pub(super) struct Beside {
     /// tangent at the place by one distance): the point is the image of the place, through which the new curve runs
     /// straight on, and no place a branch can be followed from.
     pub(super) tangent: bool,
+    /// Whether the crossing of the two offsets is not determined there ([`is_open_at`]) and the point lies between the
+    /// images of the place ([`EdgeKind::Bisector`]): no other face tells an end of the edge there by its distance alone
+    /// where it is nearly tangent to both.
+    pub(super) open: bool,
 }
 
 /// How the two faces of a sharp edge carry it at a place of it, each in the order of the lanes of the edge.
@@ -157,6 +161,7 @@ pub(super) fn beside(
                     position: images.points[0],
                     uv: [a.carry.point(uv[0]), b.carry.point(uv[1])],
                     tangent: common_end || images.touch(smooth, [a, b], room, LINEAR_RESOLUTION),
+                    open: false,
                 });
             }
             let across = Surface::Plane(Plane::across(
@@ -174,6 +179,7 @@ pub(super) fn beside(
                 position: found.position,
                 uv: [found.feet[0], found.feet[1]],
                 tangent: false,
+                open: false,
             })
         })
         .collect();
@@ -189,6 +195,7 @@ pub(super) fn beside(
                 position,
                 uv,
                 tangent: false,
+                open: false,
             })
         };
         let middle = EDGE_PLACES / 2;
@@ -201,6 +208,41 @@ pub(super) fn beside(
             }
         }
     }
+    (points, room)
+}
+
+/// The points of the new curve of `edge`, of the kind [`EdgeKind::Bisector`], at its places ([`EDGE_PLACES`] parts with
+/// both ends): the crossing of the offsets as far as it is determined there
+/// ([`BisectorCurve::crossing`](pm_geometric_algorithms::BisectorCurve::crossing)), with their feet on the base
+/// surfaces of the faces `moving` of its lanes `lanes`, and whether it is open there ([`Beside::open`]); with the room
+/// the edge needs beside its images: how far the two images of a place lie apart at most. None for a place without such
+/// a point.
+///
+/// # Cost
+/// How far the faces part ([`parted_by`]), and per place a point of the curve, two images, and how open the crossing is
+/// ([`is_open_at`]).
+pub(super) fn on_bisector(
+    edge: EdgeRef<'_>,
+    lanes: [LaneRef<'_>; 2],
+    moving: [&Moving; 2],
+) -> (Vec<Option<Beside>>, f64) {
+    let curve = Moving::bisector(moving, lanes.map(|lane| lane.pcurve()));
+    let known = parted_by(edge);
+    let mut room = 0.0;
+    let points = (0..=EDGE_PLACES)
+        .map(|k| {
+            let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
+            let images = [0, 1].map(|k| moving[k].image_of(lanes[k].pcurve().eval(t)));
+            room = lever(room, images[0].dist(images[1]));
+            let (position, uv) = curve.crossing(t, open_sine(known))?;
+            Some(Beside {
+                position,
+                uv,
+                tangent: false,
+                open: is_open_at(lanes, t, known),
+            })
+        })
+        .collect();
     (points, room)
 }
 

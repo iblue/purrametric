@@ -40,7 +40,7 @@ use pm_numerics::{
 };
 use pm_topology::{Facing, LaneRef};
 
-pub(crate) use face::{NoSideFace, Run, SideFace};
+pub(crate) use face::{NoSideFace, Run, SideFace, out_of};
 
 mod face;
 

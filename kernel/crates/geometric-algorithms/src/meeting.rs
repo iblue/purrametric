@@ -16,9 +16,9 @@ use pm_geometry::{Carrier, Frame, PCurveEval, Plane, Surface, SurfaceEval};
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, Placement,
-    Range, Roots, SolveError, Vec2, Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact,
-    parameter_step, second_order_step, smaller_exact, solve_small,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, NEWTON_MAX_STEPS,
+    Newton, Placement, Range, Roots, SolveError, Vec2, Vec3, clamp_exact, classify, compare_exact,
+    compare_with_tolerance, larger_exact, parameter_step, second_order_step, smaller_exact, solve_small,
 };
 
 use crate::PROJECTION_TARGET;
@@ -557,38 +557,18 @@ impl LiftedCurve<'_> {
     /// assert!(velocity.coincides(Vec3::new(-7.0, 0.0, 0.0), 1e-12));
     /// ```
     pub fn point(&self, t: f64) -> Option<(Vec3, Vec3)> {
+        let [(foot, run), (normal, turn)] = self.unlifted(t)?;
+        Some((foot + normal * self.lift, run + turn * self.lift))
+    }
+
+    /// The point of the curve on the surface at `t` with its derivative by t, and the unit normal of the surface there
+    /// with its derivative along the curve. None where the surface has no normal there.
+    fn unlifted(&self, t: f64) -> Option<[(Vec3, Vec3); 2]> {
         let on = self.carrier.pcurve.derivatives(t, 1);
         let (uv, rate) = (on.at(0), on.at(1));
         let at = self.carrier.surface.derivatives(uv.x, uv.y, 2);
         let normal = at.oriented_normal(at.normal()?)?;
-        let position = at.at(0, 0) + normal.n * self.lift;
-        let velocity = at.image(rate) + normal.rate(rate) * self.lift;
-        Some((position, velocity))
-    }
-
-    /// The start and bounds of a search along the carrier. Bisection locates a surface limit from within, so a
-    /// start at that limit may lie one parameter resolution beyond the computed bound.
-    ///
-    /// # Errors
-    /// [`SolveError::Unheld`] if the carrier does not hold the start.
-    fn search_range(&self, start: f64) -> Result<(f64, Range), SolveError> {
-        let range = self
-            .carrier
-            .domain(f64::NEG_INFINITY, f64::INFINITY)
-            .range
-            .ok_or(SolveError::Unheld)?;
-        match range.holds(start) {
-            Placement::Before | Placement::Beyond => Err(SolveError::Unheld),
-            Placement::Within => Ok((
-                clamp_exact(
-                    start,
-                    range.lo(),
-                    range.hi(),
-                    "Newton requires the start inside its computed bounds even at a limit within parameter resolution",
-                ),
-                range,
-            )),
-        }
+        Some([(at.at(0, 0), at.image(rate)), (normal.n, normal.rate(rate))])
     }
 
     /// The place nearest `start` where the lifted curve lies at the distance of `side` from its surface, on the side
@@ -650,47 +630,7 @@ impl LiftedCurve<'_> {
             self.lift,
             side.distance
         );
-        let (start, defined) = self.search_range(start)?;
-        let region = side.region();
-        let mut foot = side.near;
-        let system = |t: &[f64; 1]| {
-            let found = self
-                .point(t[0])
-                .and_then(|(position, velocity)| Some((side.miss(region, position, foot)?, velocity)));
-            match found {
-                Some(((miss, at, normal), velocity)) => {
-                    foot = at;
-                    ([miss], [[normal.dot(velocity)]], true)
-                }
-                None => ([0.0], [[0.0]], false),
-            }
-        };
-        let t = Newton::solve_held(
-            system,
-            [start],
-            ([defined.lo()], [defined.hi()]),
-            CORRECTOR_TARGET,
-            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
-        )?[0];
-        if compare_exact(
-            t,
-            start,
-            "the place Newton reached against its start: the same where it took no step",
-        ) == Ordering::Equal
-        {
-            // The point and its foot at the parameter itself: the last evaluation may have been a step not taken.
-            let (position, _) = self.point(t).ok_or(SolveError::NotConverged)?;
-            let (_, foot, _) = side.miss(region, position, foot).ok_or(SolveError::NotConverged)?;
-            return Ok(LiftedPoint { t, position, foot });
-        }
-        // A place outside the model space is none: within the model the curve runs along the surface at the distance.
-        let (reached, _) = self.point(t).ok_or(SolveError::NotConverged)?;
-        if !Box3::model_space().contains(reached) {
-            return Err(SolveError::Singular);
-        }
-        // The place Newton reached lies within its target of the distance, where the walk stops at the latest.
-        self.first_reaching(side, (start, t), CORRECTOR_TARGET)?
-            .ok_or(SolveError::NotConverged)
+        reaching(self, side, start)
     }
 
     /// The place of the lifted curve nearest `point`, sought by Newton from `start`: its parameter and its point, the
@@ -740,25 +680,7 @@ impl LiftedCurve<'_> {
             "the foot on a lifted curve is sought from a finite start at a finite lift, got {start} and {}",
             self.lift
         );
-        let (start, defined) = self.search_range(start)?;
-        let system = |t: &[f64; 1]| {
-            let along = self
-                .point(t[0])
-                .and_then(|(position, velocity)| Some((position, velocity.normalized()?, velocity.length())));
-            match along {
-                Some((position, direction, speed)) => ([(position - point).dot(direction)], [[speed]], true),
-                None => ([0.0], [[0.0]], false),
-            }
-        };
-        let t = Newton::solve_held(
-            system,
-            [start],
-            ([defined.lo()], [defined.hi()]),
-            CORRECTOR_TARGET,
-            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
-        )?[0];
-        let (position, _) = self.point(t).ok_or(SolveError::NotConverged)?;
-        Ok((t, position))
+        foot_of(self, point, start)
     }
 
     /// How far the lifted curve at `t` misses the distance of `side` from its surface: the signed distance of its point
@@ -791,15 +713,7 @@ impl LiftedCurve<'_> {
     /// assert!((lifted.miss(side, 0.0).expect("a foot") + 2.0).abs() < 1e-12);
     /// ```
     pub fn miss(&self, side: AtDistance<'_>, t: f64) -> Result<f64, SolveError> {
-        assert!(
-            t.is_finite(),
-            "a lifted curve is measured at a finite parameter, got {t}"
-        );
-        let (position, _) = self.point(t).ok_or(SolveError::Unheld)?;
-        let (miss, _, _) = side
-            .miss(side.region(), position, side.near)
-            .ok_or(SolveError::Unheld)?;
-        Ok(miss)
+        miss(self, side, t)
     }
 
     /// The first place of the lifted curve from `from` towards `to` where it lies at the distance of `side` from its
@@ -889,21 +803,536 @@ impl LiftedCurve<'_> {
             self.lift,
             side.distance
         );
-        let region = side.region();
-        let at = |t: f64, foot: &mut Vec2| -> Result<Walked, SolveError> {
-            let (position, velocity) = self.point(t).ok_or(SolveError::Unheld)?;
-            let (miss, on, normal) = side.miss(region, position, *foot).ok_or(SolveError::Unheld)?;
-            *foot = on;
-            Ok(Walked {
-                t,
-                miss,
-                rate: normal.dot(velocity),
-                speed: velocity.length(),
-                position,
-                foot: on,
-            })
+        first_reaching(self, side, (from, to), tol)
+    }
+}
+
+/// A curve in space a place is sought along by Newton or by a walk: its point with its velocity, and where it is
+/// defined.
+trait Running {
+    /// The point at `t` and its derivative by t; none where the curve has none there.
+    fn point(&self, t: f64) -> Option<(Vec3, Vec3)>;
+
+    /// The one interval over which the curve is defined; none where that is empty.
+    fn defined(&self) -> Option<Range>;
+}
+
+impl Running for LiftedCurve<'_> {
+    fn point(&self, t: f64) -> Option<(Vec3, Vec3)> {
+        LiftedCurve::point(self, t)
+    }
+
+    fn defined(&self) -> Option<Range> {
+        self.carrier.domain(f64::NEG_INFINITY, f64::INFINITY).range
+    }
+}
+
+/// The start and bounds of a search along `curve`. Bisection locates a surface limit from within, so a start at that
+/// limit may lie one parameter resolution beyond the computed bound.
+///
+/// # Errors
+/// [`SolveError::Unheld`] if the curve does not hold the start.
+fn search_range(curve: &impl Running, start: f64) -> Result<(f64, Range), SolveError> {
+    let range = curve.defined().ok_or(SolveError::Unheld)?;
+    match range.holds(start) {
+        Placement::Before | Placement::Beyond => Err(SolveError::Unheld),
+        Placement::Within => Ok((
+            clamp_exact(
+                start,
+                range.lo(),
+                range.hi(),
+                "Newton requires the start inside its computed bounds even at a limit within parameter resolution",
+            ),
+            range,
+        )),
+    }
+}
+
+/// The place of `curve` at the distance of `side` nearest `start`, as [`LiftedCurve::reaching`] describes it, with its
+/// preconditions, errors and cost.
+fn reaching(curve: &impl Running, side: AtDistance<'_>, start: f64) -> Result<LiftedPoint, SolveError> {
+    let (start, defined) = search_range(curve, start)?;
+    let region = side.region();
+    let mut foot = side.near;
+    let system = |t: &[f64; 1]| {
+        let found = curve
+            .point(t[0])
+            .and_then(|(position, velocity)| Some((side.miss(region, position, foot)?, velocity)));
+        match found {
+            Some(((miss, at, normal), velocity)) => {
+                foot = at;
+                ([miss], [[normal.dot(velocity)]], true)
+            }
+            None => ([0.0], [[0.0]], false),
+        }
+    };
+    let t = Newton::solve_held(
+        system,
+        [start],
+        ([defined.lo()], [defined.hi()]),
+        CORRECTOR_TARGET,
+        (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+    )?[0];
+    if compare_exact(
+        t,
+        start,
+        "the place Newton reached against its start: the same where it took no step",
+    ) == Ordering::Equal
+    {
+        // The point and its foot at the parameter itself: the last evaluation may have been a step not taken.
+        let (position, _) = curve.point(t).ok_or(SolveError::NotConverged)?;
+        let (_, foot, _) = side.miss(region, position, foot).ok_or(SolveError::NotConverged)?;
+        return Ok(LiftedPoint { t, position, foot });
+    }
+    // A place outside the model space is none: within the model the curve runs along the surface at the distance.
+    let (reached, _) = curve.point(t).ok_or(SolveError::NotConverged)?;
+    if !Box3::model_space().contains(reached) {
+        return Err(SolveError::Singular);
+    }
+    // The place Newton reached lies within its target of the distance, where the walk stops at the latest.
+    first_reaching(curve, side, (start, t), CORRECTOR_TARGET)?.ok_or(SolveError::NotConverged)
+}
+
+/// The place of `curve` nearest `point`, sought from `start`, as [`LiftedCurve::foot_of`] describes it, with its
+/// preconditions, errors and cost.
+fn foot_of(curve: &impl Running, point: Vec3, start: f64) -> Result<(f64, Vec3), SolveError> {
+    let (start, defined) = search_range(curve, start)?;
+    let system = |t: &[f64; 1]| {
+        let along = curve
+            .point(t[0])
+            .and_then(|(position, velocity)| Some((position, velocity.normalized()?, velocity.length())));
+        match along {
+            Some((position, direction, speed)) => ([(position - point).dot(direction)], [[speed]], true),
+            None => ([0.0], [[0.0]], false),
+        }
+    };
+    let t = Newton::solve_held(
+        system,
+        [start],
+        ([defined.lo()], [defined.hi()]),
+        CORRECTOR_TARGET,
+        (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+    )?[0];
+    let (position, _) = curve.point(t).ok_or(SolveError::NotConverged)?;
+    Ok((t, position))
+}
+
+/// How far `curve` at `t` misses the distance of `side`, as [`LiftedCurve::miss`] describes it, with its preconditions,
+/// errors and cost.
+fn miss(curve: &impl Running, side: AtDistance<'_>, t: f64) -> Result<f64, SolveError> {
+    assert!(t.is_finite(), "a curve is measured at a finite parameter, got {t}");
+    let (position, _) = curve.point(t).ok_or(SolveError::Unheld)?;
+    let (miss, _, _) = side
+        .miss(side.region(), position, side.near)
+        .ok_or(SolveError::Unheld)?;
+    Ok(miss)
+}
+
+/// The first place of `curve` at the distance of `side` on the walk between the two parameters, as
+/// [`LiftedCurve::first_reaching`] describes it, with its preconditions, errors and cost.
+fn first_reaching(
+    curve: &impl Running,
+    side: AtDistance<'_>,
+    (from, to): (f64, f64),
+    tol: f64,
+) -> Result<Option<LiftedPoint>, SolveError> {
+    let region = side.region();
+    let at = |t: f64, foot: &mut Vec2| -> Result<Walked, SolveError> {
+        let (position, velocity) = curve.point(t).ok_or(SolveError::Unheld)?;
+        let (miss, on, normal) = side.miss(region, position, *foot).ok_or(SolveError::Unheld)?;
+        *foot = on;
+        Ok(Walked {
+            t,
+            miss,
+            rate: normal.dot(velocity),
+            speed: velocity.length(),
+            position,
+            foot: on,
+        })
+    };
+    Ok(first_place(&at, (from, to), side.near, tol)?.map(Walked::place))
+}
+
+/// The curve between two lifted curves of one edge ([`LiftedCurve`]), one on either of its two faces, lifted by one
+/// distance d: the point p + d · (n₁ + n₂) / (1 + n₁ · n₂) for the point p of the edge and the unit normals n₁ and n₂
+/// of the two faces there, on the side of the lift. It lies at the distance d from both tangent planes: in the plane
+/// across the edge it is their crossing, and where the faces are tangent it is the one image both have. So it runs
+/// through every place at which the angle θ between the faces passes zero, where the crossing of the two offsets is
+/// not determined. From the offsets themselves it lies as far as their curvature bends them over the way d · θ / 2 from
+/// the images to it, κ · (d · θ / 2)² / 2, besides how far the edge lies from its faces. p is the middle between the
+/// points of the two curves on their surfaces.
+///
+/// Invariant: the two curves have one parameter and lifts of one amount. Established by [`BisectorCurve::between`].
+///
+/// # Cost
+/// Two lifted curves.
+#[derive(Clone, Debug)]
+pub struct BisectorCurve<'s> {
+    /// The curve of the edge on each of its faces, with its lift.
+    sides: [LiftedCurve<'s>; 2],
+    /// 1 where both lifts run along the normals of their surfaces or both against them, −1 otherwise.
+    sense: f64,
+}
+
+impl Running for BisectorCurve<'_> {
+    fn point(&self, t: f64) -> Option<(Vec3, Vec3)> {
+        BisectorCurve::point(self, t)
+    }
+
+    fn defined(&self) -> Option<Range> {
+        Some(Range::new(f64::NEG_INFINITY, f64::INFINITY))
+    }
+}
+
+impl<'s> BisectorCurve<'s> {
+    /// The curve between `sides`, the curves of one edge on its two faces, each lifted to the side of the offset.
+    ///
+    /// # Preconditions
+    /// At every parameter the two curves on their surfaces have one point within the tolerance of the edge; the lifts
+    /// are finite, not 0 and of one amount within the linear resolution.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{AtDistance, BisectorCurve, LiftedCurve};
+    /// use pm_geometry::{Carrier, Frame, Line2, PCurve, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // Two planes through the x axis, one with its normal along z, the other along y, both lifted by 2: the line
+    /// // y = z = 2, where the two offsets cross. It reaches the wall x = 4 at its own parameter 4.
+    /// let plane = |normal| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, normal, Vec3::X).expect("a frame")));
+    /// let (floor, side, wall) = (plane(Vec3::Z), plane(Vec3::Y), {
+    ///     let frame = Frame::new(Vec3::new(4.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("a frame");
+    ///     Surface::Plane(Plane::new(frame))
+    /// });
+    /// let along_x = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    /// let lifted = |surface| LiftedCurve { carrier: Carrier { surface, pcurve: along_x.clone() }, lift: 2.0 };
+    /// let between = BisectorCurve::between([lifted(&floor), lifted(&side)]);
+    /// let (point, velocity) = between.point(1.0).expect("planes have normals");
+    /// assert!(point.coincides(Vec3::new(1.0, 2.0, 2.0), 1e-12) && velocity.coincides(Vec3::X, 1e-12));
+    /// let at_wall = AtDistance { surface: &wall, distance: 0.0, near: Vec2::ZERO };
+    /// let end = between.reaching(at_wall, 1.0).expect("the line runs across the wall");
+    /// assert!((end.t - 4.0).abs() < 1e-9 && end.position.coincides(Vec3::new(4.0, 2.0, 2.0), 1e-9));
+    /// ```
+    pub fn between(sides: [LiftedCurve<'s>; 2]) -> BisectorCurve<'s> {
+        let [a, b] = [sides[0].lift, sides[1].lift];
+        assert!(
+            a.is_finite()
+                && b.is_finite()
+                && [a, b]
+                    .iter()
+                    .all(|lift| classify(lift.abs(), LINEAR_RESOLUTION) == Comparison::Greater)
+                && classify(a.abs() - b.abs(), LINEAR_RESOLUTION) == Comparison::Within,
+            "the two curves of an edge are lifted by one distance other than 0, got {a} and {b}"
+        );
+        let sense = match Roots::sign(a * b) {
+            Ordering::Less => -1.0,
+            Ordering::Equal | Ordering::Greater => 1.0,
         };
-        Ok(first_place(&at, (from, to), side.near, tol)?.map(Walked::place))
+        BisectorCurve { sides, sense }
+    }
+
+    /// The range over which both curves on the surfaces are defined.
+    fn given(&self) -> Option<Range> {
+        let [a, b] = [&self.sides[0], &self.sides[1]].map(Running::defined);
+        let (a, b) = (a?, b?);
+        let lo = larger_exact(
+            a.lo(),
+            b.lo(),
+            "the starts of two intervals: both curves are defined from the later",
+        );
+        let hi = smaller_exact(
+            a.hi(),
+            b.hi(),
+            "the ends of two intervals: both curves are defined to the earlier",
+        );
+        (compare_exact(
+            lo,
+            hi,
+            "the ends of the common interval, which is empty where they pass",
+        ) != Ordering::Greater)
+            .then(|| Range::new(lo, hi))
+    }
+
+    /// The parameter nearest `t` at which both curves on the surfaces are defined.
+    fn held(&self, t: f64) -> Option<f64> {
+        let given = self.given()?;
+        Some(clamp_exact(
+            t,
+            given.lo(),
+            given.hi(),
+            "a parameter against the ends of what is given, beyond which the curve runs on straight from the end",
+        ))
+    }
+
+    /// The point at `t` and its derivative by t. Beyond the end of a curve on a surface the point runs on along the
+    /// tangent there: how far it leaves the offsets on the way, the caller measures. None where a surface has no normal
+    /// there, or the faces fold back onto each other: their tangent planes moved to the sides of their lifts have no
+    /// crossing.
+    ///
+    /// # Preconditions
+    /// `t` is finite.
+    ///
+    /// # Cost
+    /// That of two points of a lifted curve ([`LiftedCurve::point`]).
+    pub fn point(&self, t: f64) -> Option<(Vec3, Vec3)> {
+        assert!(t.is_finite(), "a curve has a point at a finite parameter, got {t}");
+        let held = self.held(t)?;
+        let (point, velocity) = self.point_within(held)?;
+        Some((point + velocity * (t - held), velocity))
+    }
+
+    /// [`BisectorCurve::point`] at a parameter at which both curves are defined.
+    fn point_within(&self, t: f64) -> Option<(Vec3, Vec3)> {
+        let [([(p, dp), (n, dn)], a), ([(q, dq), (m, dm)], b)] = [
+            (self.sides[0].unlifted(t)?, self.sides[0].lift),
+            (self.sides[1].unlifted(t)?, self.sides[1].lift),
+        ];
+        let open = 1.0 + self.sense * n.dot(m);
+        if classify(open, ANGULAR_RESOLUTION) != Comparison::Greater {
+            return None;
+        }
+        let opens = self.sense * (dn.dot(m) + n.dot(dm));
+        let way = (n * a + m * b) * (1.0 / open);
+        let rate = (dn * a + dm * b - way * opens) * (1.0 / open);
+        Some(((p + q) * 0.5 + way, (dp + dq) * 0.5 + rate))
+    }
+
+    /// The point of the crossing of the two offsets in the plane across the curve at `t`, as far as it is determined:
+    /// from the point q of the curve ([`BisectorCurve::point`]) by the step δ in that plane that makes
+    ///
+    /// Σ (mₖ(q + δ))² + (`open` · δ·l)²
+    ///
+    /// least, mₖ the misses of the distances from the two surfaces and l the direction in the plane along both tangent
+    /// planes, across the edge. Where the sine of the angle between the faces is large against `open` it is the
+    /// crossing; where it is small the point stays at q, since a miss within the tolerance would move the crossing
+    /// farther than is known; between them it passes from the one to the other without a jump.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter of the edge.
+    /// - `open`: the sine below which the crossing is not determined: the tolerance to which the faces are known over
+    ///   the distance the crossing may lie off.
+    ///
+    /// # Returns
+    /// The point with (u, v) of its feet on the two surfaces. None where the curve has no point there or stands still,
+    /// a point on the way has no foot, or the steps do not come to rest.
+    ///
+    /// # Preconditions
+    /// `t` is finite, `open` > 0.
+    ///
+    /// # Cost
+    /// Per step two feet; two or three steps.
+    pub fn crossing(&self, t: f64, open: f64) -> Option<(Vec3, [Vec2; 2])> {
+        assert!(
+            open.is_finite() && Roots::sign(open) == Ordering::Greater,
+            "a crossing is determined from a positive sine, got {open}"
+        );
+        let held = self.held(t)?;
+        let (start, velocity) = self.point(t)?;
+        let along = velocity.normalized()?;
+        let sides = [0, 1].map(|k| {
+            let LiftedCurve { carrier, lift } = &self.sides[k];
+            AtDistance {
+                surface: carrier.surface,
+                distance: *lift,
+                near: carrier.pcurve.eval(held),
+            }
+        });
+        let regions = [sides[0].region(), sides[1].region()];
+        let mut feet = [sides[0].near, sides[1].near];
+        let mut across: Option<Vec3> = None;
+        let mut step = Vec3::ZERO;
+        for _ in 0..NEWTON_MAX_STEPS {
+            let mut normals = [Vec3::ZERO; 2];
+            let mut misses = [0.0; 2];
+            for k in 0..2 {
+                (misses[k], feet[k], normals[k]) = sides[k].miss(regions[k], start + step, feet[k])?;
+            }
+            // Between the two normals, and across that along both faces: the directions of the first step are kept.
+            let l = match across {
+                Some(l) => l,
+                None => *across.insert(along.cross(normals[0] + normals[1] * self.sense).normalized()?),
+            };
+            let up = l.cross(along);
+            let rates = normals.map(|n| (n.dot(up), n.dot(l)));
+            let sum = |of: &dyn Fn(usize) -> f64| of(0) + of(1);
+            let system = [
+                [sum(&|k| rates[k].0 * rates[k].0), sum(&|k| rates[k].0 * rates[k].1)],
+                [
+                    sum(&|k| rates[k].0 * rates[k].1),
+                    sum(&|k| rates[k].1 * rates[k].1) + open * open,
+                ],
+            ];
+            let right = [
+                -sum(&|k| rates[k].0 * misses[k]),
+                -sum(&|k| rates[k].1 * misses[k]) - open * open * step.dot(l),
+            ];
+            let [x, y] = solve_small(system, right)?;
+            let next = up * x + l * y;
+            step = step + next;
+            if next.coincides(Vec3::ZERO, CORRECTOR_TARGET) {
+                return Some((start + step, feet));
+            }
+        }
+        None
+    }
+
+    /// The place nearest `start` where the curve lies at the distance of `side` from its surface: that of
+    /// [`LiftedCurve::reaching`] on this curve, with its parameters, preconditions, errors and cost. E.g. the end of
+    /// the new edge between two offset faces on the offset of a third.
+    pub fn reaching(&self, side: AtDistance<'_>, start: f64) -> Result<LiftedPoint, SolveError> {
+        assert!(
+            start.is_finite() && side.distance.is_finite(),
+            "a place is sought from a finite start at a finite distance, got {start} and {}",
+            side.distance
+        );
+        reaching(self, side, start)
+    }
+
+    /// The place of the curve nearest `point`, sought by Newton from `start`: that of [`LiftedCurve::foot_of`] on this
+    /// curve, with its parameters, preconditions, errors and cost.
+    pub fn foot_of(&self, point: Vec3, start: f64) -> Result<(f64, Vec3), SolveError> {
+        assert!(
+            start.is_finite() && point.is_finite(),
+            "the foot of a finite point is sought from a finite start, got {point:?} and {start}"
+        );
+        foot_of(self, point, start)
+    }
+
+    /// How far the point at `t` misses the distance of `side` from its surface: that of [`LiftedCurve::miss`] on this
+    /// curve, with its preconditions, errors and cost.
+    pub fn miss(&self, side: AtDistance<'_>, t: f64) -> Result<f64, SolveError> {
+        miss(self, side, t)
+    }
+}
+
+/// The new edge of an offset sheet over one of the sheet, known without the offsets as surfaces: the place on it
+/// nearest a point can be sought ([`EdgeImage::common_point`]).
+///
+/// Invariant: the `open` of a crossing is finite and above 0. Established by whoever makes it.
+///
+/// # Cost
+/// The larger of its variants, no allocation of its own.
+#[derive(Clone, Debug)]
+pub enum EdgeImage<'s> {
+    /// The curve of the edge on one face, lifted off it: where the faces beside it have one image of the edge.
+    Lifted(LiftedCurve<'s>),
+    /// The crossing of the offsets of the two faces beside the curve between the two images, as far as it is determined
+    /// ([`BisectorCurve::crossing`]). It runs along that curve up to the second order, so the velocity of the curve is
+    /// taken for its own.
+    Crossing {
+        /// The curve between the images.
+        beside: BisectorCurve<'s>,
+        /// The sine of the angle between the faces below which the crossing is not determined.
+        open: f64,
+    },
+}
+
+impl Running for EdgeImage<'_> {
+    fn point(&self, t: f64) -> Option<(Vec3, Vec3)> {
+        match self {
+            EdgeImage::Lifted(curve) => curve.point(t),
+            EdgeImage::Crossing { beside, open } => {
+                let (_, velocity) = beside.point(t)?;
+                Some((beside.crossing(t, *open)?.0, velocity))
+            }
+        }
+    }
+
+    fn defined(&self) -> Option<Range> {
+        match self {
+            EdgeImage::Lifted(curve) => curve.defined(),
+            EdgeImage::Crossing { beside, .. } => beside.defined(),
+        }
+    }
+}
+
+impl EdgeImage<'_> {
+    /// The place of the image nearest `point`, sought from `start`: as [`LiftedCurve::foot_of`], with its
+    /// preconditions, errors and cost; per step on a crossing that of [`BisectorCurve::crossing`].
+    pub fn foot_of(&self, point: Vec3, start: f64) -> Result<(f64, Vec3), SolveError> {
+        match self {
+            EdgeImage::Lifted(curve) => curve.foot_of(point, start),
+            EdgeImage::Crossing { .. } => {
+                assert!(
+                    start.is_finite() && point.is_finite(),
+                    "the foot of a finite point is sought from a finite start, got {point:?} and {start}"
+                );
+                foot_of(self, point, start)
+            }
+        }
+    }
+
+    /// The point nearest all of `images`, each with the parameter of its end at the vertex they share: the one with the
+    /// least sum of the squares of its distances from them. The vertex of an offset sheet at which faces meet that are
+    /// all nearly tangent to each other: every point near the images of the vertex lies on all the offsets within the
+    /// second order, so the offsets do not tell it; the images of the edges, which run across each other, do.
+    ///
+    /// Each step replaces every image by its tangent line at its place nearest the point so far, or at its end where
+    /// that place lies beyond it, and takes the point nearest those lines: one linear system of three equations.
+    ///
+    /// # Returns
+    /// The point; how far it lies from the images, the caller measures ([`EdgeImage::foot_of`]).
+    ///
+    /// # Preconditions
+    /// At least two images, each defined at its parameter, which is finite.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where the images all run in one direction, which leaves a line of points;
+    /// [`SolveError::Unheld`] where an image has no point at its parameter or stands still there;
+    /// [`SolveError::NotConverged`] where the steps do not come to rest within [`CORRECTOR_TARGET`].
+    ///
+    /// # Cost
+    /// Per step a foot and a point on each image, no allocation; two or three steps where the point lies near the ends.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{EdgeImage, LiftedCurve};
+    /// use pm_geometry::{Carrier, Frame, Line2, PCurve, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // Two edges on the plane z = 0, along x through y = 1 and along y through x = 2, lifted by 3: they cross there.
+    /// let floor = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let image = |from, along| {
+    ///     let pcurve = PCurve::Line2(Line2::new(from, along));
+    ///     EdgeImage::Lifted(LiftedCurve { carrier: Carrier { surface: &floor, pcurve }, lift: 3.0 })
+    /// };
+    /// let images = [
+    ///     (image(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)), 0.0),
+    ///     (image(Vec2::new(2.0, 0.0), Vec2::new(0.0, 1.0)), 0.0),
+    /// ];
+    /// let point = EdgeImage::common_point(&images).expect("they run across each other");
+    /// assert!(point.coincides(Vec3::new(2.0, 1.0, 3.0), 1e-9));
+    /// ```
+    pub fn common_point(images: &[(EdgeImage<'_>, f64)]) -> Result<Vec3, SolveError> {
+        assert!(images.len() >= 2, "a point is common to at least two images");
+        let mut point = images[0].0.point(images[0].1).ok_or(SolveError::Unheld)?.0;
+        for _ in 0..NEWTON_MAX_STEPS {
+            let mut system = [[0.0; 3]; 3];
+            let mut right = [0.0; 3];
+            for (image, end) in images {
+                let near = image.foot_of(point, *end).map_or(*end, |(t, _)| t);
+                let (on, velocity) = image.point(near).ok_or(SolveError::Unheld)?;
+                let along = velocity.normalized().ok_or(SolveError::Unheld)?;
+                // The part of a vector across the line: v − (v · a) a.
+                let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| axis - along * along.dot(axis));
+                for ((row, value), axis) in system.iter_mut().zip(&mut right).zip(axes) {
+                    row[0] += axis.x;
+                    row[1] += axis.y;
+                    row[2] += axis.z;
+                    *value += axis.dot(on);
+                }
+            }
+            let [x, y, z] = solve_small(system, right).ok_or(SolveError::Singular)?;
+            let next = Vec3::new(x, y, z);
+            if next.coincides(point, CORRECTOR_TARGET) {
+                return Ok(next);
+            }
+            point = next;
+        }
+        Err(SolveError::NotConverged)
     }
 }
 
@@ -2034,5 +2463,128 @@ mod tests {
             .expect("feet everywhere")
             .expect("it touches");
         assert!(walked.t.abs() <= tol / 3.0, "{walked:?}");
+    }
+
+    /// The x axis on the plane z = 0 and on the graph z = a · x · y + b · y, both lifted by `lift`: along the axis the
+    /// tangent of the angle between the two is a · x + b.
+    fn between_ground_and_graph<'s>(ground: &'s Surface, graph: &'s Surface, lift: f64) -> BisectorCurve<'s> {
+        let lifted = |surface| LiftedCurve {
+            carrier: Carrier {
+                surface,
+                pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            },
+            lift,
+        };
+        BisectorCurve::between([lifted(ground), lifted(graph)])
+    }
+
+    #[test]
+    fn the_curve_between_two_images_lies_on_both_offsets_also_where_the_faces_are_tangent() {
+        // The angle passes zero at x = 0. From the offset of the graph the curve lies by its curvature over half the
+        // way between the images, of the second order: here below 1e-6 at the distance 2.
+        let ground = plane(Vec3::ZERO, Vec3::Z);
+        let twisted = graph(|x, y| 0.001 * x * y);
+        for lift in [2.0, -2.0] {
+            let curve = between_ground_and_graph(&ground, &twisted, lift);
+            for t in [-3.0, -1.0, 0.0, 1.5, 3.0] {
+                let (p, velocity) = curve.point(t).expect("both have a normal");
+                assert!((p.z - lift).abs() < 1e-9, "{p:?}");
+                assert!((signed_distance(&twisted, p, Vec2::new(t, 0.0)) - lift).abs() < 1e-6);
+                let h = 1e-4;
+                let [before, after] = [t - h, t + h].map(|t| curve.point(t).expect("defined").0);
+                assert!(velocity.coincides((after - before) * (0.5 / h), 1e-6));
+            }
+        }
+    }
+
+    #[test]
+    fn the_crossing_beside_that_curve_is_the_one_of_the_offsets_where_the_angle_determines_it() {
+        // At a slope of 0.5 the offsets of two planes cross in the curve itself; those of a plane and a bent graph
+        // beside it, on both offsets. At an angle of zero the point stays on the curve.
+        let ground = plane(Vec3::ZERO, Vec3::Z);
+        let open = 0.01;
+        let bent = graph(|_, y| 0.5 * y + 0.1 * y * y);
+        let curve = between_ground_and_graph(&ground, &bent, 1.0);
+        let (p, feet) = curve.crossing(1.0, open).expect("they cross");
+        let q = curve.point(1.0).expect("defined").0;
+        assert!(q.dist(p) > 1e-3, "the graph is bent: {q:?} {p:?}");
+        assert!((p.x - 1.0).abs() < NEAR && (p.z - 1.0).abs() < 1e-4, "{p:?}");
+        assert!((signed_distance(&bent, p, feet[1]) - 1.0).abs() < 1e-4);
+        let touching = graph(|_, y| 0.1 * y * y);
+        let curve = between_ground_and_graph(&ground, &touching, 1.0);
+        let (p, _) = curve.crossing(1.0, open).expect("it stays");
+        assert!(p.coincides(Vec3::new(1.0, 0.0, 1.0), NEAR), "{p:?}");
+    }
+
+    #[test]
+    fn the_curve_between_two_images_runs_on_straight_beyond_its_data_and_reaches_a_wall_there() {
+        // The graph is given up to x = 4, the wall stands at x = 4.5.
+        let ground = plane(Vec3::ZERO, Vec3::Z);
+        let twisted = graph(|x, y| 0.001 * x * y);
+        let curve = between_ground_and_graph(&ground, &twisted, 1.0);
+        let on_graph = &curve.sides[1];
+        assert!(on_graph.point(4.5).is_none() || curve.point(4.5).is_some());
+        let wall = plane(Vec3::new(4.5, 0.0, 0.0), Vec3::X);
+        let end = curve.reaching(at(&wall, 0.0, Vec2::ZERO), 4.0).expect("it runs on");
+        assert!((end.position.x - 4.5).abs() < NEAR);
+        assert!(curve.miss(at(&wall, 0.0, Vec2::ZERO), 4.0).expect("a foot") < 0.0);
+        // A point across the curve from there has its foot there.
+        let (_, along) = curve.point(end.t).expect("it runs on");
+        let across = along.cross(Vec3::Z).normalized().expect("along the ground");
+        let (t, foot) = curve.foot_of(end.position + across, 4.0).expect("a foot");
+        assert!((t - end.t).abs() < NEAR && foot.dist(end.position) < NEAR);
+    }
+
+    #[test]
+    fn the_point_common_to_images_that_pass_each_other_lies_between_them() {
+        // Along x at the height 1 and along y at the height 1.001: the point halfway between them where they cross.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let image = |from, along, lift| {
+            let pcurve = PCurve::Line2(Line2::new(from, along));
+            let carrier = Carrier {
+                surface: &floor,
+                pcurve,
+            };
+            EdgeImage::Lifted(LiftedCurve { carrier, lift })
+        };
+        let along_x = image(Vec2::ZERO, Vec2::new(1.0, 0.0), 1.0);
+        let along_y = image(Vec2::ZERO, Vec2::new(0.0, 1.0), 1.001);
+        let point = EdgeImage::common_point(&[(along_x.clone(), 0.5), (along_y, -0.5)]).expect("across each other");
+        assert!(point.coincides(Vec3::new(0.0, 0.0, 1.0005), 1e-9), "{point:?}");
+        assert_eq!(
+            EdgeImage::common_point(&[(along_x.clone(), 0.0), (along_x, 1.0)]),
+            Err(SolveError::Singular),
+            "a line of points"
+        );
+    }
+
+    #[test]
+    fn a_sharp_edge_tells_the_place_along_two_images_that_run_nearly_in_one_line() {
+        // The floor z = 0 and the wall y = 0, lifted by 1 each: the crossing of the two runs along x through (0, 1, 1).
+        // Two images on the floor run across it nearly along y, at x = 2 and at x = 2.0002.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let wall = plane(Vec3::ZERO, Vec3::Y);
+        let on = |surface: &Surface, from: Vec3, along: Vec3| {
+            let Surface::Plane(plane) = surface else {
+                unreachable!("two planes")
+            };
+            let frame = plane.frame();
+            let place = |v: Vec3| Vec2::new(v.dot(frame.x()), v.dot(frame.y()));
+            PCurve::Line2(Line2::new(place(from), place(along)))
+        };
+        let lifted = |surface, pcurve| LiftedCurve {
+            carrier: Carrier { surface, pcurve },
+            lift: 1.0,
+        };
+        let beside = BisectorCurve::between([&floor, &wall].map(|s| lifted(s, on(s, Vec3::ZERO, Vec3::X))));
+        let sharp = EdgeImage::Crossing { beside, open: 1e-2 };
+        let (_, foot) = sharp.foot_of(Vec3::new(3.0, 5.0, 7.0), 0.0).expect("a line");
+        assert!(foot.coincides(Vec3::new(3.0, 1.0, 1.0), 1e-9), "{foot:?}");
+
+        let image = |x: f64| EdgeImage::Lifted(lifted(&floor, on(&floor, Vec3::new(x, 0.0, 0.0), Vec3::Y)));
+        let ends = [(sharp, 0.0), (image(2.0), 0.0), (image(2.0002), 0.0)];
+        let point = EdgeImage::common_point(&ends).expect("across each other");
+        assert!(point.coincides(Vec3::new(2.0001, 1.0, 1.0), 1e-9), "{point:?}");
+        assert_eq!(EdgeImage::common_point(&ends[1..]), Err(SolveError::Singular));
     }
 }

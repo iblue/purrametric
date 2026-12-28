@@ -12,12 +12,12 @@
       "edges": 30,
       "vertices": 20,
       "genus": 0,
-      "volume": 16731.11345464673,
-      "area": 16930.204283749485,
+      "volume": 16731.122558413674,
+      "area": 16930.203713140025,
       "centroid": [
-        -33.060822889453576,
-        45.39556843723334,
-        38.89506488086007
+        -33.06081976539562,
+        45.39555990050384,
+        38.895083281332575
       ],
       "min": [
         -73.81004666071777,
@@ -199,7 +199,7 @@
         "BandParts": 6,
         "CandidatePairs": 743,
         "Classifications": 19,
-        "CurveEvaluations": 324011,
+        "CurveEvaluations": 336889,
         "CurveSurfaceIntersections": 150,
         "FaceIntersections": 5,
         "Fits": 18,
@@ -211,29 +211,31 @@
         "Projections": 12168,
         "RootSteps": 4337,
         "SubdivisionPairs": 1953,
-        "SurfaceEvaluations": 475218,
+        "SurfaceEvaluations": 479764,
         "SurfaceIntersections": 5
       }
     },
     {
       "feature": "Hollow 1",
       "counters": {
-        "Classifications": 62,
-        "CurveEvaluations": 125528,
+        "Classifications": 63,
+        "CurveEvaluations": 131718,
         "CurveSurfaceIntersections": 2,
         "FaceIntersections": 5,
-        "IsolationParts": 2332,
+        "Fits": 2,
+        "IsolationParts": 2032,
         "LeafCopies": 18,
-        "MarchingSteps": 1821,
-        "NewtonSolves": 6410,
-        "NewtonSteps": 7812,
-        "NotConverged": 11,
-        "Projections": 1305,
-        "QuadratureIntervals": 732,
-        "RootSteps": 628,
+        "MarchingSteps": 1272,
+        "MatrixRounds": 1505,
+        "NewtonSolves": 10941,
+        "NewtonSteps": 17674,
+        "NotConverged": 2,
+        "Projections": 1316,
+        "QuadratureIntervals": 797,
+        "RootSteps": 454,
         "SubdivisionPairs": 891,
-        "SurfaceEvaluations": 222580,
-        "SurfaceIntersections": 20
+        "SurfaceEvaluations": 238589,
+        "SurfaceIntersections": 19
       }
     }
   ]

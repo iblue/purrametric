@@ -197,6 +197,7 @@ pub(super) fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([V
                             position: images.points[0],
                             uv: [0, 1].map(|face| moving[face].carry.point(uv[face])),
                             tangent: true,
+                            open: false,
                         });
                     }
                 }
@@ -219,6 +220,7 @@ pub(super) fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([V
                     position: found.position,
                     uv: feet,
                     tangent: false,
+                    open: false,
                 })
             })
             .collect()
