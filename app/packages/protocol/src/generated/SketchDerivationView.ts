@@ -37,4 +37,10 @@ held: boolean,
 /**
  * Its link to another component of the assembly the part is edited in, if it takes its geometry from one.
  */
-link: SketchLinkView | null, };
+link: SketchLinkView | null, 
+/**
+ * How far what a `Convert` of a planar sketch takes lies beside the plane of the sketch, in millimetres: the
+ * nearest and the farthest distance over the ranges of its curves. Absent where it lies in the plane, for every
+ * other kind, in a sketch in space or on Faces and for a held derivation, which has no source to measure.
+ */
+beside?: [number, number], };

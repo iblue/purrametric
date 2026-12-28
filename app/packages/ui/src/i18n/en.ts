@@ -812,6 +812,8 @@ export const en = {
   'sketch.selection': 'Selection',
   'sketch.derivations': 'Derived geometry',
   'sketch.offsetDistance': 'distance {distance} mm',
+  'sketch.beside': '{distance} mm beside the sketch plane',
+  'sketch.besideRange': '{nearest} to {farthest} mm beside the sketch plane',
   'sketch.editOffset': 'Change the distance',
   'sketch.link.follows': 'follows {component}',
   'sketch.link.followsFrom': 'follows {component} as seen from {place}',

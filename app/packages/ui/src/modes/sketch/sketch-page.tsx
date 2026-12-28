@@ -99,7 +99,8 @@ function isLostLink({ code, objects }: Revived<ErrorView>, name: NameId): boolea
 }
 
 /**
- * The derivations of the open sketch listed on its page, each with its distance if it is an offset, the component it
+ * The derivations of the open sketch listed on its page, each with its distance if it is an offset, how far what it
+ * takes lies beside the plane of the sketch, which its image does not show, the component it
  * follows if it takes its geometry from one, and what can be done with it: another distance, and to break its link,
  * after which it keeps its geometry where it is. The boundary of the Faces of a Surface Sketch keeps its link, as the
  * sketch lies on them; a link made from another place of the part in the assembly can only be broken there, which its
@@ -121,7 +122,14 @@ function DerivationList({ derivations }: { readonly derivations: readonly Revive
     from === null
       ? t('sketch.link.follows', { component: component(path) })
       : t('sketch.link.followsFrom', { component: component(path), place: component(from) });
-  const notes = ({ kind, link, held }: Revived<SketchDerivationView>): readonly string[] => [
+  const besideText = ([nearest, farthest]: readonly [number, number]) => {
+    const [from, to] = [formatNumber(locale, nearest), formatNumber(locale, farthest)];
+    return from === to
+      ? t('sketch.beside', { distance: to })
+      : t('sketch.besideRange', { nearest: from, farthest: to });
+  };
+  const notes = ({ kind, link, held, beside }: Revived<SketchDerivationView>): readonly string[] => [
+    ...(beside === undefined ? [] : [besideText(beside)]),
     ...(kind.type === 'offset' ? [t('sketch.offsetDistance', { distance: formatNumber(locale, kind.distance) })] : []),
     ...(link === null ? [] : [followed(link)]),
     ...(held && link === null ? [t('sketch.link.none')] : []),
@@ -207,12 +215,19 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
   const text = selectedText(state.selection, lookup);
   const fullness = tool === 'conic' ? previewedFullness(lookup) : null;
   // The links to other components always show: what follows another component is no matter of the selection.
+  // Those of what a selected constraint holds show as well: it holds the image, not what the image is taken from.
+  const concerned = new Set([
+    ...state.selection,
+    ...sketch.constraints
+      .filter((constraint) => selected.has(constraint.name))
+      .flatMap((constraint) => constrainedNames(constraint.constraint)),
+  ]);
   const listedDerivations = sketch.derivations.filter(
     (derivation) =>
       derivation.link !== null ||
-      selected.has(derivation.name) ||
-      sketch.entities.some((entity) => entity.derivation === derivation.name && selected.has(entity.name)) ||
-      sketch.points.some((point) => point.derivation === derivation.name && selected.has(point.name)),
+      concerned.has(derivation.name) ||
+      sketch.entities.some((entity) => entity.derivation === derivation.name && concerned.has(entity.name)) ||
+      sketch.points.some((point) => point.derivation === derivation.name && concerned.has(point.name)),
   );
   const constraintsOfSelection = sketch.constraints.filter(
     (constraint) =>

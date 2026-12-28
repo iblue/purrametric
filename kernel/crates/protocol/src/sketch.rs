@@ -1474,6 +1474,12 @@ pub struct SketchDerivationView {
     pub held: bool,
     /// Its link to another component of the assembly the part is edited in, if it takes its geometry from one.
     pub link: Option<SketchLinkView>,
+    /// How far what a `Convert` of a planar sketch takes lies beside the plane of the sketch, in millimetres: the
+    /// nearest and the farthest distance over the ranges of its curves. Absent where it lies in the plane, for every
+    /// other kind, in a sketch in space or on Faces and for a held derivation, which has no source to measure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub beside: Option<[f64; 2]>,
 }
 
 /// The link of a derivation of the open sketch to another component of the assembly around: the sketch follows it when

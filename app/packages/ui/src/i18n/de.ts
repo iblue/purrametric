@@ -848,6 +848,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.selection': 'Auswahl',
   'sketch.derivations': 'Übernommene Geometrie',
   'sketch.offsetDistance': 'Abstand {distance} mm',
+  'sketch.beside': '{distance} mm neben der Skizzenebene',
+  'sketch.besideRange': '{nearest} bis {farthest} mm neben der Skizzenebene',
   'sketch.editOffset': 'Abstand ändern',
   'sketch.link.follows': 'folgt {component}',
   'sketch.link.followsFrom': 'folgt {component}, von {place} aus gesehen',

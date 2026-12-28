@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, LowerBound, MODEL_EXTENT, MODEL_SPACING, Placement,
-    Quadrature, Range, Roots, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact, composed,
-    cos_sin_derivative, same_parameter, sin, smaller_exact, sqrt,
+    Quadrature, Range, Roots, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact,
+    compare_with_tolerance, composed, cos_sin_derivative, larger_exact, largest_exact, same_parameter, sin,
+    smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -35,6 +36,12 @@ use crate::wave::Wave;
 /// regular curve is continuous, so that the cones narrow under halving; one that needs more turns round within a
 /// millionth of the range, as a spline does that is a cusp but for the linear resolution. Depends on nothing else.
 const CONE_HALVINGS_MAX: usize = 20;
+
+/// How often a part of a curve on a surface is halved at most while its extent along a direction is sought
+/// ([`Curve::extent_along_tightly`]): a part of 2⁻¹⁶ of the range, over which a curve as long as the model space is wide
+/// moves by less than a millimetre and near an extreme, where it moves by the square of the part, by less than any
+/// tolerance. Reached only where the curve has no bound of its derivative that narrows. Depends on nothing else.
+const EXTENT_HALVINGS_MAX: usize = 16;
 
 /// A curve in space. Only the variants of the types that exist are present; a new type is a new variant.
 ///
@@ -566,6 +573,60 @@ impl Curve {
         Some(parts)
     }
 
+    /// The smallest and the largest value of d · C(t) over [t0, t1], each a value the curve reaches and at most `tol`
+    /// short of the true one, where [`CurveEval::extent_along`] only holds the curve from outside.
+    ///
+    /// | Curve | How |
+    /// |---|---|
+    /// | line, circle, ellipse | the closed form of [`CurveEval::extent_along`], exact |
+    /// | NURBS | branch and bound over the hulls of its pieces ([`crate::Nurbs::extent_along_tightly`]) |
+    /// | curve on a surface | branch and bound over its spans: a part over which d · C′ keeps its sign reaches its extremes at its ends; any other is bounded by its box and by its ends and the largest slope, and halved while that bound lies beyond the value reached by more than `tol` |
+    ///
+    /// A part of a curve on a surface that was halved [`EXTENT_HALVINGS_MAX`] times counts by its ends.
+    ///
+    /// # Parameters
+    /// - `t0`, `t1`: the range.
+    /// - `d`: the direction; its length scales the result.
+    /// - `tol`: how far short of the true value a result may fall, in the unit of d · C.
+    ///
+    /// # Returns
+    /// (smallest, largest).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite and in the domain; `tol` > 0.
+    ///
+    /// # Cost
+    /// O(1) for a line and a conic; that of [`crate::Nurbs::extent_along_tightly`] for a NURBS curve; for a curve on a
+    /// surface a box of its derivative, one of its points and an evaluation per part, about log₂(width of a span /
+    /// √`tol`) parts per extreme.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    ///
+    /// // A half of the unit circle about x, above z = 0: between 0 and 1 high.
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"), 1.0));
+    /// let (lo, hi) = circle.extent_along_tightly(0.0, std::f64::consts::PI, Vec3::Z, LINEAR_RESOLUTION);
+    /// assert!(lo.abs() < 1e-15 && (hi - 1.0).abs() < 1e-15);
+    /// ```
+    pub fn extent_along_tightly(&self, t0: f64, t1: f64, d: Vec3, tol: f64) -> (f64, f64) {
+        assert!(
+            t0.is_finite() && t1.is_finite(),
+            "the extent of a part of a curve is taken over a finite range, got [{t0}, {t1}]"
+        );
+        match self {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => self.extent_along(t0, t1, d),
+            Curve::Nurbs(nurbs) => nurbs
+                .extent_along_tightly(t0, t1, d, tol)
+                .expect("a NURBS curve over a finite range is bounded"),
+            Curve::Surface(on) => (
+                -on.largest_along((t0, t1), d * -1.0, tol),
+                on.largest_along((t0, t1), d, tol),
+            ),
+        }
+    }
+
     /// The unit direction the tangent of the curve turns about over [t0, t1], from which a frame carried along it
     /// takes its binormal: the normal of the plane the curve lies in ([`Curve::plane`] within `tol`), for a straight
     /// curve, which lies in every plane through its line, a perpendicular of its chord ([`Vec3::any_perpendicular`]),
@@ -595,6 +656,62 @@ impl Curve {
 
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
 /// application.
+impl SurfaceCurve {
+    /// The largest value of d · C(t) over [t0, t1] that the parts examined reach, at most `tol` short of the true one
+    /// ([`Curve::extent_along_tightly`]).
+    fn largest_along(&self, (t0, t1): (f64, f64), d: Vec3, tol: f64) -> f64 {
+        let value = |t: f64| self.eval(t).dot(d);
+        let spans = self.spans(t0, t1);
+        let mut reached = largest_exact(
+            spans.iter().map(|&t| value(t)),
+            f64::NEG_INFINITY,
+            "values of the curve at the ends of its spans, the largest of which it reaches",
+        );
+        let mut open: Vec<(f64, f64, usize)> = spans.windows(2).map(|w| (w[0], w[1], 0)).collect();
+        while let Some((a, b, depth)) = open.pop() {
+            let (falling, rising) = self.derivative_box(a, b).extent_along(d);
+            let slope = smaller_exact(
+                larger_exact(
+                    rising,
+                    0.0,
+                    "a slope that never rises leaves the start the largest value",
+                ),
+                larger_exact(
+                    -falling,
+                    0.0,
+                    "a slope that never falls leaves the end the largest value",
+                ),
+                "bounds from the two ends of a part, of which either holds",
+            );
+            // From the end the slope leads away from least, the curve gains no more than that slope over the part.
+            let ends = larger_exact(value(a), value(b), "values at the ends of a part, both reached");
+            let by_slope = ends + slope * (b - a);
+            let by_box = self.part_box(a, b).extent_along(d).1;
+            let bound = smaller_exact(
+                by_slope,
+                by_box,
+                "two bounds of one part, of which the smaller holds as well",
+            );
+            match compare_with_tolerance(bound, reached, tol) {
+                Comparison::Less | Comparison::Within => continue,
+                Comparison::Greater => {}
+            }
+            if depth == EXTENT_HALVINGS_MAX || same_parameter(a, b) {
+                continue;
+            }
+            let middle = a + (b - a) / 2.0;
+            reached = larger_exact(
+                reached,
+                value(middle),
+                "values the curve reaches, of which the larger counts",
+            );
+            open.push((a, middle, depth + 1));
+            open.push((middle, b, depth + 1));
+        }
+        reached
+    }
+}
+
 impl Curve {
     /// The same curve run the other way: its point at t is the point of this curve at −t, so that it runs over
     /// [−t1, −t0] from the end of [t0, t1] to its start, with the opposite tangent. Every kind stays the same kind: a
@@ -2035,7 +2152,7 @@ fn flipped(frame: &Frame) -> Frame {
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_numerics::{Quadrature, asin};
+    use pm_numerics::{Quadrature, Vec2, asin};
 
     use super::*;
 
@@ -2046,6 +2163,52 @@ mod tests {
         Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic"),
         ))
+    }
+
+    #[test]
+    fn the_tight_extent_is_reached_on_every_type_of_curve_and_only_within_its_range() {
+        let tol = 1e-7;
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.3, -0.2, 1.0), Vec3::X).expect("a frame");
+        let sphere = Surface::Sphere(crate::sphere::Sphere::new(frame, 4.0));
+        let cylinder = Surface::Cylinder(crate::cylinder::Cylinder::new(frame, 2.0));
+        let drawn = |from: Vec2, along: Vec2| PCurve::Line2(crate::line2::Line2::new(from, along));
+        let on = |surface: &Surface, from: Vec2, along: Vec2| {
+            Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), drawn(from, along))))
+        };
+        let curves = [
+            Curve::Line(Line::new(Vec3::Y, Vec3::Z)),
+            Curve::Circle(Circle::new(frame, 2.0)),
+            Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0)),
+            bezier([
+                Vec3::ZERO,
+                Vec3::new(1.0, 3.0, 5.0),
+                Vec3::new(2.0, -3.0, 4.0),
+                Vec3::X * 3.0,
+            ]),
+            on(&sphere, Vec2::new(0.1, -0.4), Vec2::new(0.8, 0.6)),
+            on(&cylinder, Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)),
+            // A circle across the axis, whose height along the axis is one value.
+            on(&cylinder, Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)),
+        ];
+        let samples = 20_000;
+        for (n, curve) in curves.iter().enumerate() {
+            for (t0, t1) in [(0.0, 1.0), (0.2, 0.7)] {
+                for d in [Vec3::Z, frame.z(), Vec3::new(0.6, 0.0, -0.8)] {
+                    let (lo, hi) = curve.extent_along_tightly(t0, t1, d, tol);
+                    let values = (0..=samples).map(|k| curve.eval(t0 + (t1 - t0) * k as f64 / samples as f64).dot(d));
+                    let (least, most) = values.fold((f64::MAX, f64::MIN), |(l, m), v| (l.min(v), m.max(v)));
+                    // Sampled values lie inside the true extent, by less than the tolerance at this spacing.
+                    assert!(
+                        (lo - least).abs() <= 2.0 * tol,
+                        "curve {n} along {d:?}: {lo} instead of {least}"
+                    );
+                    assert!(
+                        (hi - most).abs() <= 2.0 * tol,
+                        "curve {n} along {d:?}: {hi} instead of {most}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
