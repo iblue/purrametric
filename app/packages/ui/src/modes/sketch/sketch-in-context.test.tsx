@@ -205,6 +205,36 @@ describe('The links of the sketch to other components', () => {
     expect(screen.getByText(follows)).toBeTruthy();
   });
 
+  it('say how far what is converted lies beside the plane, for its image and for a constraint on it', async () => {
+    const converted = derivation({ sources: [4711], beside: [0.0373, 0.0373] });
+    const constraint = {
+      name: 62,
+      constraint: { type: 'pointOnCurve', point: 61, curve: 1 },
+      dimension: null,
+    } as const;
+    const { app } = await sketchInContext(SURROUNDINGS, [converted]);
+    act(() =>
+      app.store.setState(({ sketch }) => ({
+        sketch: sketch && { ...sketch, constraints: [...sketch.constraints, constraint] },
+      })),
+    );
+    // Shown with the digits every number is shown with.
+    const text = t('sketch.beside', { distance: '0.037' });
+    expect(screen.queryByText(text)).toBeNull();
+    act(() => app.actions.select([62]));
+    expect(await screen.findByText(text)).toBeTruthy();
+    act(() => app.actions.select([]));
+    expect(screen.queryByText(text)).toBeNull();
+    act(() => app.actions.select([61]));
+    expect(await screen.findByText(text)).toBeTruthy();
+  });
+
+  it('give the nearest and the farthest distance where they differ', async () => {
+    const { app } = await sketchInContext(SURROUNDINGS, [derivation({ sources: [4711], beside: [0, 1.25] })]);
+    act(() => app.actions.select([61]));
+    expect(await screen.findByText(t('sketch.besideRange', { nearest: '0', farthest: '1.25' }))).toBeTruthy();
+  });
+
   it('of an offset to curves of the sketch itself is broken from the selection as well', async () => {
     const offset = { kind: { type: 'offset', distance: 2 }, ownSources: [1000] } as const;
     const { app } = await sketchInContext(SURROUNDINGS, [
