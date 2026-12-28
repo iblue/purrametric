@@ -647,14 +647,14 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pm-numerics"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-trace",
 ]
 
 [[package]]
 name = "pm-trace"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 
 [[package]]
 name = "portable-atomic"
