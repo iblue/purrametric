@@ -2603,7 +2603,7 @@ fn lane_pcurve(face: FaceRef<'_>, edge: EdgeId) -> PCurve {
 /// O(lanes) for the tolerance and that of the comparison of the definitions; the boxes of both faces where a direction
 /// decides.
 fn lie_on_one_surface(a: FaceRef<'_>, b: FaceRef<'_>) -> bool {
-    let tol = pm_face_algorithms::pair_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance());
+    let tol = a.intersection_tolerance(b);
     let size = || a.space_box().union(&b.space_box()).diagonal();
     match a.surface().coincidence(b.surface(), tol, size) {
         Coincidence::Same => true,
