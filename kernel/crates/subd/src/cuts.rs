@@ -9,9 +9,8 @@
 //!
 //! and is closed under going straight on: if an edge at a vertex of four edges is a cut, the edge opposite to it at that
 //! vertex is a cut, where the two cells beside the opposite edge are regular cells of the level (otherwise it is a cut by
-//! rule 2 already). A pair of transverse creases at this vertex separates the two sides. There a cut may stop, as
-//! the two cuts along the creases already bound the rectangles on either side. The set is the least fixed point, so
-//! it does not depend on the order in which edges are visited.
+//! rule 2 already). In a compact layout a cut stops at a pair of transverse creases. The creases already bound the
+//! rectangles on either side. The set is the least fixed point, independent of the order in which edges are visited.
 //!
 //! # Closures
 //!
@@ -20,9 +19,9 @@
 //! the translation by which the group closes on itself, and the periods generate a lattice Λ of translations: the
 //! group is the region D of the places divided by Λ.
 //!
-//! The cuts run straight on through every vertex of four edges, so D has no reflex corner and no edge of its boundary
-//! ends inside it: D is a product I × J of two intervals of the whole numbers, each finite or all of them. A translation
-//! by (a, b) maps D onto itself, so a ≠ 0 needs I to be all whole numbers and b ≠ 0 needs J to be. A rotation would
+//! At a vertex of four edges each cut continues straight or meets a transverse line of cuts. Thus D has no reflex
+//! corner and no boundary ending inside it. D is a product I × J of intervals, each finite or all integers.
+//! If (a, b) translates D onto itself, a ≠ 0 needs I to be all integers and b ≠ 0 needs J to be. A rotation would
 //! have a fixed place inside D: a vertex of fewer than four cells, a cell glued to itself or an edge glued to itself,
 //! none of which a group of regular cells has. So Λ holds translations only, and the closures that exist are:
 //!
@@ -51,7 +50,7 @@
 //! along the line, whose two ring sides are the same ring of edges, joined after the shift: one Edge with both its Lanes
 //! in the Face of the tube, whose two uses start at places of the two sides that the shift sets apart.
 
-use crate::complex::CellKey;
+use crate::complex::{CellKey, Partition, SubdFaces};
 use crate::grid::{Quad, Side};
 use crate::local::Level;
 use crate::sharpness::Sharpness;
@@ -85,15 +84,15 @@ pub(crate) struct Rectangle {
 /// # Parameters
 /// - `level`: the level.
 /// - `regular`: for every face of the mesh whether it is a regular cell of the level.
-/// - `per_cage_face`: whether the edges that lie on edges of the cage are cuts.
+/// - `partition`: the rules for cuts at cage edges and transverse creases.
 ///
 /// # Returns
 /// The flags of the cuts: the least set that meets the rule of the module.
 ///
 /// # Cost
 /// O(edges): every edge is pushed at most once and looks at the four edges at each of its ends.
-pub(crate) fn cuts(level: &Level, regular: &[bool], per_cage_face: bool) -> Vec<bool> {
-    cuts_visiting(level, regular, per_cage_face, 0..level.mesh.edge_count())
+pub(crate) fn cuts(level: &Level, regular: &[bool], partition: Partition) -> Vec<bool> {
+    cuts_visiting(level, regular, partition, 0..level.mesh.edge_count())
 }
 
 /// The cuts of a level, visiting the edges in the order given: the same set for every order, which the tests check.
@@ -103,10 +102,11 @@ pub(crate) fn cuts(level: &Level, regular: &[bool], per_cage_face: bool) -> Vec<
 pub(crate) fn cuts_visiting(
     level: &Level,
     regular: &[bool],
-    per_cage_face: bool,
+    partition: Partition,
     order: impl Iterator<Item = usize>,
 ) -> Vec<bool> {
     let mesh = &level.mesh;
+    let per_cage_face = partition.faces() == SubdFaces::PerCageFace;
     let edges = mesh.edge_count();
     let mut cut = vec![false; edges];
     let mut pending = Vec::new();
@@ -123,6 +123,7 @@ pub(crate) fn cuts_visiting(
         for end in mesh.edge_ends(edge as usize) {
             if let Some(opposite) = opposite_edge(level, end as u32, edge)
                 && !cut[opposite as usize]
+                && (partition != Partition::Compact || !transverse_creases(level, end, edge, opposite))
             {
                 cut[opposite as usize] = true;
                 pending.push(opposite);
@@ -132,8 +133,19 @@ pub(crate) fn cuts_visiting(
     cut
 }
 
+/// Whether the two other edges at a regular vertex form a line of creases.
+///
+/// # Preconditions
+/// `edge` and `opposite` are opposite edges at the four-valent vertex `end`.
+fn transverse_creases(level: &Level, end: usize, edge: u32, opposite: u32) -> bool {
+    level
+        .edges_of(end)
+        .iter()
+        .all(|&e| e == edge || e == opposite || matches!(level.mesh.edge_sharpness(e as usize), Sharpness::Crease))
+}
+
 /// The edge opposite to `edge` at `vertex`, if the vertex has four edges and four faces around it: the edge at the
-/// vertex that shares no face with `edge`. Absent across a pair of transverse creases.
+/// vertex that shares no face with `edge`.
 fn opposite_edge(level: &Level, vertex: u32, edge: u32) -> Option<u32> {
     let edges = level.edges_of(vertex as usize);
     if edges.len() != 4 || level.faces_around(vertex as usize).len() != 4 {
@@ -147,11 +159,6 @@ fn opposite_edge(level: &Level, vertex: u32, edge: u32) -> Option<u32> {
         .iter()
         .copied()
         .find(|&e| e != edge && !on_face(e, first) && !on_face(e, second))
-        .filter(|&opposite| {
-            edges
-                .iter()
-                .any(|&e| e != edge && e != opposite && !matches!(mesh.edge_sharpness(e as usize), Sharpness::Crease))
-        })
 }
 
 /// A group of regular cells developed on the grid: the cells with their places, and the periods found on the way.

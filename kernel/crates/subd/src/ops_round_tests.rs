@@ -753,9 +753,24 @@ fn cage_face_normal(cage: &Cage, face: usize) -> Vec3 {
 #[test]
 fn the_deviation_of_a_cylinder_from_its_nominal_shape_is_measured() {
     let cage = built(cylinder(16, 4, BOTH, 2));
-    let complex = surface_of(&cage);
-    let deviation = worst(&samples(&complex, 8), |p| from_revolution(p, [10.0, 10.0], 25.0, BOTH));
-    assert_pinned(deviation, CYLINDER_DEVIATION);
+    let standard = surface_of(&cage);
+    let compact = cage
+        .compact_layout()
+        .expect("a capped cylinder has a compact layout")
+        .surface(&cage.positions())
+        .expect("a capped cylinder has a surface");
+    assert!(compact.faces().len() < standard.faces().len());
+    for (complex, periodic_walls) in [(&standard, 0), (&compact, 1)] {
+        let periodic = complex
+            .faces()
+            .iter()
+            .filter(|f| f.surface.u_knots().is_periodic() || f.surface.v_knots().is_periodic());
+        assert_eq!(periodic.count(), periodic_walls);
+        assert!(complex.components()[0].closed);
+        assert_eq!(complex.euler_characteristic(), characteristic(&cage));
+        let deviation = worst(&samples(complex, 8), |p| from_revolution(p, [10.0, 10.0], 25.0, BOTH));
+        assert_pinned(deviation, CYLINDER_DEVIATION);
+    }
 }
 
 #[test]

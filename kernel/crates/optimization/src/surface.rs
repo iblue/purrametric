@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
-use pm_subd::{Cage, CageBuilder, CageVertexId, Complex, FACE_SIDES_MAX, Sharpness, SubdError, SubdFaces, VALENCE_MAX};
+use pm_subd::{Cage, CageBuilder, CageVertexId, Complex, FACE_SIDES_MAX, Sharpness, SubdError, VALENCE_MAX};
 use pm_topology::FaceId;
 
 use crate::Failure;
@@ -137,7 +137,7 @@ impl Boundary {
     /// Finds the fullest step that preserves the orientation of every limit patch.
     /// Scaling is global so linked vertices stay symmetric and sections identical.
     pub(crate) fn limit(&mut self) -> Result<Complex, Failure> {
-        let layout = self.cage.layout(SubdFaces::Merged).map_err(|_| Failure::Surface)?;
+        let layout = self.cage.compact_layout().map_err(|_| Failure::Surface)?;
         for attempt in 0..=BISECTIONS + 1 {
             match layout.surface(&self.cage.positions()) {
                 Ok(complex)

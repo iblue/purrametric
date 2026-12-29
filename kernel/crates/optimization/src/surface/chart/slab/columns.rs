@@ -77,7 +77,19 @@ impl Samples<'_> {
         ((a..b).any(wet) && (b..c).any(dry) && (c..d).any(wet)) || self.channel(column, b, c)
     }
 
-    fn collect(&self, i: usize, runs: &mut Vec<[usize; 2]>) {
+    /// The final cut applies every reflected source and exclusion. A
+    /// paired chart can have only the reflection along its depth axis.
+    fn cut(&self, column: usize, z: usize) -> bool {
+        let i = self.index(column, z);
+        let mut cut = !self.domain.inside[i];
+        let side = self.chart.frame.side(super::super::SIDES_2D);
+        self.domain
+            .grid
+            .side_images(i, side, |(j, _)| cut |= !self.domain.inside[j]);
+        cut
+    }
+
+    fn collect(&self, i: usize, runs: &mut Vec<[usize; 2]>, recut: bool) {
         runs.clear();
         let col = self.chart.spans[i];
         if !col.present() {
@@ -98,7 +110,17 @@ impl Samples<'_> {
             while z < hi && self.occupied(i, z) {
                 z += 1;
             }
-            runs.push([start, z]);
+            // The final stock intersection cuts these gaps exactly. A
+            // continuation through removed stock supplies uninterrupted
+            // observations to the cubic fit on either side of the cut.
+            if recut
+                && let Some(previous) = runs.last_mut()
+                && (previous[1]..start).all(|s| self.cut(i, s))
+            {
+                previous[1] = z;
+            } else {
+                runs.push([start, z]);
+            }
         }
     }
 }
@@ -126,17 +148,19 @@ impl Moment {
 }
 
 impl Columns {
-    /// A single run and a single split always retain their exact heights.
-    /// The compact fit also keeps every protected column intact.
+    /// Each run retains both endpoints. With `recut`, a gap entirely
+    /// inside a stock cut is spanned by the fit. Compact fitting can
+    /// combine further runs only in an unprotected column.
     ///
     /// # Preconditions
-    /// The chart comes from this design and domain. A compact fit requires
-    /// a uniform block and the sampled continuous field.
+    /// The chart comes from this design and domain. Compact fitting
+    /// requires the sampled continuous field. A recut requires the final
+    /// stock intersection and exclusion tools, including all images.
     ///
     /// # Cost
     /// Linear in the cell count. One offset per column and two heights per
     /// retained run, plus a reusable buffer for the deepest run list.
-    pub(super) fn new(chart: &Chart, domain: &Domain, design: &Design, compact: bool) -> Self {
+    pub(super) fn new(chart: &Chart, domain: &Domain, design: &Design, compact: bool, recut: bool) -> Self {
         let samples = Samples { chart, domain, design };
         let mut offsets = Vec::with_capacity(chart.spans.len() + 1);
         let mut intervals = Vec::new();
@@ -145,7 +169,7 @@ impl Columns {
         for i in 0..chart.spans.len() {
             let start = intervals.len();
             offsets.push(start);
-            samples.collect(i, &mut runs);
+            samples.collect(i, &mut runs, recut);
             let [lo, hi] = chart.spans[i].ends;
             let fit = compact
                 && runs.len() > 2
@@ -168,7 +192,7 @@ impl Columns {
             max = max.max(intervals.len() - start);
         }
         offsets.push(intervals.len());
-        let bands = if chart.bands == 1 { 1 } else { max.next_multiple_of(2) };
+        let bands = if max == 1 { 1 } else { max.next_multiple_of(2) };
         Self {
             offsets,
             intervals,
@@ -265,9 +289,76 @@ mod tests {
     }
 
     #[test]
+    fn only_a_gap_entirely_outside_the_stock_can_be_recaptured_by_the_final_cut() {
+        let (mut domain, _, design, chart, i) = sample(0, &[3, 4, 5]);
+        for z in [3, 4] {
+            domain.inside[chart.frame.index(&domain.grid, i, z)] = false;
+        }
+        let split = [[0., 3.], [6., 16.]];
+        assert_eq!(Columns::new(&chart, &domain, &design, false, true).at(i), split);
+        domain.inside[chart.frame.index(&domain.grid, i, 5)] = false;
+        assert_eq!(Columns::new(&chart, &domain, &design, false, false).at(i), split);
+        let recut = Columns::new(&chart, &domain, &design, false, true);
+        assert_eq!(recut.bands, 1);
+        assert_eq!(recut.at(i), &[[0., 16.]]);
+    }
+
+    #[test]
+    fn cutting_an_asymmetric_source_and_its_reflection_preserves_band_symmetry() {
+        let (mut domain, _, design, chart, i) = sample(0, &[3, 12]);
+        domain.grid.mirror[2] = true;
+        domain.inside[chart.frame.index(&domain.grid, i, 3)] = false;
+        let recut = Columns::new(&chart, &domain, &design, false, true);
+        assert_eq!(recut.bands, 1);
+        assert_eq!(recut.at(i), &[[0., 16.]]);
+    }
+
+    #[test]
+    fn a_narrow_solid_web_stays_closed_between_two_deep_slots_after_spline_fitting() {
+        use pm_face_algorithms::{Containment3, prelude::*};
+        let (world, domain, rules, initial) = fixture();
+        let grid = &domain.grid;
+        let [nx, ny, nz] = grid.n;
+        let web = nx / 2 - 1..=nx / 2;
+        let cells = (0..grid.count())
+            .map(|i| {
+                let [x, _, z] = grid.coordinates(i);
+                x < 6 || x >= nx - 6 || web.contains(&x) || z < 3 || z >= nz - 3
+            })
+            .collect::<Vec<_>>();
+        let mut design = rules.restore(grid, &initial, &cells).unwrap();
+        design
+            .set_level(&rules, |g| Some(if cells[g.cells[0]] { 1. } else { 0. }))
+            .unwrap();
+        let chart = Chart::find(&domain, &design, 2, true).unwrap();
+        let fit = super::super::Fit {
+            domain: &domain,
+            design: &design,
+            world: &world,
+            masks: None,
+            compact: false,
+        };
+        let columns = Columns::new(&chart, &domain, &design, false, false);
+        let candidate = chart.trim(&fit, &columns).unwrap();
+        let body = candidate.world.body(candidate.body);
+        for x in [nx / 4, nx / 2 - 1, nx / 2, 3 * nx / 4] {
+            for y in [ny / 4, ny / 2, 3 * ny / 4] {
+                let centre = |z| domain.centers[grid.index([x, y, z])];
+                let mid = (centre(nz / 2 - 1) + centre(nz / 2)) * 0.5;
+                let location = body.classify(mid, None);
+                if web.contains(&x) {
+                    assert!(matches!(location, Containment3::Inside), "web at {mid:?}");
+                } else {
+                    assert!(matches!(location, Containment3::Outside), "gap at {mid:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_maximum_inward_motion_keeps_a_thin_layer_and_locks_required_columns() {
         let (mut domain, _, design, chart, i) = sample(0, &[3, 4, 5, 6, 8, 9, 10, 11, 12]);
-        let columns = Columns::new(&chart, &domain, &design, true);
+        let columns = Columns::new(&chart, &domain, &design, true, false);
         let adjusted = columns.contracted(&columns.motion(&chart, &domain), super::super::MAX_RETREAT);
         assert_eq!(adjusted.at(i), &[[0., 2.5], [7.25, 7.75], [13.5, 16.]]);
         let required = chart.frame.index(&domain.grid, i, 7);
@@ -294,7 +385,7 @@ mod tests {
         let mut design = rules.restore(grid, &initial, &cells).unwrap();
         design.set_level(&rules, |_| Some(1.0)).unwrap();
         let chart = Chart::find(&domain, &design, 2, true).unwrap();
-        let columns = Columns::new(&chart, &domain, &design, true);
+        let columns = Columns::new(&chart, &domain, &design, true, false);
         assert!(chart.bands > 2);
         assert_eq!(columns.bands, 2);
         let candidate = chart
@@ -340,7 +431,7 @@ mod tests {
         let mut design = rules.restore(grid, &initial, &cells).unwrap();
         design.set_level(&rules, |_| Some(1.0)).unwrap();
         let chart = Chart::find(&domain, &design, 2, true).unwrap();
-        let columns = Columns::new(&chart, &domain, &design, true);
+        let columns = Columns::new(&chart, &domain, &design, true, false);
         let initial = chart
             .trim(
                 &super::super::Fit {
@@ -382,9 +473,9 @@ mod tests {
     #[test]
     fn fitting_a_fragmented_column_preserves_mass_moment_reflection_and_the_broad_gap() {
         let (mut domain, _, design, chart, i) = sample(0, &[3, 6, 7, 8, 9, 12]);
-        let exact = Columns::new(&chart, &domain, &design, false);
+        let exact = Columns::new(&chart, &domain, &design, false, false);
         assert_eq!(exact.at(i), &[[0., 3.], [4., 6.], [10., 12.], [13., 16.]]);
-        let compact = Columns::new(&chart, &domain, &design, true);
+        let compact = Columns::new(&chart, &domain, &design, true, false);
         assert_eq!(compact.bands, 2);
         let [left, right] = compact.at(i) else {
             panic!("the central gap must remain open");
@@ -395,20 +486,20 @@ mod tests {
 
         let required = chart.frame.index(&domain.grid, i, 4);
         domain.required[required] = true;
-        assert_eq!(Columns::new(&chart, &domain, &design, true).at(i), exact.at(i));
+        assert_eq!(Columns::new(&chart, &domain, &design, true, false).at(i), exact.at(i));
     }
 
     #[test]
     fn a_single_split_a_supported_channel_and_a_field_crossing_each_retain_thin_gaps() {
         let (domain, _, design, chart, i) = sample(0, &[3]);
         assert_eq!(
-            Columns::new(&chart, &domain, &design, true).at(i),
+            Columns::new(&chart, &domain, &design, true, false).at(i),
             &[[0., 3.], [4., 16.]]
         );
 
         let expected = [[0., 3.], [4., 12.], [13., 16.]];
         let (domain, _, design, chart, i) = sample(STRIDE, &[3, 12]);
-        assert_eq!(Columns::new(&chart, &domain, &design, true).at(i), &expected);
+        assert_eq!(Columns::new(&chart, &domain, &design, true, false).at(i), &expected);
 
         let (domain, rules, mut design, chart, i) = sample(0, &[3, 12]);
         for level in [0.0, LEVEL] {
@@ -418,7 +509,7 @@ mod tests {
                     Some(if z == 3 || z == 12 { level } else { 1.0 })
                 })
                 .unwrap();
-            assert_eq!(Columns::new(&chart, &domain, &design, true).at(i), &expected);
+            assert_eq!(Columns::new(&chart, &domain, &design, true, false).at(i), &expected);
         }
     }
 }

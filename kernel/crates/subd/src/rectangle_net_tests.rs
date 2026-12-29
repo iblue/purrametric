@@ -2,7 +2,7 @@
 //! give.
 
 use crate::cage::Cage;
-use crate::complex::SubdFaces;
+use crate::complex::Partition;
 use crate::cuts::{cuts, rectangles};
 use crate::cuts_tests::cell_key;
 use crate::fans::{Fans, cell_levels};
@@ -24,7 +24,7 @@ struct Counts {
 }
 
 /// Compares the net of every rectangle of every level of the cage, from the lattice and the border against all cells.
-fn compare(name: &str, cage: &Cage, option: SubdFaces, counts: &mut Counts) {
+fn compare(name: &str, cage: &Cage, partition: Partition, counts: &mut Counts) {
     let fans = Fans::new(cage).expect("fans");
     let levels = cell_levels(cage, &fans);
     let (stack, _) = level_stack(cage, &levels);
@@ -39,14 +39,14 @@ fn compare(name: &str, cage: &Cage, option: SubdFaces, counts: &mut Counts) {
         if !regular.iter().any(|&r| r) {
             continue;
         }
-        let cut = cuts(level, &regular, option == SubdFaces::PerCageFace);
+        let cut = cuts(level, &regular, partition);
         for rectangle in rectangles(level, &regular, &cut, &cell_key(cage)) {
             let (lattice, _) = rectangle_lattice(&level.mesh, &rectangle);
             let from_border = rectangle_net(&level.mesh, &rectangle, &lattice, NetCells::Border);
             let from_all = rectangle_net(&level.mesh, &rectangle, &lattice, NetCells::All);
             assert_eq!(
                 from_border, from_all,
-                "{name} {option:?}: the net of a rectangle of {:?} cells of level {number}",
+                "{name} {partition:?}: the net of a rectangle of {:?} cells of level {number}",
                 rectangle.size
             );
             counts.rectangles += 1;
@@ -97,8 +97,8 @@ fn the_border_cells_and_the_lattice_give_the_net_that_all_the_cells_give() {
     ];
     let mut counts = Counts::default();
     for (name, cage) in &cages {
-        for option in [SubdFaces::Merged, SubdFaces::PerCageFace] {
-            compare(name, cage, option, &mut counts);
+        for partition in Partition::ALL {
+            compare(name, cage, partition, &mut counts);
         }
     }
     // The sample reaches every kind of rectangle the net depends on.

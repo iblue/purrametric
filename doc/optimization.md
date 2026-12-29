@@ -70,6 +70,25 @@ The feature stores subdivision control geometry. A section can use a swept cage.
 
 For a kept cylindrical bore with two complete circular ends and transverse openings, the kernel can build the annular wall between the ends and recut the crossing holes with the source. This preserves the circular wall around the openings. The construction is restricted to studies without competing exclusions. Other Face tools follow the trimmed Face.
 
-Subdivision surfaces can require many Faces around extraordinary vertices and complex branches.
+Subdivision surfaces can require many Faces around extraordinary Vertices and complex branches.
+
+### Fitting the wall of an opening
+
+A column through the thickness can contain several intervals of material. The fit distinguishes a separation in the design from an internal joint introduced by splitting a continuous interval between several sheets. The following rules apply in order.
+
+| Observation | Construction |
+|---|---|
+| A gap lies entirely in stock or exclusion cuts that the final Boolean will reapply | Continue the interval through the cut. The analytic tool restores the opening. |
+| Two bands in a single interval separate at the column centre on a uniform projection | Evaluate the cubic basis there and move the two inner sheets towards half a layer of overlap. Limit the motion by the adjacent sheets. Leave exterior heights unchanged. |
+| A reflected stack has a central opening and all other joints close | Try a regular periodic strip around the opening. Build the outer envelope as a positive component and orient the strip inward. |
+| A second opening is resolved, the strip lacks clearance or the resulting trim fails validation | Fit the original pairs of sheets with the joint corrections. |
+
+On each projected axis the strip follows the widest continuous interval of empty midplane samples at each station. Ties prefer more columns with occupied walls on both sides, then the greater starting coordinate. Each turn needs one control span, so a clear interval needs at least four cells. A connected group of sixteen missed columns has the area of a separate resolved opening. Between admissible axes the one covering more split columns wins, with the first projection axis taking an exact tie.
+
+The tip curves and the distance between walls are fitted with a bending penalty on the control lattice. The tip bounds are checked at the original sample centres with the cubic basis. A row approaching a turn continues around the opening and back along the opposite wall. Each interior control there has four neighbours. The two sides share a tangent at the turn. The caps lie beyond the stock. Rebuilding an edited thickness cage unites the outward components and then subtracts the inward components before intersecting with the profile. A sharp rim at the intersection remains a selectable Edge.
+
+The fit takes linear work and storage in the projected samples and sheet controls, followed by ordered insertion of the cage Edges, subdivision and solid operations. Smoothing changes the local material distribution. The final mass and equilibrium checks use the trimmed Body.
+
+### Checking the finished Body
 
 The measured volume of the reconstructed Body determines its mass. Excess mass triggers a correction and a new measurement. The final equilibrium integrates the occupied portion of each element against the finished boundary. The stress and displacement displays use that solution. These are linear elastic estimates. Peak stress can be sensitive to load idealization, fixture corners, sampling and the resolution of thin members. A single equivalent stress and tensile strength do not predict every failure mode of an anisotropic print. Check engineering decisions independently.

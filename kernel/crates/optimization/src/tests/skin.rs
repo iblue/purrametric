@@ -138,11 +138,7 @@ fn slotted_plate(cut: impl Fn(f64) -> bool) -> (World, Domain, crate::design::De
 fn an_isolated_exterior_recess_keeps_one_pair_of_sheets() {
     let (mut world, domain, design) = slotted_plate(|x| x > 3.0);
     let (id, _, tool) = domain.trimmed(&design, &mut world, None).unwrap();
-    let net = tool
-        .layout(pm_subd::SubdFaces::Merged)
-        .unwrap()
-        .surface(&tool.positions())
-        .unwrap();
+    let net = tool.compact_layout().unwrap().surface(&tool.positions()).unwrap();
     assert_eq!(net.components().len(), 1);
     let body = world.body(id);
     assert!(body.faces().count() < 20);
@@ -157,11 +153,7 @@ fn an_isolated_exterior_recess_keeps_one_pair_of_sheets() {
 fn three_separate_runs_retain_the_central_web_and_both_openings() {
     let (mut world, domain, design) = slotted_plate(|x| (1.0..4.0).contains(&x));
     let (id, _, tool) = domain.trimmed(&design, &mut world, None).unwrap();
-    let net = tool
-        .layout(pm_subd::SubdFaces::Merged)
-        .unwrap()
-        .surface(&tool.positions())
-        .unwrap();
+    let net = tool.compact_layout().unwrap().surface(&tool.positions()).unwrap();
     assert_eq!(net.components().len(), 4);
     let end = world.face(planar(&world, id, Vec3::Y));
     assert_eq!(end.loops().count(), 3);
@@ -174,11 +166,7 @@ fn paired_sheets_rebuild_from_editable_cages_and_the_rim_accepts_a_fillet() {
     let (world, domain, design) = slotted_plate(|x| x < 3.0);
     let mut w = world.clone();
     let (id, profile, tool) = domain.trimmed(&design, &mut w, None).unwrap();
-    let net = tool
-        .layout(pm_subd::SubdFaces::Merged)
-        .unwrap()
-        .surface(&tool.positions())
-        .unwrap();
+    let net = tool.compact_layout().unwrap().surface(&tool.positions()).unwrap();
     assert_eq!(net.components().len(), 2);
     let body = w.body(id);
     assert!(body.faces().count() < 20);
@@ -230,4 +218,84 @@ fn paired_sheets_rebuild_from_editable_cages_and_the_rim_accepts_a_fillet() {
             .edited(&mut invalid, &profile, Some(&pm_subd::Cage::new()))
             .is_err()
     );
+}
+
+/// The two side walls of a through slot approach one another at the
+/// centre of a reflected bar. The stock at both ends remains connected.
+fn fork(normal: Vec3, paired: bool) -> (World, Domain, crate::design::Design) {
+    let (world, mut study) = bar();
+    study.resolution = Resolution::Volume(0.25 * 0.25 * 0.25);
+    study.shapes = vec![Shape::Mirror(Frame::new(Vec3::ZERO, normal, Vec3::X).unwrap())];
+    let mut domain = Domain::new(&world, &study).unwrap();
+    let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+    let (rules, initial) = Rules::new(&mut domain, &system).unwrap();
+    let material: Vec<_> = domain
+        .centers
+        .iter()
+        .map(|&p| {
+            let lateral = p.dot(normal.cross(Vec3::X)).abs();
+            let depth = p.dot(normal).abs();
+            let x = (p.x - 6.0).abs();
+            let span = if paired {
+                (1.0..4.0).contains(&x)
+            } else {
+                x < 3.0 + lateral * 0.5
+            };
+            !span || depth >= 0.75 + lateral * 0.25
+        })
+        .collect();
+    let mut design = rules.restore(&domain.grid, &initial, &material).unwrap();
+    design
+        .set_level(&rules, |g| Some(if material[g.cells[0]] { 1.0 } else { 0.0 }))
+        .unwrap();
+    (world, domain, design)
+}
+
+#[test]
+fn the_turn_around_a_mirrored_slot_is_one_smooth_wall_between_two_real_rims() {
+    use pm_face_algorithms::{Containment3, prelude::*};
+    for normal in [Vec3::Y, Vec3::Z] {
+        let (world, domain, design) = fork(normal, false);
+        let mut built = world.clone();
+        let (id, profile, tool) = domain.trimmed(&design, &mut built, None).unwrap();
+        let net = tool.compact_layout().unwrap().surface(&tool.positions()).unwrap();
+        assert_eq!(net.components().len(), 2);
+        let cuts = net
+            .components()
+            .iter()
+            .filter(|c| net.faces()[c.faces.start].reversed)
+            .count();
+        assert_eq!(cuts, 1);
+        let mut edited = world.clone();
+        let again = domain.edited(&mut edited, &profile, Some(&tool)).unwrap();
+        for body in [built.body(id), edited.body(again)] {
+            // Six planar stock Faces and a single periodic slot Face.
+            assert_eq!(body.faces().count(), 7);
+            assert_eq!(body.edges().filter(|e| e.is_ring()).count(), 2);
+            assert_eq!(body.vertices().count(), 8);
+            for x in [2.0, 10.0] {
+                assert!(matches!(body.classify(Vec3::X * x, None), Containment3::Inside));
+            }
+            assert!(matches!(body.classify(Vec3::X * 6.0, None), Containment3::Outside));
+            for sign in [-1.0, 1.0] {
+                let p = Vec3::X * 6.0 + normal * (sign * 1.5);
+                assert!(matches!(body.classify(p, None), Containment3::Inside));
+            }
+        }
+        let volume = built.body(id).measure().unwrap().mass.unwrap().volume;
+        let rebuilt = edited.body(again).measure().unwrap().mass.unwrap().volume;
+        assert!((volume - rebuilt).abs() < 1e-8);
+    }
+}
+
+#[test]
+fn a_second_resolved_slot_is_kept_open_across_the_web() {
+    use pm_face_algorithms::{Containment3, prelude::*};
+    let (mut world, domain, design) = fork(Vec3::Z, true);
+    let (id, _, _) = domain.trimmed(&design, &mut world, None).unwrap();
+    let body = world.body(id);
+    for x in [3.0, 9.0] {
+        assert!(matches!(body.classify(Vec3::X * x, None), Containment3::Outside));
+    }
+    assert!(matches!(body.classify(Vec3::X * 6.0, None), Containment3::Inside));
 }

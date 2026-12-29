@@ -273,10 +273,12 @@ fn a_smooth_vertex_of_valence_two_cannot_be_converted() {
     builder.add_face(&[v[3], v[2], v[1], v[0]]);
     let cage = builder.finish().cage;
     assert!(cage.check().is_ok());
-    assert!(matches!(
-        cage.layout(SubdFaces::Merged),
-        Err(crate::subd_error::SubdError::FanUnsupported { .. })
-    ));
+    for layout in [cage.layout(SubdFaces::Merged), cage.compact_layout()] {
+        assert!(matches!(
+            layout,
+            Err(crate::subd_error::SubdError::FanUnsupported { .. })
+        ));
+    }
 }
 
 #[test]

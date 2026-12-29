@@ -9,9 +9,9 @@
 //! every face that runs along the piece passes, whatever its level. A side that closes on itself without a vertex on it
 //! is a ring edge.
 //!
-//! The curve of an Edge comes from its owner. Prefer the lower degree, then the side with more spans, then the smaller
-//! key. The longer side supplies the same iso-curve to consecutive pieces along a subdivided joint. The other Faces
-//! use it forward or backward.
+//! The Curve of an Edge comes from its owner. Prefer the lower degree, then the smaller key. A compact layout also
+//! ranks sides of equal degree by decreasing span count before comparing keys. The longer side can supply the same
+//! iso-curve to consecutive pieces along a subdivided joint. The other Faces use it forward or backward.
 //!
 //! The edges are numbered by their keys in ascending order (an open piece before a ring, the sites along it compared
 //! one by one, a list that ends before the other first). Pieces, keys and the sites of the pieces live in flat arrays
@@ -20,7 +20,7 @@
 use std::cmp::Ordering;
 use std::ops::Range as IndexRange;
 
-use crate::complex::{CellKey, SideEdge};
+use crate::complex::{CellKey, Partition, SideEdge};
 use crate::grid::Side;
 use pm_numerics::Range;
 
@@ -264,6 +264,7 @@ impl Pieces {
 /// - `order`: the face of `boundaries` that is face p of the complex, for every p: the sites of the chains of face p are
 ///   those of the face `order[p]`.
 /// - `sites`: the sites of the layout.
+/// - `partition`: the rule for choosing the owner among Faces of equal degree.
 ///
 /// # Returns
 /// The vertices (the sites that are corners of faces, ascending by site), the edges, and per face the edges along its
@@ -275,7 +276,7 @@ impl Pieces {
 /// # Cost
 /// O(boundary steps + sites) for the vertices and the pieces, O(pieces · log pieces) for the numbering of the edges, plus
 /// the halving of every side step down to the finest level beside it; no allocation per piece.
-pub(crate) fn joints(boundaries: &Boundaries, order: &[u32], sites: &Sites) -> Joints {
+pub(crate) fn joints(boundaries: &Boundaries, order: &[u32], sites: &Sites, partition: Partition) -> Joints {
     let face_count = order.len();
     let chain = |p: usize, side: usize| boundaries.chain(order[p] as usize, side);
     let ends_of = |chain: Chain<'_>| (chain.sites[0], *chain.sites.last().expect("a chain has sites"));
@@ -351,12 +352,18 @@ pub(crate) fn joints(boundaries: &Boundaries, order: &[u32], sites: &Sites) -> J
     let keyed = KeyedPieces::new(&pieces);
     let rank = |piece: &Piece| {
         let face = order[piece.patch as usize] as usize;
-        let side = boundaries
-            .chain(face, piece.side as usize)
-            .expect("a piece lies on a side");
+        let spans = if partition == Partition::Compact {
+            boundaries
+                .chain(face, piece.side as usize)
+                .expect("a piece lies on a side")
+                .sharp
+                .len()
+        } else {
+            0
+        };
         (
             boundaries.degree(face),
-            std::cmp::Reverse(side.sharp.len()),
+            std::cmp::Reverse(spans),
             boundaries.key(face),
             piece.patch,
             piece.side,
@@ -831,7 +838,12 @@ mod tests {
         let mut boundaries = Boundaries::new();
         square(&mut boundaries, 1, [&[0, 1], &[1, 4], &[3, 4], &[0, 3]]);
         square(&mut boundaries, 2, [&[1, 2], &[2, 5], &[4, 5], &[1, 4]]);
-        let joined = joints(&boundaries, &[0, 1], &Sites::new(6));
+        let joined = joints(
+            &boundaries,
+            &[0, 1],
+            &Sites::new(6),
+            Partition::Standard(crate::SubdFaces::Merged),
+        );
         // Every site is a vertex, found first at the corner of the first face that has it.
         let vertices: Vec<(u32, u32, u8)> = joined.vertices.iter().map(|v| (v.site, v.patch, v.corner)).collect();
         assert_eq!(
@@ -857,6 +869,22 @@ mod tests {
     }
 
     #[test]
+    fn only_a_compact_layout_prefers_a_continuous_side_to_a_smaller_key() {
+        let mut boundaries = Boundaries::new();
+        boundaries
+            .begin_face(3, key(3))
+            .chain(0, [0u32, 1, 2], [true; 2], false);
+        boundaries.begin_face(3, key(1)).chain(0, [0u32, 1], [true], false);
+        boundaries.begin_face(3, key(2)).chain(0, [1u32, 2], [true], false);
+        let owners = |partition| {
+            let joined = joints(&boundaries, &[0, 1, 2], &Sites::new(3), partition);
+            joined.edges.iter().map(|e| e.owner).collect::<Vec<_>>()
+        };
+        assert_eq!(owners(Partition::Standard(crate::SubdFaces::Merged)), [1, 2]);
+        assert_eq!(owners(Partition::Compact), [0, 0]);
+    }
+
+    #[test]
     fn a_coarse_side_is_cut_at_the_vertex_a_finer_face_has_on_it() {
         // The coarse face has the side 0 → 1, the two finer faces beside it the halves 0 → m and m → 1.
         let mut sites = Sites::new(4);
@@ -866,7 +894,12 @@ mod tests {
             let mut writer = boundaries.begin_face(3, key(face));
             writer.chain(0, bottom, [false], false);
         }
-        let joined = joints(&boundaries, &[0, 1, 2], &sites);
+        let joined = joints(
+            &boundaries,
+            &[0, 1, 2],
+            &sites,
+            Partition::Standard(crate::SubdFaces::Merged),
+        );
         assert_eq!(
             joined.vertices.iter().map(|v| v.site).collect::<Vec<_>>(),
             [0, 1, middle]
@@ -890,7 +923,12 @@ mod tests {
         let mut face = boundaries.begin_face(3, key(1));
         face.chain(0, [0u32, 1, 2], [false; 3], true);
         face.chain(2, [3u32, 4, 5], [false; 3], true);
-        let joined = joints(&boundaries, &[0], &Sites::new(6));
+        let joined = joints(
+            &boundaries,
+            &[0],
+            &Sites::new(6),
+            Partition::Standard(crate::SubdFaces::Merged),
+        );
         assert!(joined.vertices.is_empty());
         assert_eq!(joined.edges.len(), 2);
         assert!(joined.edges.iter().all(|edge| edge.ends.is_none()));

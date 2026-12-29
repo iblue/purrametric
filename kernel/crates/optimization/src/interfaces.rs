@@ -4,7 +4,7 @@
 use crate::surface::Boundary;
 use pm_naming::{Name, Token};
 use pm_operations::{BoolOp, SubdCell};
-use pm_subd::{Complex, SubdFaces};
+use pm_subd::Complex;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::prelude::*;
@@ -14,7 +14,7 @@ use pm_operations::prelude::*;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, FaceId, FaceRef, Facing, LaneSpec, LoopSpec, World};
 
-use crate::{Failure, Solution};
+use crate::{Failure, Solution, masks::Masks};
 
 /// The plane holding the whole patch together with its unique source.
 /// A bed or coincident source Faces give only the analytic geometry.
@@ -209,31 +209,34 @@ impl Boundary {
         Ok(body)
     }
 
-    /// Closes a thickness cage as one solid per positive component and
-    /// combines the components where the two sheets overlap.
+    /// Unite the outward thickness components before cutting out the
+    /// inward components. The same winding convention applies to edits.
+    ///
+    /// # Preconditions
+    /// The World is scratch storage for the generated solid.
+    ///
+    /// # Errors
+    /// Rejects open or invalid components, missing material, a failed
+    /// Boolean or a disconnected result. Discard the World on failure.
     pub(crate) fn build_tool(&self, world: &mut World) -> Result<BodyId, Failure> {
-        let layout = self.cage.layout(SubdFaces::Merged).map_err(|_| Failure::Surface)?;
+        let layout = self.cage.compact_layout().map_err(|_| Failure::Surface)?;
         let complex = layout.surface(&self.cage.positions()).map_err(|_| Failure::Surface)?;
-        if complex
-            .components()
-            .iter()
-            .any(|c| !c.closed || complex.faces()[c.faces.start].reversed)
-        {
+        if complex.components().iter().any(|c| !c.closed) {
             return Err(Failure::Surface);
         }
         let (bodies, _) = self.components(world, &complex, NetRole::Thickness);
-        let (&first, others) = bodies.split_first().ok_or(Failure::Surface)?;
-        if others.is_empty() {
-            return Ok(first);
+        let mut solid = Vec::new();
+        let mut voids = Vec::new();
+        for (c, body) in complex.components().iter().zip(bodies) {
+            if complex.faces()[c.faces.start].reversed {
+                voids.push(body);
+            } else {
+                solid.push(body);
+            }
         }
-        let result = world
-            .boolean(first, others, BoolOp::Unite)
-            .map_err(|_| Failure::Surface)?;
-        let &[body] = result.bodies.as_slice() else {
-            return Err(Failure::Disconnected);
-        };
-        world.merge_faces_along(&result.edges);
-        Ok(body)
+        let (&first, others) = solid.split_first().ok_or(Failure::Surface)?;
+        let filled = Masks::apply(world, first, others, BoolOp::Unite, Failure::Surface)?;
+        Masks::apply(world, filled, &voids, BoolOp::Subtract, Failure::Surface)
     }
 
     /// The patch identity follows its native cage face and corner numbers.

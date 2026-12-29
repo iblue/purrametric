@@ -95,7 +95,7 @@ fn large_cage() -> Cage {
 /// each cost.
 fn measure(cage: &Cage, option: SubdFaces, bounds: &Bounds) {
     let started = Instant::now();
-    let layout = Layout::build(cage, option).expect("a layout");
+    let layout = Layout::build(cage, crate::complex::Partition::Standard(option)).expect("a layout");
     let layout_time = started.elapsed();
     let terms = layout.term_count();
     // 4 bytes per vertex index and 8 per weight, and 4 per point for the offsets.

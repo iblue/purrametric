@@ -9,7 +9,7 @@ use pm_analysis::prelude::*;
 use pm_numerics::{
     Comparison, MEASURE_ACCURACY, Vec2, Vec3, compare_with_tolerance, equal_exact, part_bound, smaller_exact,
 };
-use pm_operations::{BoolOp, prelude::*};
+use pm_operations::BoolOp;
 use pm_subd::Cage;
 use pm_topology::{BodyId, CheckScope, World};
 
@@ -29,7 +29,10 @@ struct Fit<'a> {
 }
 
 mod columns;
+mod fold;
+mod joints;
 use columns::Columns;
+use joints::Layer;
 
 /// One control interval for two column widths, matching the finest implicit
 /// design basis. Each successive band adds a control row on every side.
@@ -144,8 +147,7 @@ impl Stack {
     /// Assign band midpoints to the occupied runs in order. Resolve an
     /// exact tie towards the centre on each side so the assignment commutes
     /// with a reflection. Every run receives at least one band.
-    fn run(&self, band: usize, count: usize) -> usize {
-        let n = self.layers.len();
+    fn run(n: usize, band: usize, count: usize) -> usize {
         let k = band.min(n - 1 - band);
         let index = (2 * k + 1) * count / (2 * n);
         if k == band { index } else { count - 1 - index }
@@ -184,8 +186,8 @@ impl Stack {
         let mut j = 0;
         while j < n {
             let start = j;
-            let r = self.run(j, runs.len());
-            while j < n && self.run(j, runs.len()) == r {
+            let r = Self::run(n, j, runs.len());
+            while j < n && Self::run(n, j, runs.len()) == r {
                 j += 1;
             }
             for (k, sheet) in self.layers[start..j].iter_mut().enumerate() {
@@ -268,7 +270,11 @@ impl Chart {
     /// One pair of regular sheets per depth band. Each successive layer
     /// extends one additional control interval beyond the stock so its
     /// side walls cannot coincide with those of an overlapping layer.
-    fn slab(&self, domain: &Domain, columns: &Columns, compact: bool) -> Option<Boundary> {
+    /// Try a continuous turn around a central gap first. If that tool
+    /// does not close after trimming, retain the original joint fit.
+    fn trim(&self, fit: &Fit<'_>, columns: &Columns) -> Option<Trim> {
+        let domain = fit.domain;
+        let compact = fit.compact;
         let mut stack = Stack::new(self, columns.bands, compact)?;
         let depth = self.frame.count[2];
         for (i, col) in self.spans.iter().enumerate() {
@@ -278,28 +284,37 @@ impl Chart {
         }
         let mut positions = Vec::new();
         let mut net = Net::default();
+        let mut layers = Vec::with_capacity(columns.bands);
         for (j, h) in stack.layers.into_iter().enumerate() {
             let extension = compact.then(|| Extension {
                 target: Stack::band([0.0, depth as f64], j, columns.bands, depth, stack.reach),
                 outer: [j == 0, j + 1 == columns.bands],
             });
-            self.layer(
+            layers.push(self.layer(
                 domain,
                 &self.extended(h, extension),
                 j + 1,
                 extension,
                 &mut positions,
                 &mut net,
-            )?;
+            )?);
         }
-        let len = positions.len();
-        net.finish(&domain.grid, positions.clone(), positions, &vec![false; len], false)
-            .ok()
+        let grid = &domain.grid;
+        if layers.len() > 1 && self.frame.axes[..2].iter().all(|&a| grid.uniform_axis(a)) {
+            self.close_joints(&layers, columns, &mut positions);
+            if let Some((ring, folded)) = self.fold(domain, columns, &layers, &positions)
+                && let Some(result) = self.clip(fit, ring, folded, true)
+            {
+                return Some(result);
+            }
+        }
+        self.clip(fit, positions, net, false)
     }
 
-    /// The two control lattices are graphs on identical uniform coordinates.
-    /// On a protected side the first and last samples lie beyond the stock,
-    /// so the original plane supplies the complete analytical interface.
+    /// Append the graphs on identical lateral coordinates. Heights stay
+    /// in layer units until the internal joints have been fitted. On a
+    /// protected side the end samples lie beyond the stock so the original
+    /// plane supplies the complete analytical interface.
     fn layer(
         &self,
         domain: &Domain,
@@ -308,11 +323,11 @@ impl Chart {
         extension: Option<Extension>,
         positions: &mut Vec<Vec3>,
         net: &mut Net,
-    ) -> Option<()> {
+    ) -> Option<Layer> {
         let grid = &domain.grid;
         let f = self.frame;
         let [nx, _, nz] = f.count;
-        let [u, v, w] = f.axes;
+        let [u, v, _] = f.axes;
         let rows = |axis: usize| Row::rows(grid, axis, padding);
         let x = rows(u);
         let y = rows(v);
@@ -320,8 +335,6 @@ impl Chart {
         let count = y.len() * width;
         let offset = positions.len();
         positions.resize(offset + 2 * count, Vec3::ZERO);
-        let a = grid.at(w, 0);
-        let h = (grid.at(w, nz) - a) / nz as f64;
         let sample = |i: usize, j: usize| {
             let [x0, x1] = x[i].sample;
             let [y0, y1] = y[j].sample;
@@ -337,7 +350,6 @@ impl Chart {
         };
         for (j, row) in y.iter().enumerate() {
             for (i, col) in x.iter().enumerate() {
-                let xy = Vec2::new(col.coord, row.coord);
                 let p = i + width * j + offset;
                 let mut z = sample(i, j);
                 // At a plane through a regular control row the cubic evaluates
@@ -382,7 +394,7 @@ impl Chart {
                     }
                 }
                 for (k, z) in z.into_iter().enumerate() {
-                    positions[p + k * count] = grid.frame.global(f.lift(xy, a + h * z));
+                    positions[p + k * count] = Vec3::new(col.coord, row.coord, z);
                 }
                 if i + 1 == width || j + 1 == y.len() {
                     continue;
@@ -400,14 +412,19 @@ impl Chart {
                 }
             }
         }
-        Some(())
+        Some(Layer {
+            offset,
+            count,
+            width,
+            padding,
+        })
     }
 
     /// Fit from sparse to dense on a folded profile. The profile always
     /// spans the two stock planes. Only the second cage sets the thickness.
     fn fit(&self, fit: &Fit<'_>) -> Option<Trim> {
         let domain = fit.domain;
-        let columns = Columns::new(self, domain, fit.design, fit.compact);
+        let columns = Columns::new(self, domain, fit.design, fit.compact, fit.masks.is_some());
         let mut result = self.trim(fit, &columns)?;
         let limit = if fit.compact && domain.grid.block {
             Some(fit.design.mass)
@@ -467,7 +484,9 @@ impl Chart {
         }
     }
 
-    fn trim(&self, fit: &Fit<'_>, intervals: &Columns) -> Option<Trim> {
+    /// Place the fitted net in the source frame, trim it by the footprint
+    /// and restore all analytic interfaces before checking the final Faces.
+    fn clip(&self, fit: &Fit<'_>, mut positions: Vec<Vec3>, net: Net, collar: bool) -> Option<Trim> {
         let domain = fit.domain;
         let design = fit.design;
         let columns: Vec<_> = self
@@ -475,8 +494,18 @@ impl Chart {
             .iter()
             .map(|s| s.present().then_some((s.ends[0] + s.ends[1]) / 2))
             .collect();
-        let slab = self.slab(domain, intervals, fit.compact)?;
-
+        let grid = &domain.grid;
+        let w = self.frame.axes[2];
+        let depth = self.frame.count[2];
+        let a = grid.at(w, 0);
+        let h = (grid.at(w, depth) - a) / depth as f64;
+        for p in &mut positions {
+            *p = grid.frame.global(self.frame.lift(Vec2::new(p.x, p.y), a + h * p.z));
+        }
+        let len = positions.len();
+        let slab = net
+            .finish(grid, positions.clone(), positions, &vec![false; len], collar)
+            .ok()?;
         let mut trial = fit.world.clone();
         let b = slab.build_tool(&mut trial).ok()?;
 
@@ -601,13 +630,7 @@ impl Domain {
     /// The two nets may only contribute one regular solid. The final names
     /// of Edges and Vertices are supplied by the owning feature afterwards.
     fn intersect(world: &mut World, profile: BodyId, slab: BodyId) -> Result<BodyId, Failure> {
-        let result = world
-            .boolean(profile, &[slab], BoolOp::Intersect)
-            .map_err(|_| Failure::Surface)?;
-        let &[body] = result.bodies.as_slice() else {
-            return Err(Failure::Disconnected);
-        };
-        world.merge_faces_along(&result.edges);
+        let body = Masks::apply(world, profile, &[slab], BoolOp::Intersect, Failure::Surface)?;
         if !world.check_topology(CheckScope::Operation).is_empty() {
             return Err(Failure::Surface);
         }

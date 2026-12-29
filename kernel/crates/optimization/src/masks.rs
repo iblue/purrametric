@@ -228,13 +228,13 @@ impl Masks {
         }
         for (edge, radius) in joins {
             let rim = Self::rim(world, edge, radius, &name)?;
-            tool = Self::apply(world, tool, &[rim], BoolOp::Unite)?;
+            tool = Self::apply(world, tool, &[rim], BoolOp::Unite, Failure::Region)?;
         }
         // At a Vertex the closest point can be the end of every incident
         // Edge. Normal disks only cover points projecting onto an Edge.
         for (vertex, radius) in ends {
             let corner = Self::corner(world, world.vertex(vertex).point(), radius, &name);
-            tool = Self::apply(world, tool, &[corner], BoolOp::Unite)?;
+            tool = Self::apply(world, tool, &[corner], BoolOp::Unite, Failure::Region)?;
         }
         Ok(tool)
     }
@@ -279,8 +279,24 @@ impl Masks {
 
     /// Apply one operation to a connected material volume and merge coincident
     /// Faces across the new seams. The result must remain a single solid.
-    fn apply(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BodyId, Failure> {
-        let result = world.boolean(target, tools, op).map_err(|_| Failure::Region)?;
+    ///
+    /// # Preconditions
+    /// The target and tools are distinct solids in the working World.
+    ///
+    /// # Errors
+    /// Returns the supplied failure if the Boolean fails, or Disconnected
+    /// if it produces zero or multiple Bodies. Discard the World on failure.
+    pub(crate) fn apply(
+        world: &mut World,
+        target: BodyId,
+        tools: &[BodyId],
+        op: BoolOp,
+        failure: Failure,
+    ) -> Result<BodyId, Failure> {
+        if tools.is_empty() {
+            return Ok(target);
+        }
+        let result = world.boolean(target, tools, op).map_err(|_| failure)?;
         let [body] = result.bodies.as_slice() else {
             return Err(Failure::Disconnected);
         };
@@ -401,7 +417,7 @@ impl Masks {
         let result = if tools.is_empty() {
             skin
         } else {
-            Self::apply(&mut trial, skin, &tools, BoolOp::Subtract).ok()?
+            Self::apply(&mut trial, skin, &tools, BoolOp::Subtract, Failure::Region).ok()?
         };
         *world = trial;
         Some(result)
@@ -439,7 +455,7 @@ impl Masks {
             if tools.is_empty() {
                 continue;
             }
-            skin = Self::apply(world, skin, tools, op)?;
+            skin = Self::apply(world, skin, tools, op, Failure::Region)?;
         }
         Ok(skin)
     }

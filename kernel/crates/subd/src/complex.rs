@@ -17,6 +17,35 @@ pub enum SubdFaces {
     PerCageFace,
 }
 
+/// The partition of regular cells and the rule for choosing the owner of their shared Edges.
+///
+/// Compact layouts always merge across cage edges. The variants enforce that invariant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Partition {
+    /// Extend cuts through regular vertices and use degree and key to choose the owner.
+    Standard(SubdFaces),
+    /// Stop cuts at transverse creases and prefer longer sides at equal degree.
+    Compact,
+}
+
+impl Partition {
+    /// Whether this partition may merge cells across cage edges.
+    pub(crate) fn faces(self) -> SubdFaces {
+        match self {
+            Self::Standard(option) => option,
+            Self::Compact => SubdFaces::Merged,
+        }
+    }
+
+    /// Every partition, for comparisons of the same cage.
+    #[cfg(test)]
+    pub(crate) const ALL: [Partition; 3] = [
+        Self::Standard(SubdFaces::Merged),
+        Self::Standard(SubdFaces::PerCageFace),
+        Self::Compact,
+    ];
+}
+
 /// The identity of a cell of the first level: the quarter of a face of the cage at one of its vertices.
 ///
 /// Invariant: `face` is the number of a face of the cage and `corner` the number of one of its vertices. The numbers

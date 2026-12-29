@@ -228,9 +228,8 @@ fn characteristic(solution: &Solution) -> isize {
 }
 
 fn verify(world: &World, solution: &Solution) -> (World, BodyId) {
-    use pm_subd::SubdFaces;
     let cage = &solution.report.cage;
-    let layout = cage.layout(SubdFaces::Merged).expect("a manifold layout");
+    let layout = cage.compact_layout().expect("a manifold layout");
     let complex = layout.surface(&cage.positions()).expect("regular patches");
     assert_eq!(
         complex
