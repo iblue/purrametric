@@ -5,7 +5,7 @@
 
 use std::{mem::size_of, sync::Arc};
 
-use pm_numerics::{Comparison, MEASURE_ACCURACY, StableHasher, Vec3, compare_with_tolerance};
+use pm_numerics::{Comparison, MEASURE_ACCURACY, StableHasher, Vec3, compare_with_tolerance, equal_exact};
 
 use super::{Failure, Job, Problem, Progress, Response, Solution, Study, Support};
 use crate::domain::Domain;
@@ -127,7 +127,11 @@ impl Writer {
         }
         // Most entries are exactly zero after assembly.
         for (i, &load) in domain.forces.iter().enumerate() {
-            if load != Vec3::ZERO {
+            if !equal_exact(
+                &load,
+                &Vec3::ZERO,
+                "the sparse checkpoint must reproduce every nonzero component of the assembled force vector",
+            ) {
                 self.number(i);
                 self.point(load);
             }
