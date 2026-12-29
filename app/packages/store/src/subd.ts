@@ -339,8 +339,10 @@ export type SubdDisplay = 'box' | 'both' | 'smooth';
  * (the faces of a Delete) leaves them selected, and the end of the preview drops those the cage lacks.
  */
 export interface SubdState {
-  /** The `Subd` feature whose cage this is. */
+  /** The feature whose cage this is. */
   readonly feature: NameId;
+  /** Hide enclosing study inputs while repairing a result even when a failed edit has removed its solid. */
+  readonly baseHidden?: ReadonlySet<NameId>;
   readonly held: HeldSubd;
   /** The cage as its history has it: `held`, or while `previewing` what was held before the preview. */
   readonly kept: HeldSubd;

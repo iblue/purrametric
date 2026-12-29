@@ -274,6 +274,7 @@ impl Cage3 {
     /// Opens the cage of the feature.
     pub(super) fn open_again(&mut self) -> Answer {
         let answer = self.answer(RequestBody::OpenSubd {
+            thickness: None,
             feature: self.feature,
             quality: None,
         });
@@ -641,6 +642,7 @@ fn while_a_cage_is_open_the_part_cannot_change_and_nothing_else_opens() {
     wrong(cage.refused(RequestBody::Undo { quality: None }), "SubdClosed");
     wrong(
         cage.refused(RequestBody::OpenSubd {
+            thickness: None,
             feature: cage.feature,
             quality: None,
         }),
@@ -698,6 +700,7 @@ fn a_sketch_open_refuses_the_cage_and_a_cage_open_refuses_a_sketch() {
         quality: None,
     });
     let error = ui.refused(RequestBody::OpenSubd {
+        thickness: None,
         feature: subd_feature,
         quality: None,
     });
@@ -707,6 +710,7 @@ fn a_sketch_open_refuses_the_cage_and_a_cage_open_refuses_a_sketch() {
     );
     ui.send(RequestBody::CancelSketch);
     ui.send(RequestBody::OpenSubd {
+        thickness: None,
         feature: subd_feature,
         quality: None,
     });

@@ -106,8 +106,18 @@ describe('the panels of the tabs of the command toolbar', () => {
     }
   });
 
-  it('lists the Features tab by panel: sketches, reference, creating, modifying, copies, combining, tools', () => {
-    expect(panelIds('features')).toEqual(['sketches', 'reference', 'shapes', 'modify', 'copies', 'combine', 'tools']);
+  it('lists the Features tab by panel: sketches, reference, creating, modifying, copies, combining, design, tools', () => {
+    expect(panelIds('features')).toEqual([
+      'sketches',
+      'reference',
+      'shapes',
+      'modify',
+      'copies',
+      'combine',
+      'design',
+      'tools',
+    ]);
+    expect(promotedOf('features', 'design')).toEqual(['optimizeTopology']);
     expect(promotedOf('features', 'tools')).toEqual(['equations']);
     expect(promotedOf('features', 'sketches')).toEqual(['sketch']);
     expect(promotedOf('features', 'shapes')).toEqual(['extrude', 'revolve', 'sweep']);

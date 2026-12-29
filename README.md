@@ -25,6 +25,7 @@ The goal is a kernel that can stand beside the commercial ones.
 - **Model surfaces:** trim, trim with each other, extend, knit, offset and thicken, make solids of what they enclose, and fill a boundary with a smooth NURBS surface.
 - **Shape surfaces at their control points:** drag the net of any face, soften it or lower its degree, align it with another sheet up to G3, and judge it with zebra stripes, contours and the deviation.
 - **Sculpt free-form shapes** with SubD modeling, as part of the same history.
+- **[Optimize topology](doc/optimization.md)** for stiffness under loads and fixtures, edit the result as SubD and inspect stress and displacement.
 - **Edit directly:** move or delete faces, also on imported bodies.
 - **Assemble** parts with mates, patterns, exploded views and interference detection.
 - **Inspect** with measuring, section views, mass properties, zebra stripes, contour lines, the sides of the Faces, curvature and continuity.

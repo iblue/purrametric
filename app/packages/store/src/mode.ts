@@ -13,6 +13,8 @@ import type {
   SeedParameterView,
   LoftConnectorsView,
   NameId,
+  OptimizationProgress,
+  RegionMeshView,
   ParameterView,
   PlanePick,
   RequestError,
@@ -83,7 +85,17 @@ export type PreviewState =
    * ended since: it stays in view until the new answer replaces it, so that the view does not fall back to the
    * applied part in between.
    */
-  | { readonly status: 'pending'; readonly previous: PreviewAnswer | null }
+  | {
+      readonly status: 'pending';
+      readonly previous: PreviewAnswer | null;
+      /** Completed equilibria of a manually started study and elapsed wall time in ms. */
+      readonly optimization?: {
+        readonly history: readonly Revived<OptimizationProgress>[];
+        readonly elapsed: number;
+        /** Only the latest surface is held, never one per step. */
+        readonly mesh: Revived<RegionMeshView> | null;
+      };
+    }
   | PreviewAnswer;
 
 /** An object picked for a draft without saying which part it plays: a base plane, the origin, or an object by name. */
@@ -166,9 +178,16 @@ export function isDecided(draft: FeatureDraft): boolean {
 export type Mode =
   | { readonly kind: 'model' }
   | { readonly kind: 'sketch'; readonly feature: NameId }
-  | { readonly kind: 'subd'; readonly feature: NameId }
+  | { readonly kind: 'subd'; readonly feature: NameId; readonly thickness?: true }
   | { readonly kind: 'editFeature'; readonly draft: FeatureDraft }
   | { readonly kind: 'assembly'; readonly page: AssemblyPage; readonly steps: number };
 
 /** The mode at the start and after leaving a sketch or a page. */
 export const MODEL_MODE: Mode = { kind: 'model' };
+
+/** A successful preview of exactly the current parameters, available to confirm. */
+export function solvedDraft(draft: FeatureDraft): boolean {
+  return (
+    draft.preview.status === 'shown' && draft.preview.feature?.status.type === 'ok' && draft.accepted === draft.spec
+  );
+}

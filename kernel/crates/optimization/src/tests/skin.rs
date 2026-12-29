@@ -1,0 +1,233 @@
+//! Surface reconstruction and equilibrium on solids with thin features.
+
+use super::*;
+use crate::design::Rules;
+use crate::printing::Printing;
+
+#[test]
+fn a_printed_cantilever_has_regular_sheets_a_flat_bed_and_two_exact_end_faces() {
+    let (mut world, mut study) = bar();
+    let b = block(&mut world, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    study.source = b;
+    study.loads = vec![(vec![planar(&world, b, Vec3::X)], Action::Force(-Vec3::Z * 100.0))];
+    study.fixed = vec![planar(&world, b, -Vec3::X)];
+    study.material = Material {
+        density: 2700.0,
+        strength: 300.0,
+        elasticity: Elasticity::Isotropic {
+            young: 70000.0,
+            poisson: 0.33,
+        },
+    };
+    study.limits = vec![Limit::MassFraction(0.60)];
+    let angle = 10.0f64.to_radians();
+    study.shapes = vec![Shape::Print(Vec3::Z, angle)];
+    study.resolution = Resolution::Automatic(3);
+    let answer = study.start(&world).unwrap().finish().unwrap();
+    let report = &answer.report;
+    assert!(report.mass <= 0.60 * report.best.original_mass);
+    assert!(report.mass > 0.58 * report.best.original_mass);
+    let cage = report.thickness.as_ref().unwrap_or(&report.cage);
+    let topology = cage.topology();
+    let irregular = cage
+        .vertices()
+        .filter(|(id, _)| topology.valence(topology.vertex_index(*id).unwrap()) != 4)
+        .count();
+    // Extraordinary points belong at the turns of the perimeter and openings.
+    // The roof is one regular sheet even where the height changes every cell.
+    assert!(irregular * 10 < cage.vertex_count(), "{irregular} irregular vertices");
+    let (part, id) = verify(&world, &answer);
+    let body = part.body(id);
+    assert!(body.faces().count() < cage.face_count());
+    Printing::new(Frame::WORLD, 0.0, 1.0, angle).check(body).unwrap();
+    for axis in [Vec3::X, -Vec3::X] {
+        let end = part.face(planar(&part, id, axis));
+        assert!((end.area().unwrap() - 100.0).abs() < 1e-8);
+    }
+}
+
+#[test]
+fn one_cell_struts_and_slots_keep_their_separation_in_the_general_net() {
+    let (world, study) = bar();
+    let mut domain = Domain::new(&world, &study).unwrap();
+    let [nx, ny, nz] = domain.grid.n;
+    assert_eq!([nx, ny, nz], [12, 4, 4]);
+    // Four parallel square struts connect solid end plates. No axis can
+    // represent the whole design by a single interval at each column.
+    for (i, present) in domain.inside.iter_mut().enumerate() {
+        let [x, y, z] = domain.grid.coordinates(i);
+        *present = x == 0 || x + 1 == nx || ((y == 0 || y + 1 == ny) && (z == 0 || z + 1 == nz));
+    }
+    let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+    let (_, design) = Rules::new(&mut domain, &system).unwrap();
+    let (boundary, complex) = domain.skin(&design).unwrap();
+    let cage = &boundary.cage;
+    assert_eq!(complex.components().len(), 1);
+    assert_eq!(cage.vertex_count() + cage.face_count() + 4, cage.edge_count());
+    let mut middle = 0;
+    for (_, vertex) in cage.vertices() {
+        let p = vertex.position();
+        if (p.x - 6.0).abs() < 0.5 {
+            middle += 1;
+            for d in [p.y.abs(), p.z.abs()] {
+                assert!((d - 1.0).abs() < 0.25 || (d - 2.0).abs() < 0.25, "{p:?}");
+            }
+        }
+    }
+    assert_eq!(middle, 16);
+}
+
+#[test]
+fn a_native_edit_recomputes_structural_fields_and_does_not_inherit_the_search() {
+    let (world, mut study) = bar();
+    let original = study.start(&world).unwrap().finish().unwrap();
+    let cage = original.report.cage;
+    study.loads[0].1 = Action::Normal(32.0);
+    let response = study.evaluate_cages(&world, cage.clone(), None).unwrap();
+    let report = &response.report;
+    assert!(report.checkpoint.is_empty());
+    assert_eq!(report.history, [report.best]);
+    assert!(report.best.done);
+    assert!((report.best.compliance / original.report.best.compliance - 4.0).abs() < 1e-6);
+    assert!((report.fields.at(Vec3::X * 6.0).stress - 2.0).abs() < 1e-5);
+    assert_eq!(report.mass, original.report.mass);
+    verify(&world, &response);
+    let empty = std::sync::Arc::new(pm_subd::Cage::new());
+    assert!(matches!(
+        study.evaluate_cages(&world, empty.clone(), None),
+        Err(Failure::Surface)
+    ));
+    assert!(matches!(
+        study.evaluate_cages(&world, cage, Some(empty)),
+        Err(Failure::Surface)
+    ));
+}
+
+/// A through opening and a second set of parallel slots in a plate.
+fn slotted_plate(cut: impl Fn(f64) -> bool) -> (World, Domain, crate::design::Design) {
+    let (mut world, mut study) = bar();
+    let source = block(&mut world, Vec3::new(-6.0, -20.0, -15.0), Vec3::new(12.0, 40.0, 30.0));
+    study.source = source;
+    study.fixed = vec![planar(&world, source, -Vec3::Y)];
+    study.loads = vec![(vec![planar(&world, source, Vec3::Z)], Action::Force(-Vec3::Z * 100.0))];
+    study.resolution = Resolution::Volume(1.0);
+    study.shapes = vec![Shape::Mirror(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap())];
+    let mut domain = Domain::new(&world, &study).unwrap();
+    let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+    let (rules, initial) = Rules::new(&mut domain, &system).unwrap();
+    let material: Vec<_> = domain
+        .centers
+        .iter()
+        .map(|p| {
+            let hole = (p.y + 8.0).abs() < 5.0 && p.z.abs() < 6.0;
+            let slot = p.y > 6.0 && p.z.abs() < 9.0 && cut(p.x.abs());
+            // An isolated recess in the last row is surrounded on all three
+            // inside edges. Only one column has an internal gap here.
+            let notch = p.z < -14.0 && (p.y + 9.5).abs() < 0.5 && p.x.abs() < 2.0;
+            !(hole || slot || notch)
+        })
+        .collect();
+    let mut design = rules.restore(&domain.grid, &initial, &material).unwrap();
+    design
+        .set_level(&rules, |g| Some(if material[g.cells[0]] { 1.0 } else { 0.0 }))
+        .unwrap();
+    (world, domain, design)
+}
+
+#[test]
+fn an_isolated_exterior_recess_keeps_one_pair_of_sheets() {
+    let (mut world, domain, design) = slotted_plate(|x| x > 3.0);
+    let (id, _, tool) = domain.trimmed(&design, &mut world, None).unwrap();
+    let net = tool
+        .layout(pm_subd::SubdFaces::Merged)
+        .unwrap()
+        .surface(&tool.positions())
+        .unwrap();
+    assert_eq!(net.components().len(), 1);
+    let body = world.body(id);
+    assert!(body.faces().count() < 20);
+    assert_eq!(body.edges().filter(|e| e.is_ring()).count(), 2);
+    for (axis, area) in [(-Vec3::Y, 360.0), (Vec3::Z, 480.0)] {
+        let face = world.face(planar(&world, id, axis));
+        assert!((face.area().unwrap() - area).abs() < 1e-8);
+    }
+}
+
+#[test]
+fn three_separate_runs_retain_the_central_web_and_both_openings() {
+    let (mut world, domain, design) = slotted_plate(|x| (1.0..4.0).contains(&x));
+    let (id, _, tool) = domain.trimmed(&design, &mut world, None).unwrap();
+    let net = tool
+        .layout(pm_subd::SubdFaces::Merged)
+        .unwrap()
+        .surface(&tool.positions())
+        .unwrap();
+    assert_eq!(net.components().len(), 4);
+    let end = world.face(planar(&world, id, Vec3::Y));
+    assert_eq!(end.loops().count(), 3);
+}
+
+#[test]
+fn paired_sheets_rebuild_from_editable_cages_and_the_rim_accepts_a_fillet() {
+    use pm_geometry::{BlendSection, Law};
+    use pm_operations::{BlendChainSpec, BlendOptions, SectionCourses};
+    let (world, domain, design) = slotted_plate(|x| x < 3.0);
+    let mut w = world.clone();
+    let (id, profile, tool) = domain.trimmed(&design, &mut w, None).unwrap();
+    let net = tool
+        .layout(pm_subd::SubdFaces::Merged)
+        .unwrap()
+        .surface(&tool.positions())
+        .unwrap();
+    assert_eq!(net.components().len(), 2);
+    let body = w.body(id);
+    assert!(body.faces().count() < 20);
+    assert!(body.vertices().all(|v| v.edges().count() == 3));
+    let mut rebuilt = world.clone();
+    let result = domain.edited(&mut rebuilt, &profile, Some(&tool)).unwrap();
+    let solid = rebuilt.body(result);
+    for axis in [Vec3::X, -Vec3::X, -Vec3::Y, Vec3::Z] {
+        let expected = world.face(planar(&world, domain.source, axis)).name();
+        assert_eq!(w.face(planar(&w, id, axis)).name(), expected);
+        assert_eq!(rebuilt.face(planar(&rebuilt, result, axis)).name(), expected);
+    }
+    let volume = body.measure().unwrap().mass.unwrap().volume;
+    let rebuilt_volume = solid.measure().unwrap().mass.unwrap().volume;
+    assert!((volume - rebuilt_volume).abs() < 1e-8);
+    let rings: Vec<_> = solid.edges().filter(|e| e.is_ring()).map(|e| e.id()).collect();
+    assert_eq!(rings.len(), 2);
+    let chain = BlendChainSpec {
+        edges: vec![rings[0]],
+        section: std::sync::Arc::new(BlendSection::circular(Law::Constant(1.0))),
+        skip_unblendable: false,
+        courses: SectionCourses::default(),
+    };
+    let blend = rebuilt
+        .blend(result, &[chain], BlendOptions::default(), |_, _| Some(name(999)))
+        .unwrap();
+    assert_eq!(blend.faces.len(), 1);
+    assert!(rebuilt.deep_check(Some(result)).iter().all(|e| matches!(
+        e,
+        pm_analysis::DeepCheckError::Topology(pm_topology::CheckError::Unnamed { .. })
+    )));
+    // Widen the gap in the edited tool without moving its outer planes.
+    let mut edit = pm_subd::CageBuilder::new(&tool);
+    for (i, vertex) in tool.vertices() {
+        let mut p = vertex.position();
+        if (1.0..5.0).contains(&p.x.abs()) {
+            p.x *= 1.1;
+            edit.set_position(i, p);
+        }
+    }
+    let mut changed = world.clone();
+    let thinner = domain
+        .edited(&mut changed, &profile, Some(&edit.finish().cage))
+        .unwrap();
+    assert!(changed.body(thinner).measure().unwrap().mass.unwrap().volume < volume);
+    let mut invalid = world.clone();
+    assert!(
+        domain
+            .edited(&mut invalid, &profile, Some(&pm_subd::Cage::new()))
+            .is_err()
+    );
+}

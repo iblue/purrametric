@@ -38,6 +38,7 @@ export function analysisValues(kind: AnalysisKind): VertexValues {
       return 'corners';
     case 'zebra':
     case 'draft':
+    case 'field':
     case 'curvature':
       return 'lattice';
     case 'contours':
@@ -48,7 +49,7 @@ export function analysisValues(kind: AnalysisKind): VertexValues {
 
 /** Whether an analysis colours by values only the faces of a model have: the others show any face by its normals. */
 export function needsValues(kind: AnalysisKind): boolean {
-  return kind === 'curvature' || kind === 'strain';
+  return kind === 'field' || kind === 'curvature' || kind === 'strain';
 }
 
 /**
@@ -248,6 +249,7 @@ const SEEN_NORMAL: Readonly<Record<AnalysisKind, string>> = {
   zebra: SURFACE_NORMAL,
   draft: SURFACE_NORMAL,
   curvature: 'mesh',
+  field: 'mesh',
   strain: 'mesh',
   contours: 'mesh',
   sides: 'mesh',
@@ -260,6 +262,7 @@ const COLORING: Readonly<Record<AnalysisKind, string>> = {
   sides: SIDES,
   draft: DRAFT,
   curvature: CURVATURE,
+  field: CURVATURE,
   strain: STRAIN,
 };
 

@@ -78,6 +78,8 @@ export interface MeasureFieldProps {
   readonly label: MessageKey;
   /** The quantity and its input unit: mm, degrees or g/cm³; angles and densities are converted for the wire. */
   readonly unit: ExpressionUnit;
+  /** Optional physical unit text or selector following the numeric entry. */
+  readonly suffix?: ReactNode;
   /** The value on the wire: millimetres, radians or g/mm³; none for a value that is absent (see `absent`). */
   readonly value: number | null;
   /** Called with every valid value the user types: one of `range`, on the wire. */
@@ -458,6 +460,7 @@ export function MeasureField({
   absent,
   range = 'positive',
   leading,
+  suffix,
   invalid = false,
   number,
   driver,
@@ -509,9 +512,10 @@ export function MeasureField({
           <ErrorPlaceMark text={entry.shown} place={entry.place} scrolled={entry.scrolled} />
           <span className="pm-unit">
             <DrivenMark entry={entry} />
-            {t(UNIT_LABELS[unit])}
+            {suffix === undefined && t(UNIT_LABELS[unit])}
           </span>
         </span>
+        {suffix}
       </span>
     </div>
   );
@@ -711,7 +715,7 @@ export function CheckField({ label, checked, change }: CheckFieldProps) {
 export interface ValueRowProps {
   readonly label: MessageKey;
   /** The value, e.g. a code the kernel sends to be shown as it is (the size of a standard thread). */
-  readonly value: string;
+  readonly value: ReactNode;
 }
 
 /** A value with its label that the page shows and the user does not type. */

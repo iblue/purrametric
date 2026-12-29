@@ -997,6 +997,11 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M11.21 12L16.46 15.03L22.5 11.55M16.46 15.03L16.46 21.09" stroke="${INK}"` +
     ` stroke-width="${OUTLINE}"/>`,
+  optimizeTopology:
+    `<path fill="${ACCENT_MID}" stroke="${INK}" stroke-width="${OUTLINE}" fill-rule="evenodd"` +
+    ` d="M2 5a3 3 0 0 1 5.7-1.3C10 8 15 8.5 19 9a3 3 0 0 1 0 6c-4 .5-9 1-11.3 5.3A3 3 0 0 1 2 19` +
+    `C2 15 4 14 4 12S2 9 2 5ZM6 10c.6-2 2-1.4 4-.6l4.3 1.8c1 .4 1 1.2 0 1.6L10 14.6C8 15.4 6.6 16 6 14Z` +
+    `M4 5a1 1 0 1 0 2 0 1 1 0 1 0-2 0M4 19a1 1 0 1 0 2 0 1 1 0 1 0-2 0M18 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0"/>`,
   deleteBody:
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6"` +
     ` stroke="${A}" stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +

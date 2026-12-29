@@ -9,7 +9,7 @@ import type { PickHit, PickKind } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
 import { nameListField, type PickedObject, type SpecField } from '../../features/feature-module';
-import { pickedBody } from '../../features/feature-module';
+import { isViewKind, pickedBody } from '../../features/feature-module';
 import type { UiState } from '../../ui-store';
 import { pointIds } from './tool-parts';
 import { activeTool } from './tool-registry';
@@ -31,7 +31,7 @@ function acceptObject(taken: 'object' | 'body', picks: readonly PickKind[]) {
     if (taken === 'body') {
       return pickedBody(hit, state);
     }
-    return hit.kind !== 'basePlane' && hit.kind !== 'origin' && hit.kind !== 'feature' && picks.includes(hit.kind)
+    return hit.kind !== 'basePlane' && hit.kind !== 'origin' && isViewKind(hit.kind) && picks.includes(hit.kind)
       ? hit.name
       : null;
   };
@@ -47,7 +47,7 @@ function pointField(spec: Extract<ParameterSpec, { kind: 'point' }>): SpecField<
     kinds: spec.picks,
     items: () => [],
     pick(values, hit) {
-      if (hit.kind === 'basePlane' || hit.kind === 'origin' || hit.kind === 'feature' || hit.point === undefined) {
+      if (hit.kind === 'basePlane' || hit.kind === 'origin' || !('point' in hit)) {
         return null;
       }
       if (!spec.picks.includes(hit.kind)) {

@@ -40,6 +40,7 @@ import type { Motion } from "./Motion";
 import type { MotionAxes } from "./MotionAxes";
 import type { NameId } from "./NameId";
 import type { NetSpace } from "./NetSpace";
+import type { OptimizationSpec } from "./OptimizationSpec";
 import type { Overflow } from "./Overflow";
 import type { PiecePick } from "./PiecePick";
 import type { PlaneChoice } from "./PlaneChoice";
@@ -751,7 +752,11 @@ faces: Array<NameId>,
 /**
  * The radius of the zone, in mm; above 0.
  */
-radius: number, } | { "type": "mutualTrim", 
+radius: number, } | { "type": "optimizeTopology", 
+/**
+ * Complete study definition, including the displayed units.
+ */
+study: OptimizationSpec, } | { "type": "mutualTrim", 
 /**
  * The sheets; at least one, and two or more without a solid.
  */

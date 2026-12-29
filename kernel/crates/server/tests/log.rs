@@ -7,7 +7,7 @@ use std::process::{Child, Command};
 use std::time::Duration;
 
 use pm_api::host::{EXCHANGE_HEADER, SESSION_HEADER};
-use pm_server::{KERNEL_PATH, STOP_PATH};
+use pm_server::{KERNEL_PATH, RELEASE_PATH, STOP_PATH};
 
 /// How long a reply may take before the test takes it for held back: far above what a request without work takes on a
 /// machine under load.
@@ -75,6 +75,7 @@ fn requests_are_answered_while_the_log_takes_no_line() {
         assert_eq!(status_of(port, STOP_PATH, exchange, ""), "HTTP/1.1 204 No Content");
     }
 
+    assert_eq!(status_of(port, RELEASE_PATH, 4, ""), "HTTP/1.1 204 No Content");
     drop(server);
     drop(log);
     filling.join().expect("the pipe without a reader takes no more");

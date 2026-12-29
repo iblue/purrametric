@@ -205,6 +205,113 @@ impl<const N: usize> ValueLattice<N> {
     }
 }
 
+impl FaceMesh {
+    /// The point of the flat triangle `triangle` at `node` of the lattice of `parts` parts per side, the (u, v) that lies
+    /// as far between those of its corners, and the distance between the corners the point lies between: on a side its
+    /// length, 0 at a corner.
+    ///
+    /// Both are laid from the corner that comes first in the mesh, of the corners with a weight: the two triangles at a
+    /// side get the same numbers for a point of it, bit for bit, and a coordinate all these corners share stays that
+    /// number, so that a point of a side along the end of a surface or along a pole lies on it.
+    fn drawn(&self, triangle: usize, [a, b]: [usize; 2], parts: usize) -> (Vec3, Vec2, f64) {
+        let corners = &self.triangles[3 * triangle..3 * triangle + 3];
+        let mut weighted = [(corners[0], parts - a - b), (corners[1], a), (corners[2], b)];
+        weighted.sort_unstable_by_key(|&(corner, weight)| (weight == 0, corner));
+        let place = |corner: u32| (self.points[corner as usize], self.uvs[corner as usize]);
+        let (p0, uv0) = place(weighted[0].0);
+        weighted[1..].iter().filter(|&&(_, weight)| weight != 0).fold(
+            (p0, uv0, 0.0),
+            |(p, uv, reach), &(corner, weight)| {
+                let share = weight as f64 / parts as f64;
+                let (to, to_uv) = place(corner);
+                let apart = larger_exact(reach, to.dist(p0), "lengths of sides, a scale; a tie changes nothing");
+                (p + (to - p0) * share, uv + (to_uv - uv0) * share, apart)
+            },
+        )
+    }
+
+    /// Smallest nonconstant level that puts at most one requested spacing between
+    /// adjacent nodes of this triangle, up to the largest display level.
+    fn spacing_level(&self, triangle: &[u32], spacing: f64) -> u8 {
+        let length = triangle
+            .iter()
+            .zip(triangle.iter().cycle().skip(1))
+            .map(|(&a, &b)| self.points[a as usize].dist(self.points[b as usize]))
+            .fold(0.0, |a, b| larger_exact(a, b, "longest side used as a scale"));
+        for &level in &LATTICE_LEVELS[1..] {
+            match compare_with_tolerance(length, spacing * 2.0 * f64::from(level), LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => return level,
+                Comparison::Greater => {}
+            }
+        }
+        LARGEST_LEVEL
+    }
+}
+
+impl<const N: usize> ValueLattice<N> {
+    /// Samples a spatial field at points on the display triangles. The lattice follows
+    /// the specified physical spacing, capped by the largest level. All refinements are
+    /// halved together until the display budget holds or all triangles have level one.
+    ///
+    /// # Parameters
+    /// - `faces` gives the meshes as sent to the display.
+    /// - `spacing` is the target distance in mm between adjacent samples.
+    /// - `field` gives the values at one World position.
+    ///
+    /// # Returns
+    /// One lattice for each input Face, in the same order.
+    ///
+    /// # Preconditions
+    /// The spacing is finite and positive. The field is defined on the drawn triangles.
+    ///
+    /// # Cost
+    /// O(triangles + samples), including one field query for each sample.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_analysis::{Meshed,ValueLattice};
+    /// fn heights(faces:&[Meshed<'_>]) -> Vec<ValueLattice<1>> {
+    ///     ValueLattice::of_field(faces, 1.0, |p| [p.z])
+    /// }
+    /// ```
+    pub fn of_field(faces: &[Meshed<'_>], spacing: f64, field: impl Fn(Vec3) -> [f64; N] + Sync) -> Vec<Self> {
+        assert!(
+            spacing.is_finite() && compare_exact(spacing, 0.0, "domain of a requested spacing") == Ordering::Greater,
+            "a field sample spacing is finite and positive"
+        );
+        let mut levels: Vec<Vec<u8>> = faces
+            .iter()
+            .map(|(_, mesh)| {
+                mesh.triangles
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|triangle| mesh.spacing_level(triangle, spacing))
+                    .collect()
+            })
+            .collect();
+        while levels.iter().flatten().map(|&l| lattice_nodes(l)).sum::<usize>() > LATTICE_MAX_VALUES
+            && levels.iter().flatten().any(|&l| l > 1)
+        {
+            for l in levels.iter_mut().flatten() {
+                *l = (*l / 2).max(1);
+            }
+        }
+        let items: Vec<_> = faces.iter().zip(levels).collect();
+        map_slots(Module::Analysis, &items, |((_, mesh), levels)| {
+            let mut values = Vec::with_capacity(levels.iter().map(|&l| lattice_nodes(l)).sum());
+            for (triangle, &level) in levels.iter().enumerate() {
+                let parts = 2 * usize::from(level);
+                values.extend(nodes(parts).map(|node| field(mesh.drawn(triangle, node, parts).0)));
+            }
+            Self {
+                levels: levels.clone(),
+                values,
+            }
+        })
+    }
+}
+
 /// A quantity of `N` numbers of the faces that lattices are made of.
 pub(crate) trait Quantity<const N: usize>: Sync {
     /// The highest order of the derivatives of the surface the quantity is made of, at least 1.
@@ -254,36 +361,12 @@ impl<'a, Q: Quantity<N>, const N: usize> Sampled<'a, Q, N> {
         }
     }
 
-    /// The point of the flat triangle `triangle` at `node` of the lattice of `parts` parts per side, the (u, v) that lies
-    /// as far between those of its corners, and the distance between the corners the point lies between: on a side its
-    /// length, 0 at a corner.
-    ///
-    /// Both are laid from the corner that comes first in the mesh, of the corners with a weight: the two triangles at a
-    /// side get the same numbers for a point of it, bit for bit, and a coordinate all these corners share stays that
-    /// number, so that a point of a side along the end of a surface or along a pole lies on it.
-    fn drawn(&self, triangle: usize, [a, b]: [usize; 2], parts: usize) -> (Vec3, Vec2, f64) {
-        let corners = &self.mesh.triangles[3 * triangle..3 * triangle + 3];
-        let mut weighted = [(corners[0], parts - a - b), (corners[1], a), (corners[2], b)];
-        weighted.sort_unstable_by_key(|&(corner, weight)| (weight == 0, corner));
-        let place = |corner: u32| (self.mesh.points[corner as usize], self.mesh.uvs[corner as usize]);
-        let (p0, uv0) = place(weighted[0].0);
-        weighted[1..].iter().filter(|&&(_, weight)| weight != 0).fold(
-            (p0, uv0, 0.0),
-            |(p, uv, reach), &(corner, weight)| {
-                let share = weight as f64 / parts as f64;
-                let (to, to_uv) = place(corner);
-                let apart = larger_exact(reach, to.dist(p0), "lengths of sides, a scale; a tie changes nothing");
-                (p + (to - p0) * share, uv + (to_uv - uv0) * share, apart)
-            },
-        )
-    }
-
     /// The value the surface has where `node` of the lattice of `parts` parts per side of `triangle` is drawn.
     fn value(&self, triangle: usize, node: [usize; 2], parts: usize) -> [f64; N] {
         if let Some(value) = self.constant {
             return value;
         }
-        let (p, uv, reach) = self.drawn(triangle, node, parts);
+        let (p, uv, reach) = self.mesh.drawn(triangle, node, parts);
         let (uv, at) = foot_shown(self.face, self.region, (p, uv), reach, Q::ORDER);
         self.quantity.value(self.face, uv, &at)
     }

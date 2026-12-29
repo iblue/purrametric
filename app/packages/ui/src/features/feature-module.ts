@@ -10,6 +10,7 @@ import {
   type AppState,
   bodyOfFace,
   type DraftPick,
+  type FeatureDraft,
   type PreviewMode,
   type Spec,
   toggled,
@@ -40,7 +41,7 @@ export type PickedItem =
 
 /**
  * An object picked for a selection field, in the 3D view or in the feature tree: a named object of the model with its
- * kind, a base plane, the origin of the world, or a feature by its row in the tree. A hit of the viewer is one; of a
+ * kind, a base plane, the origin of the world, or a feature by its row in the tree. A row of a Body also identifies the entire Body. A hit of the viewer is one; of a
  * named object it keeps the point where the 3D view hit it, in world coordinates, which a field that places something
  * there takes (the origin of a Surface Sketch). An object picked elsewhere (in the tree, by a command) has none.
  */
@@ -48,7 +49,18 @@ export type PickedObject =
   | { readonly kind: ModelPickKind; readonly name: NameId; readonly point?: Vec3 }
   | { readonly kind: 'basePlane'; readonly plane: BasePlane }
   | { readonly kind: 'origin' }
+  | { readonly kind: 'body'; readonly name: NameId }
   | { readonly kind: 'feature'; readonly name: NameId };
+
+/**
+ * Whether a selection kind may come from the viewer. Entire Bodies and features have their own rows in the tree.
+ *
+ * # Preconditions
+ * None.
+ */
+export function isViewKind(kind: PickedObject['kind']): kind is Extract<PickedObject['kind'], PickKind> {
+  return kind !== 'feature' && kind !== 'body';
+}
 
 /**
  * A field of a page that takes objects picked in the 3D view, on parameters of type `S`. Generic in the parameters
@@ -249,6 +261,7 @@ export const FEATURE_GROUP_ORDER = [
   'modify',
   'copies',
   'combine',
+  'design',
 ] as const;
 
 /** The group a feature is listed in on the tabs of features (see `FEATURE_GROUP_ORDER`). */
@@ -273,6 +286,7 @@ export const FEATURE_GROUP_PANELS: { readonly [G in FeatureGroup]: FeatureGroupP
   boundaries: { label: 'panel.boundary', promoted: ['planarSurface', 'meowNurbs'] },
   modify: { label: 'panel.modify', promoted: ['fillet', 'chamfer', 'hollow', 'trimSurface', 'knit', 'thicken'] },
   copies: { label: 'panel.copies', promoted: ['mirror', 'linearPattern', 'circularPattern'] },
+  design: { label: 'panel.design', promoted: ['optimizeTopology'] },
   combine: { label: 'panel.combine', promoted: ['boolean', 'deleteFace'] },
 };
 
@@ -304,6 +318,16 @@ export interface FeatureModule<K extends FeatureKind> {
    * parameters are complete. Independent of the parameters, so that the page does not jump while they change.
    */
   readonly previewModes: boolean;
+  /** A manually computed feature needs its successful preview before confirmation. */
+  readonly requiresResult?: boolean;
+  /** Temporary visibility while picking or comparing a result. Does not change saved Body preferences. */
+  readonly hiddenBodies?: (
+    spec: SpecOf<K>,
+    draft: FeatureDraft,
+    activeField: string | null,
+    inputs: readonly NameId[],
+    hidden: ReadonlySet<NameId>,
+  ) => ReadonlySet<NameId>;
   /**
    * Whether the kernel decides a change of the parameters: it stands only if the kernel previews it, and otherwise the
    * page keeps the parameters it had and shows why (see `tryDraft` of the store). For parameters the UI cannot check,
@@ -321,6 +345,12 @@ export interface FeatureModule<K extends FeatureKind> {
    */
   complete(spec: SpecOf<K>): boolean;
   readonly Page: ComponentType<FeaturePageProps<K>>;
+  /** Additional editable details nested beneath this feature in the history. */
+  readonly TreeDetails?: ComponentType<{
+    readonly feature: Revived<FeatureView>;
+    readonly depth: number;
+    readonly edit: (section: string, field: string | null) => void;
+  }>;
   /**
    * How the kernel makes the parameters of objects picked in any order; absent for a feature whose page asks for each
    * object in a field of its own.
@@ -404,7 +434,7 @@ export function openPage<K extends FeatureKind>(
   picks?: readonly DraftPick[],
 ): void {
   const list = picks === undefined ? undefined : module.fromPicks?.field;
-  ui.setState({ activeField: (list ?? module.fields(spec)[0])?.id ?? null, offered: [] });
+  ui.setState({ activeField: (list ?? module.fields(spec)[0])?.id ?? null, offered: [], featureSection: null });
   const preview = module.defaultPreview(spec);
   app.actions.beginFeature(spec, target, module.previewable(spec), [], preview, undefined, picks);
 }
@@ -464,23 +494,24 @@ export function itemName(item: PickedItem): NameId | null {
 /** The name of a picked object of one of `kinds`, or none for any other object, a base plane and the origin. */
 function namedOfKinds(kinds: readonly PickKind[]): (hit: PickedObject) => NameId | null {
   return (hit) =>
-    hit.kind !== 'basePlane' && hit.kind !== 'origin' && hit.kind !== 'feature' && kinds.includes(hit.kind)
+    hit.kind !== 'basePlane' && hit.kind !== 'origin' && isViewKind(hit.kind) && kinds.includes(hit.kind)
       ? hit.name
       : null;
 }
 
 /**
- * The body a picked face belongs to, or none for any other object.
+ * The picked Body, or the Body of a picked Face. Picks outside the current input have no Body.
  *
  * # Preconditions
  * None.
  */
 export function pickedBody(hit: PickedObject, state: AppState): NameId | null {
+  if (hit.kind === 'body') return inputView(state).bodies.find((body) => body.name === hit.name)?.name ?? null;
   return hit.kind === 'face' ? bodyOfFace(inputView(state), hit.name) : null;
 }
 
 /**
- * The solid a picked face belongs to, or none for a face of a surface body and for any other object.
+ * The solid selected in the tree or picked by one of its Faces. Other objects have none.
  *
  * # Preconditions
  * None.

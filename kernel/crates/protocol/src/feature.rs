@@ -557,6 +557,11 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// The radius of the zone, in mm; above 0.
         radius: f64,
     },
+    /// Design a second, minimum-compliance solid within an existing one.
+    OptimizeTopology {
+        /// Complete study definition, including the displayed units.
+        study: Box<crate::optimization::OptimizationSpec<R, N>>,
+    },
     /// Sheets that cut each other along their intersections, and a solid that may cut them too; of the pieces the user
     /// keeps some, joined into one sheet where they meet. Every piece keeps the names of its Faces, the solid stays as
     /// it is.

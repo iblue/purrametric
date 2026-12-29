@@ -12,7 +12,7 @@ import type { NameTable } from './names';
 export type HeldMode =
   | { readonly kind: 'model' }
   | { readonly kind: 'sketch'; readonly feature: NameId }
-  | { readonly kind: 'subd'; readonly feature: NameId }
+  | { readonly kind: 'subd'; readonly feature: NameId; readonly thickness?: true }
   | {
       readonly kind: 'editFeature';
       readonly spec: Spec;
@@ -143,7 +143,7 @@ export function heldIds(held: Held, specs: SpecNames): NameId[] {
 export function renamedHeld(held: Held, rename: (name: NameId) => NameId, specs: SpecNames): Held {
   const mode: HeldMode =
     held.mode.kind === 'sketch' || held.mode.kind === 'subd'
-      ? { kind: held.mode.kind, feature: rename(held.mode.feature) }
+      ? { ...held.mode, feature: rename(held.mode.feature) }
       : held.mode.kind === 'editFeature'
         ? {
             ...held.mode,

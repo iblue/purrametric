@@ -1412,6 +1412,7 @@ describe('the registry of features', () => {
       [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft', 'lip', 'pipeCut']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'cutWithSurface', 'deleteFace', 'deleteBody', 'splitLine']],
+      [['optimizeTopology']],
     ]);
   });
 

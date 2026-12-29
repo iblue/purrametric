@@ -162,6 +162,9 @@ export type RequestRole = 'display' | 'command';
 /** The role of every request; a new kind of request is assigned one here before it compiles. */
 export const REQUEST_ROLES: Readonly<Record<RequestBody['type'], RequestRole>> = {
   preview: 'display',
+  advanceOptimization: 'display',
+  optimizationMap: 'display',
+  optimizationGuides: 'display',
   featureInput: 'display',
   refresh: 'display',
   previewSketch: 'display',

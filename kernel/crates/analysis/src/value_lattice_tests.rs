@@ -481,3 +481,23 @@ fn the_lattices_keep_to_the_most_values() {
             .all(|(few, all)| *few == (*all).min(1))
     );
 }
+
+#[test]
+fn spatial_fields_reproduce_quadratics_at_all_sample_spacings() {
+    let mut world = World::new();
+    let f = square(&mut world, 0.0, 0.0, 0.0, 10.0, 7);
+    let tessellation = Tessellation::new(&world, quality());
+    let faces: [Meshed<'_>; 1] = [(world.face(f), tessellation.face(f).unwrap())];
+    let field = |p: Vec3| [p.x * p.y, p.x + p.y];
+    for (spacing, level) in [(0.01, LARGEST_LEVEL), (1.0, 8), (100.0, 1)] {
+        let map = ValueLattice::of_field(&faces, spacing, field);
+        assert!(map[0].levels.iter().all(|&l| l == level));
+        for (t, corners) in faces[0].1.triangles.as_chunks::<3>().0.iter().enumerate() {
+            let point = |i: usize| faces[0].1.points[corners[i] as usize];
+            let expected = field(point(0) * 0.25 + point(1) * 0.25 + point(2) * 0.5);
+            let actual = map[0].at(t, [0.25, 0.5]);
+            assert_eq!(actual, expected);
+        }
+    }
+    assert!(ValueLattice::of_field(&[], 1.0, field).is_empty());
+}

@@ -493,9 +493,20 @@ export interface StrainAnalysis {
   readonly values: ReadonlyMap<NameId, Float32Array>;
 }
 
+/**
+ * A scalar field over the displayed meshes, stored as two channels so switching
+ * between them keeps the same samples. Values outside the range use its end colours.
+ */
+export interface FieldAnalysis {
+  readonly kind: 'field';
+  readonly channel: 'first' | 'second';
+  readonly range: ValueRange;
+  readonly values: ReadonlyMap<NameId, FaceValues>;
+}
+
 /** An analysis that colours the faces, one at a time. */
 export type FaceAnalysis =
-  ZebraAnalysis | ContourAnalysis | SidesAnalysis | DraftAnalysis | CurvatureAnalysis | StrainAnalysis;
+  ZebraAnalysis | ContourAnalysis | SidesAnalysis | DraftAnalysis | CurvatureAnalysis | FieldAnalysis | StrainAnalysis;
 
 /** How the marks of an analysis are drawn. */
 export interface MarkStyle {

@@ -57,6 +57,16 @@ export interface SessionChannel {
    * Rejects where the stop does not reach the kernel; it then stops nothing.
    */
   stop(session: string, exchange: number, signal: AbortSignal): Promise<void>;
+  /**
+   * Releases the retired session on a host that outlives the page.
+   *
+   * # Preconditions
+   * No further exchange will use this session. `exchange` is the last exchange number issued.
+   *
+   * # Errors
+   * Rejects if the host is unreachable. The retiring page cannot retry the request.
+   */
+  release?(session: string, exchange: number): Promise<void>;
 }
 
 /**
@@ -91,6 +101,7 @@ export class SessionTransport implements CancellableTransport {
 
   /** Takes a new session id; the kernel starts the session with the next request. */
   renewSession(): void {
+    this.#release();
     this.#session = this.#newSession();
   }
 
@@ -125,9 +136,18 @@ export class SessionTransport implements CancellableTransport {
     });
   }
 
-  /** Aborts pending exchanges; they reject with `unreachable`. */
+  /** Aborts pending exchanges and releases the host's session once. */
   dispose(): void {
-    this.#abort.abort();
+    if (!this.#abort.signal.aborted) {
+      this.#abort.abort();
+      this.#release();
+    }
+  }
+
+  #release(): void {
+    this.#channel.release?.(this.#session, this.#exchanges).catch(() => {
+      // The retired session may already have disappeared with its host.
+    });
   }
 }
 

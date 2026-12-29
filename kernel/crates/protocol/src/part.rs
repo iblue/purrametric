@@ -116,6 +116,26 @@ pub enum RequestBody {
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
+    /// Draw the conditions of a study before running it.
+    OptimizationGuides {
+        /// An insertion or replacement, possibly still without loads and fixtures.
+        edit: FeatureEdit,
+    },
+    /// Compute one equilibrium of an optimization preview. Repeating the same edit advances
+    /// the solve. The final reply is [`ReplyBody::Previewed`] and can be committed as an edit.
+    AdvanceOptimization {
+        /// An insertion or replacement of an optimization.
+        edit: FeatureEdit,
+        /// Mesh quality of the completed preview.
+        quality: Option<MeshQualityView>,
+    },
+    /// Sample the displayed optimization Body on its current triangles.
+    OptimizationMap {
+        /// Main or preview.
+        view: ViewKind,
+        /// The optimization feature.
+        feature: NameId,
+    },
     /// Read the visible input of an existing feature, without applying or previewing an edit. The reply carries the
     /// Base view, which shows the construction features the feature consumes also where they are hidden, and
     /// hidden reference geometry. Reading this input creates no history step and regenerates nothing.
@@ -215,11 +235,15 @@ pub enum RequestBody {
     },
     /// Close the open sketch and drop its changes.
     CancelSketch,
-    /// Open the cage of a `Subd` feature for editing, in the mode of the cage. The reply is [`ReplyBody::Subd`] with the
+    /// Open a SubD cage for editing. The reply is [`ReplyBody::Subd`] with the
     /// whole cage and its surface. Refused while a sketch or another cage is open.
     OpenSubd {
-        /// The `Subd` feature.
+        /// The SubD feature or the optimization owning the result.
         feature: NameId,
+        /// True to open the thickness cage of an optimization. Otherwise open the main cage.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        thickness: Option<bool>,
         /// The quality the surface is meshed at (the chord decides the density, see
         /// [`crate::subd::SubdView::density`]); none for the kernel's default.
         quality: Option<MeshQualityView>,
@@ -839,6 +863,25 @@ pub enum ReplyBody {
         /// other reply. Boxed, because almost no reply has it.
         translated: Option<Box<TranslationView>>,
     },
+    /// Fitted grid and study marks. An invalid definition reports its error before solving.
+    OptimizationGuides {
+        /// Geometry of the study, if valid.
+        guides: Option<crate::optimization::OptimizationGuidesView>,
+        /// The unresolved reference or incompatible study choices, if any.
+        error: Option<ErrorView>,
+    },
+    /// The latest step of an optimization. Request the next one to continue.
+    OptimizationProgress {
+        /// Current equilibrium and remaining work.
+        progress: crate::optimization::OptimizationProgress,
+        /// One subdivision of the last solved design, absent if its cage could not be displayed.
+        mesh: Option<crate::interference::RegionMeshView>,
+    },
+    /// Samples on the shown meshes, with stress in MPa followed by displacement in mm at each node.
+    OptimizationMap {
+        /// A lattice on every Face of the result Body.
+        faces: Vec<crate::measure::FaceValuesView>,
+    },
     /// The answer to [`RequestBody::Preview`]: the part with the change, and where the lengths and angles of the
     /// changed or inserted feature lie.
     Previewed {
@@ -1183,6 +1226,14 @@ pub struct FeatureView {
     pub name: NameId,
     /// Its parameters.
     pub spec: FeatureSpec,
+    /// Current measurements and iteration history, only for a successfully regenerated optimization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub optimization: Option<Box<crate::optimization::OptimizationReportView>>,
+    /// Editable SubD geometry, including a failed edit that can be corrected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub optimization_cages: Option<crate::optimization::OptimizationCagesView>,
     /// The expressions its numbers follow, sorted by the number; the values in `spec` are theirs.
     pub drivers: Vec<DriverView>,
     /// Whether it is suppressed.

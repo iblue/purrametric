@@ -98,6 +98,10 @@ pub const CORRECTOR_TARGET: f64 = FIT_ACCURACY / TARGET_DIVISOR;
 /// of the quadrature.
 pub const MEASURE_ACCURACY: f64 = 1e-9;
 
+/// Relative force residual of a static finite element solve. Six digits leave the equilibrium error
+/// below the discretization error of first order elements even for a load spread over thousands of nodes.
+pub const EQUILIBRIUM_RESIDUAL: f64 = 1e-6;
+
 /// Angles below this count as 0, in rad.
 ///
 /// The lower bound for deciding that two directions are equal; above it a direction is compared by the deviation it

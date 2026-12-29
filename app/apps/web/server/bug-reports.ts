@@ -17,8 +17,9 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
 import { BUG_REPORT_PATH, type BugReportRequest, type ReportedObject } from '@purrametric/kernel-client/debug-server';
-import type { Plugin, ViteDevServer } from 'vite';
+import type { Plugin, PreviewServer, ViteDevServer } from 'vite';
 
+import { E2E_MODE } from '../src/debug-handle.ts';
 import { answerError, errorMessage, isObject, jsonBody, STATUS_FAILED, STATUS_REFUSED } from './http.ts';
 
 /**
@@ -141,34 +142,33 @@ export interface BugReportsOptions {
   readonly repository: string;
 }
 
-/**
- * The plugin of the development server.
- *
- * # Preconditions
- * Used only by the development server (`apply: 'serve'`).
- */
+/** Registers the report endpoint on a development server or a preview of the test build. */
 export function bugReports(options: BugReportsOptions): Plugin {
+  const register = (server: ViteDevServer | PreviewServer) => {
+    server.middlewares.use(BUG_REPORT_PATH, (request, reply) => {
+      jsonBody(request)
+        .then(async (body) => {
+          const report = bugReportRequest(body);
+          if (report === null) {
+            answerError(reply, STATUS_REFUSED, 'the body is no bug report');
+            return;
+          }
+          const directory = await writeReport(join(options.repository, 'bug-reports'), report, new Date());
+          server.config.logger.info(`bug report written to ${directory}`);
+          reply.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          reply.end(relative(options.repository, directory));
+        })
+        .catch((error: unknown) => {
+          answerError(reply, STATUS_FAILED, errorMessage(error));
+        });
+    });
+  };
   return {
     name: 'purrametric-bug-reports',
     apply: 'serve',
-    configureServer(server: ViteDevServer) {
-      server.middlewares.use(BUG_REPORT_PATH, (request, reply) => {
-        jsonBody(request)
-          .then(async (body) => {
-            const report = bugReportRequest(body);
-            if (report === null) {
-              answerError(reply, STATUS_REFUSED, 'the body is no bug report');
-              return;
-            }
-            const directory = await writeReport(join(options.repository, 'bug-reports'), report, new Date());
-            server.config.logger.info(`bug report written to ${directory}`);
-            reply.setHeader('Content-Type', 'text/plain; charset=utf-8');
-            reply.end(relative(options.repository, directory));
-          })
-          .catch((error: unknown) => {
-            answerError(reply, STATUS_FAILED, errorMessage(error));
-          });
-      });
+    configureServer: register,
+    configurePreviewServer(server) {
+      if (server.config.mode === E2E_MODE) register(server);
     },
   };
 }

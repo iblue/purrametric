@@ -311,11 +311,7 @@ fn meshes(
                     corners.swap(1, 2);
                 }
             }
-            RegionMeshView {
-                positions: writer.push_f32(&flat(&points, None)),
-                normals: writer.push_f32(&flat(&normals, None)),
-                triangles: writer.push_u32(&triangles),
-            }
+            crate::views::region_mesh(&points, &normals, &triangles, writer)
         })
         .collect()
 }

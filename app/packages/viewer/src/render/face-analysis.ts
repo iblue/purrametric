@@ -67,6 +67,7 @@ export function normalizedAnalysis(analysis: FaceAnalysis): FaceAnalysis {
       return analysis.axis === 'view' ? analysis : { ...analysis, axis: unit(analysis.axis) };
     case 'sides':
     case 'curvature':
+    case 'field':
     case 'strain':
       return analysis;
   }
@@ -131,8 +132,9 @@ export function keepingValues(previous: FaceAnalysis | null, next: FaceAnalysis)
       const normals = keptTable(previous.normals, next.normals);
       return normals === next.normals ? next : { ...next, normals };
     }
+    case 'field':
     case 'curvature': {
-      const values = previous?.kind === 'curvature' ? keptTable(previous.values, next.values) : next.values;
+      const values = previous?.kind === next.kind ? keptTable(previous.values, next.values) : next.values;
       return values === next.values ? next : { ...next, values };
     }
     case 'strain': {
@@ -157,6 +159,7 @@ export function latticesOf(
     case 'zebra':
     case 'draft':
       return { values: analysis.normals, components: 3 };
+    case 'field':
     case 'curvature':
       return { values: analysis.values, components: 2 };
     case 'strain':
@@ -244,7 +247,7 @@ const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
 ];
 
 /** The kinds of analyses, for the check of a variant's key. */
-const ANALYSIS_KINDS: readonly AnalysisKind[] = ['zebra', 'contours', 'sides', 'draft', 'curvature', 'strain'];
+const ANALYSIS_KINDS: readonly AnalysisKind[] = ['zebra', 'contours', 'sides', 'draft', 'curvature', 'field', 'strain'];
 
 /**
  * The faces drawn in an analysis: their buffers, the look table their slot states refer to, their values per corner for
@@ -350,11 +353,16 @@ export class FaceAnalysisShading {
         gl.uniform3fv(u.uNegative, DRAFT_NEGATIVE);
         gl.uniform3fv(u.uNeeded, DRAFT_NEEDED);
         break;
-      case 'curvature':
-        gl.uniform1i(u.uQuantity, CURVATURE_QUANTITIES[analysis.quantity]);
+      case 'field':
+      case 'curvature': {
+        // The two direct selectors of the ramp read the channels in stored order.
+        const quantity =
+          analysis.kind === 'curvature' ? analysis.quantity : analysis.channel === 'first' ? 'max' : 'min';
+        gl.uniform1i(u.uQuantity, CURVATURE_QUANTITIES[quantity]);
         gl.uniform2f(u.uRange, analysis.range.min, analysis.range.max);
-        gl.uniform1f(u.uBands, analysis.bands);
+        gl.uniform1f(u.uBands, analysis.kind === 'curvature' ? analysis.bands : 0);
         break;
+      }
       case 'strain':
         gl.uniform1i(u.uQuantity, STRAIN_QUANTITIES[analysis.quantity]);
         gl.uniform1f(u.uLargest, analysis.largest);

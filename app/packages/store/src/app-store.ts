@@ -52,6 +52,7 @@ import {
   type ModelViews,
   type NameId,
   type NumberKindView,
+  type OptimizationProgress,
   type OccurrenceSolidView,
   type OccurrenceView,
   type PartView,
@@ -110,6 +111,7 @@ import {
   type DraftPicks,
   type FeatureDraft,
   isDecided,
+  solvedDraft,
   type Mode,
   MODEL_MODE,
   type PreviewMode,
@@ -123,6 +125,7 @@ import type { PartLibrary, StoredPart, StoreResult } from './part-library';
 import { type Neighbour, neighbourAt, outsideObjects } from './outside';
 import { shownAnswer, sketchHolds } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
+import { studyInputs, StudyVisibility } from './optimization';
 import { dragQuality, fineQuality } from './mesh-quality';
 import { isTopologyOf, sketchProfile } from './views';
 import { keptFlat, type OpenFlat } from './surface-sketch';
@@ -319,6 +322,8 @@ export type EvaluationKind =
   | 'direction'
   | 'continuity'
   | 'comb'
+  | 'optimizationGuides'
+  | 'optimizationMap'
   | 'curvatureMap'
   | 'normalMap'
   | 'curvatureAt'
@@ -333,6 +338,8 @@ export const EVALUATION_KINDS: readonly EvaluationKind[] = [
   'direction',
   'continuity',
   'comb',
+  'optimizationGuides',
+  'optimizationMap',
   'curvatureMap',
   'normalMap',
   'curvatureAt',
@@ -405,6 +412,8 @@ export const NO_EVALUATIONS: Evaluations = {
   direction: null,
   continuity: null,
   comb: null,
+  optimizationGuides: null,
+  optimizationMap: null,
   curvatureMap: null,
   normalMap: null,
   curvatureAt: null,
@@ -688,6 +697,10 @@ export interface AppActions {
     expressions?: readonly Revived<DriverView>[],
     picks?: readonly DraftPick[],
   ): void;
+  /** Runs the open study to its final preview. A changed input cancels the loop. */
+  runOptimization(): Promise<void>;
+  /** Stops the active step and drops its intermediate results, leaving the page open. */
+  stopOptimization(): void;
   /**
    * Sets the expression of the number `number` of the draft to `text`, or removes it with none, and previews the
    * draft as it is previewable. The kernel evaluates it with the preview and the edit.
@@ -766,11 +779,12 @@ export interface AppActions {
    * Applies the draft and closes the page; a new sketch, planar or 3D, opens for editing. Resolves whether it was
    * applied. A call for the same page before the kernel has answered the one before applies nothing more and resolves
    * as that one, so that the two clicks of a double click make one feature.
+   * Passing `setup` explicitly saves only the current optimization inputs, even after a failed solve.
    *
    * # Errors
    * Resolves false without a request while the draft awaits a field, and when the kernel refused the draft.
    */
-  commitFeature(): Promise<boolean>;
+  commitFeature(save?: 'setup'): Promise<boolean>;
   /** Closes the page without applying the draft. */
   cancelFeature(): Promise<void>;
   /**
@@ -896,8 +910,8 @@ export interface AppActions {
    * feature again. Resolves whether the cage opened.
    */
   createSubd(): Promise<boolean>;
-  /** Opens the cage of a `Subd` feature for editing; resolves whether it opened. */
-  openSubd(feature: NameId): Promise<boolean>;
+  /** Opens a native cage for editing. Set `thickness` for the thickness cage of an optimization. */
+  openSubd(feature: NameId, thickness?: boolean): Promise<boolean>;
   /**
    * Applies a batch of operations to the open cage, all or none, as one step of its history; the elements the batch
    * leaves selected become the selection.
@@ -1194,13 +1208,14 @@ export function createApp(dependencies: AppDependencies): App {
   let starts = false;
   /** Counts the part as another one in `AppState.partNumber`. */
   const nextPart = () => store.setState({ partNumber: store.getState().partNumber + 1 });
-  /** Takes `document` as the document the session holds now, in place of the one before; every Body of it is shown. */
+  const studyVisibility = new StudyVisibility();
+  /** Replaces the document and shows its Bodies with optimized results in front of their inputs. */
   const takeDocument = (document: PartDocument) => {
     nextPart();
-    store.setState(({ documentNumber }) => ({
+    store.setState(({ documentNumber, part }) => ({
       document,
       documentNumber: documentNumber + 1,
-      hiddenBodies: new Set(),
+      hiddenBodies: studyVisibility.reset(part),
     }));
   };
   /** The flows of the library that change the document, one after the other, each on the document the last left. */
@@ -1245,7 +1260,7 @@ export function createApp(dependencies: AppDependencies): App {
       names: EMPTY_NAMES,
       views: EMPTY_VIEWS,
       viewsShape: store.getState().viewsShape + 1,
-      hiddenBodies: new Set(),
+      hiddenBodies: studyVisibility.reset(null),
       selection: [],
       hover: null,
       hoverReference: false,
@@ -1297,7 +1312,7 @@ export function createApp(dependencies: AppDependencies): App {
         part: null,
         views: EMPTY_VIEWS,
         viewsShape: state.viewsShape + 1,
-        hiddenBodies: new Set(),
+        hiddenBodies: studyVisibility.reset(null),
       }));
     } else if (body.type === 'part') {
       store.setState({ part: body.part });
@@ -1312,7 +1327,7 @@ export function createApp(dependencies: AppDependencies): App {
   const applyPartBody = (request: RequestBody['type'], body: Revived<ReplyBody>) => {
     const part = changedPart(request, body);
     if (part !== null) {
-      store.setState({ part });
+      store.setState((state) => ({ part, hiddenBodies: studyVisibility.changed(part, state.hiddenBodies) }));
     }
   };
 
@@ -1855,18 +1870,23 @@ export function createApp(dependencies: AppDependencies): App {
     };
   };
 
-  const openSubd = async (feature: NameId): Promise<boolean> => {
-    const outcome = await send({ type: 'openSubd', feature, quality: shown });
+  const openSubd = async (feature: NameId, thickness = false): Promise<boolean> => {
+    const target = { feature, ...(thickness && { thickness: true as const }) };
+    const outcome = await send({ type: 'openSubd', ...target, quality: shown });
     if (outcome.kind !== 'ok' || outcome.body.type !== 'subd') {
       return false;
     }
     const { subd: view } = outcome.body;
-    const spec = store.getState().part?.features.find((candidate) => candidate.name === feature)?.spec;
+    const { part, hiddenBodies } = store.getState();
+    const spec = part?.features.find((candidate) => candidate.name === feature)?.spec;
     const held = applySubdView(EMPTY_SUBD, view);
     store.setState({
-      mode: { kind: 'subd', feature },
+      mode: { kind: 'subd', ...target },
       subd: {
         feature,
+        ...(spec?.type === 'optimizeTopology' && {
+          baseHidden: new Set([...hiddenBodies, ...studyInputs(spec.study)]),
+        }),
         held,
         kept: held,
         before: null,
@@ -2015,6 +2035,7 @@ export function createApp(dependencies: AppDependencies): App {
    * the meshes.
    */
   const preview = async (draft: FeatureDraft, wanted: boolean, decided = false, refreshed = false) => {
+    if (refreshed && draft.preview.status === 'pending' && draft.preview.optimization) return;
     const number = ++draftNumber;
     const finer = refreshed && draft.preview.status === 'shown' && draft.accepted === draft.spec;
     if (draft.previewMode === 'none') {
@@ -2033,11 +2054,43 @@ export function createApp(dependencies: AppDependencies): App {
       await endPreview(draft);
       return;
     }
-    setDraft({ ...draft, preview: { status: 'pending', previous: shownAnswer(draft.preview) } });
+    const incremental = draft.spec.type === 'optimizeTopology' && !finer;
+    const history: Revived<OptimizationProgress>[] = [];
+    const started = dependencies.now();
+    const previous = shownAnswer(draft.preview);
+    setDraft({
+      ...draft,
+      preview: {
+        status: 'pending',
+        previous,
+        ...(incremental && { optimization: { history: [], elapsed: 0, mesh: null } }),
+      },
+    });
     previewedCoarse = dragging && pixel !== null;
     const quality = dragging && pixel !== null ? dragQuality(pixel, judging) : shown;
-    const request = { type: 'preview', edit: draftEdit(draft), quality } as const;
-    const outcome = await send(request, { replace: PREVIEW_TAG }, false, finer);
+    const request = {
+      type: incremental ? 'advanceOptimization' : 'preview',
+      edit: draftEdit(draft),
+      quality,
+    } as const;
+    let outcome = await send(request, { replace: PREVIEW_TAG }, false, finer);
+    while (outcome.kind === 'ok' && outcome.body.type === 'optimizationProgress') {
+      const current = currentDraft();
+      if (number !== draftNumber || current === null) return;
+      const elapsed = dependencies.now() - started;
+      history.push(outcome.body.progress);
+      setDraft({
+        ...current,
+        preview: {
+          status: 'pending',
+          previous,
+          optimization: { history: [...history], elapsed, mesh: outcome.body.mesh },
+        },
+      });
+      // One request advances one equilibrium solve. Only its reply decides whether to continue.
+      // oxlint-disable-next-line no-await-in-loop
+      outcome = await send(request, { replace: PREVIEW_TAG }, false);
+    }
     const current = currentDraft();
     if (number !== draftNumber || !current) {
       return;
@@ -2088,7 +2141,7 @@ export function createApp(dependencies: AppDependencies): App {
         spec: kept,
         preview: { status: 'refused', error: outcome.error, ...(freeformEdges && { freeformEdges }) },
       });
-    } else if (outcome.kind === 'withheld') {
+    } else if (outcome.kind === 'withheld' || outcome.kind === 'unavailable') {
       setDraft({ ...current, spec: kept, preview: { status: 'lost' } });
     } else if (outcome.kind === 'cancelled') {
       // The kernel stopped the preview in place: it still shows the answer before, or none.
@@ -2159,11 +2212,14 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   /** Applies the draft and closes its page (see `AppActions.commitFeature`). */
-  const commitDraft = async (): Promise<boolean> => {
+  const commitDraft = async (save?: 'setup'): Promise<boolean> => {
     const draft = currentDraft();
     if (!draft || !isDecided(draft)) {
       return false;
     }
+    if (save === 'setup') {
+      if (draft.spec.type !== 'optimizeTopology' || draft.preview.status === 'pending') return false;
+    } else if (draft.spec.type === 'optimizeTopology' && !solvedDraft(draft)) return false;
     draftNumber++;
     // A session that ends takes the page with it, and the names the draft holds are its; the page comes back on its own.
     const session = losses;
@@ -2171,7 +2227,7 @@ export function createApp(dependencies: AppDependencies): App {
     if (session !== losses) {
       return false;
     }
-    const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: shown });
+    const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft, save), quality: shown });
     if (!applied) {
       if (session === losses) {
         setDraft({ ...draft, preview: { status: 'none' } });
@@ -2474,6 +2530,7 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     setBodiesHidden(bodies, hidden) {
+      studyVisibility.manual(bodies);
       const hiddenBodies = new Set(store.getState().hiddenBodies);
       for (const body of bodies) {
         if (hidden) hiddenBodies.add(body);
@@ -2511,6 +2568,17 @@ export function createApp(dependencies: AppDependencies): App {
       store.setState({ selection: [], hover: null, hoverReference: false, draftHistory: EMPTY_DRAFT_HISTORY });
       if (target !== null) void readFeatureInput(target, page);
       void preview(draft, wanted);
+    },
+
+    async runOptimization() {
+      const draft = currentDraft();
+      if (draft?.spec.type !== 'optimizeTopology' || draft.preview.status === 'pending') return;
+      await preview(draft, true);
+    },
+
+    stopOptimization() {
+      const draft = currentDraft();
+      if (draft?.spec.type === 'optimizeTopology' && draft.preview.status === 'pending') void preview(draft, false);
     },
 
     setPreviewMode(previewMode) {
@@ -2670,7 +2738,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (mode.kind === 'sketch') {
         await openSketch(mode.feature);
       } else if (mode.kind === 'subd') {
-        await openSubd(mode.feature);
+        await openSubd(mode.feature, mode.thickness);
       } else if (mode.kind === 'editFeature') {
         const { spec, target, preview: wanted, awaiting, previewMode, expressions, picks, previewLost } = mode;
         if (previewLost === true) {
@@ -2682,9 +2750,9 @@ export function createApp(dependencies: AppDependencies): App {
       store.setState({ selection: renamed.selection });
     },
 
-    commitFeature() {
+    commitFeature(save) {
       if (committing?.page !== featurePageNumber) {
-        const sent = { page: featurePageNumber, applied: commitDraft() };
+        const sent = { page: featurePageNumber, applied: commitDraft(save) };
         committing = sent;
         const done = () => {
           if (committing === sent) {
@@ -3073,11 +3141,20 @@ function selectionChange(open: SubdState, chosen: SubdState['selection']): Parti
 }
 
 /** The edit that applies a draft, with the expressions of its numbers. */
-function draftEdit(draft: FeatureDraft): Revived<FeatureEdit> {
+export function draftEdit(
+  draft: Pick<FeatureDraft, 'spec' | 'target' | 'expressions'>,
+  save?: 'setup',
+): Revived<FeatureEdit> {
   const expressions = [...draft.expressions];
+  // Editing a stored setup always runs the current inputs on Run. Only an explicit setup save defers regeneration.
+  const deferred = save === 'setup';
+  const spec =
+    draft.spec.type === 'optimizeTopology' && draft.spec.study.deferred !== deferred
+      ? { ...draft.spec, study: { ...draft.spec.study, deferred } }
+      : draft.spec;
   return draft.target === null
-    ? { type: 'insert', spec: draft.spec, expressions }
-    : { type: 'replace', feature: draft.target, spec: draft.spec, expressions };
+    ? { type: 'insert', spec, expressions }
+    : { type: 'replace', feature: draft.target, spec, expressions };
 }
 
 /**

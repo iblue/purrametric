@@ -90,7 +90,27 @@ edit: FeatureEdit,
 /**
  * The quality of the meshes of the views the reply changes; none for the kernel's default.
  */
-quality: MeshQualityView | null, } | { "type": "featureInput", 
+quality: MeshQualityView | null, } | { "type": "optimizationGuides", 
+/**
+ * An insertion or replacement, possibly still without loads and fixtures.
+ */
+edit: FeatureEdit, } | { "type": "advanceOptimization", 
+/**
+ * An insertion or replacement of an optimization.
+ */
+edit: FeatureEdit, 
+/**
+ * Mesh quality of the completed preview.
+ */
+quality: MeshQualityView | null, } | { "type": "optimizationMap", 
+/**
+ * Main or preview.
+ */
+view: ViewKind, 
+/**
+ * The optimization feature.
+ */
+feature: NameId, } | { "type": "featureInput", 
 /**
  * The feature whose original input is requested.
  */
@@ -165,9 +185,13 @@ ops: Array<SketchOp>, } | { "type": "undoSketch" } | { "type": "redoSketch" } | 
  */
 quality: MeshQualityView | null, } | { "type": "cancelSketch" } | { "type": "openSubd", 
 /**
- * The `Subd` feature.
+ * The SubD feature or the optimization owning the result.
  */
 feature: NameId, 
+/**
+ * True to open the thickness cage of an optimization. Otherwise open the main cage.
+ */
+thickness?: boolean, 
 /**
  * The quality the surface is meshed at (the chord decides the density, see
  * [`crate::subd::SubdView::density`]); none for the kernel's default.

@@ -85,6 +85,8 @@ npm run dev:native
 
 This starts `pm-server` (port 7001) and Vite together; the pages of this Vite talk to the native kernel without further ado. A page can also choose the kernel itself: `?kernel=worker` takes the WebAssembly kernel, `?kernel=http` the native one. Port 7001 must be free; otherwise the kernel exits with a message, and the development server aborts with it, also under `--debug`. The server logs every request in the terminal. If the boundary of a feature catches a bug of the kernel, it writes a reproduction file to `/tmp/purrametric-bugs` instead of ending the session.
 
+For a stable test build without hot reloading use `npm run dev:native -- --built`. Both this preview and the development server accept reports from **Report a bug** in the title bar. The report captures a draft even before the user accepts it and is saved to `bug-reports/` in the serving worktree. Only expose the server on a trusted network. Production builds omit this endpoint.
+
 **With the debugger:**
 
 ```sh

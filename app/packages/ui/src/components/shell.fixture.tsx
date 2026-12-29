@@ -644,6 +644,10 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'continuity', continuity: { edges: [...CONTINUITY_EDGES] } } };
     case 'comb':
       return combAnswer(body.objects);
+    case 'optimizationMap':
+    case 'optimizationGuides':
+    case 'advanceOptimization':
+      return { kind: 'failed', error: { type: 'unsupported', code: 'Optimization' } };
     case 'curvatureMap':
       return curvatureMapAnswer();
     case 'lightestFreeform':

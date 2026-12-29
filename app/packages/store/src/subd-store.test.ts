@@ -236,6 +236,19 @@ describe('opening a cage', () => {
     expect(state.subd?.display).toBe('both');
   });
 
+  it('restores the chosen thickness cage in a new session', async () => {
+    const { app, transport } = await started();
+    await app.actions.createSubd();
+    await app.actions.cancelSubd();
+    await app.actions.openSubd(FEATURE, true);
+    const held = app.actions.held();
+    expect(held.mode).toEqual({ kind: 'subd', feature: FEATURE, thickness: true });
+    await app.actions.cancelSubd();
+    await app.actions.restore(held);
+    expect(transport.requestsOf('openSubd').at(-1)).toMatchObject({ feature: FEATURE, thickness: true });
+    expect(app.store.getState().mode).toEqual(held.mode);
+  });
+
   it('is restored as an open cage after a reload, by the name of its feature in the new session', async () => {
     const { app, transport } = await started();
     await app.actions.createSubd();

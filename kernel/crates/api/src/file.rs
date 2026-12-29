@@ -16,8 +16,9 @@
 //!                                none
 //! ```
 //!
-//! The truth of a part is its list of features, so the file holds only that; the states are computed again when
-//! the file is opened. Tokens are stored as their fixed values
+//! The list of features defines the part. Opening recomputes every state. An optional optimizationResult
+//! carries the material distribution and equilibrium. The solver checks them against the regenerated input
+//! before reusing them, and builds the Body and fields again. Tokens are stored as their fixed values
 //! ([`Token::value`]), which never change. Hashes of names are computed again when they are read.
 //!
 //! The parameters of a feature, `spec`, are those of the wire ([`FeatureSpec`]) with a reference and a name of the file in
@@ -40,9 +41,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_expression::{Expression, Variable, VariableTable};
+use pm_features::optimization::OptimizationCages;
 use pm_features::{
     Appearance, BasePlane, BugFile, BugSink, BuildDirection, Feature, ImportFeature, Look, LookAxis, Part,
-    SketchFeature, SketchPlacement, SketchResult, SubdFeature, SubdMatch, TransformPlacement,
+    SketchFeature, SketchPlacement, SketchResult, SubdDefinition, SubdFeature, SubdMatch, TransformPlacement,
 };
 use pm_font::FontSource;
 use pm_geometric_algorithms::Turns;
@@ -439,6 +441,18 @@ struct FeatureFile {
     drivers: Vec<DriverFile>,
     spec: FeatureSpec<ReferenceFile, NameIndex>,
     content: Option<ContentFile>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_checkpoint"
+    )]
+    optimization_result: Option<pm_protocol::Bytes>,
+}
+
+/// An unreadable optional result leaves the model definition available for regeneration.
+fn read_checkpoint<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<pm_protocol::Bytes>, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// What a feature holds that is no parameter, because the UI edits it by other requests.
@@ -448,10 +462,20 @@ enum ContentFile {
     /// The sketch of a sketch feature, or the copy a Transform Sketch makes.
     Sketch { sketch: SketchFile },
     /// The cage of a Subd feature, and the matches it applies to the cage when it regenerates.
-    Cage {
-        cage: CageFile,
-        matches: Vec<SubdMatchFile>,
+    Cage(SubdDefinitionFile),
+    /// An edited optimization keeps both envelopes independently of its solver checkpoint.
+    Optimization {
+        profile: SubdDefinitionFile,
+        thickness: Option<SubdDefinitionFile>,
     },
+}
+
+/// The control cage and the matches stored alongside it, in application order.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SubdDefinitionFile {
+    cage: CageFile,
+    matches: Vec<SubdMatchFile>,
 }
 
 /// The driver of a number of a feature: the text of the expression whose value the number holds.
@@ -1302,13 +1326,21 @@ pub fn write_feature(feature: &Feature) -> String {
 /// # Cost
 /// As [`write_part`].
 fn part_file_of(part: &Part) -> PartFile {
-    part_file(
+    let mut file = part_file(
         part.features(),
         part.rollback(),
         part.counters(),
         part.appearance(),
         part.variables(),
-    )
+    );
+    for (definition, item) in part.features().iter().zip(&mut file.features) {
+        if let Feature::OptimizeTopology(study) = definition
+            && let Some(data) = study.checkpoint()
+        {
+            item.optimization_result = Some(pm_protocol::Bytes(data.to_vec()));
+        }
+    }
+    file
 }
 
 /// The content of the reproduction file of a bug: the part up to and with the failed feature, which feature, what
@@ -1562,6 +1594,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
     }
     FeatureFile {
         name,
+        optimization_result: None,
         suppressed: feature.is_suppressed(),
         hidden: feature.is_hidden(),
         drivers: feature
@@ -1584,13 +1617,25 @@ fn content_file(feature: &Feature, table: &mut NameWriter) -> Option<ContentFile
             sketch: sketch_file(sketch, table),
         });
     }
-    let Feature::Subd(f) = feature else {
-        return None;
-    };
-    Some(ContentFile::Cage {
-        cage: cage_file(&f.cage().content()),
-        matches: f
-            .matches()
+    match feature {
+        Feature::Subd(f) => Some(ContentFile::Cage(subd_file(f.cage(), f.matches(), table))),
+        Feature::OptimizeTopology(study) => {
+            let cages = study.edited_cages()?;
+            let mut store = |d: &SubdDefinition| subd_file(&d.cage, &d.matches, table);
+            Some(ContentFile::Optimization {
+                profile: store(&cages.profile),
+                thickness: cages.thickness.as_ref().map(store),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Both kinds of cage owner store the same editor data with the same numbering.
+fn subd_file(cage: &Cage, matches: &[SubdMatch], table: &mut NameWriter) -> SubdDefinitionFile {
+    SubdDefinitionFile {
+        cage: cage_file(&cage.content()),
+        matches: matches
             .iter()
             .map(|m| SubdMatchFile {
                 chain: m.chain.clone(),
@@ -1601,7 +1646,7 @@ fn content_file(feature: &Feature, table: &mut NameWriter) -> Option<ContentFile
                 },
             })
             .collect(),
-    })
+    }
 }
 
 /// The file form of the content of a cage: its elements by number in ascending order.
@@ -2414,13 +2459,24 @@ impl<'f> NameReader<'f> {
             (FeatureSpec::TransformSketch { .. }, content) => {
                 self.transform_sketch(name, &file.spec, content.as_ref())?
             }
-            (FeatureSpec::Subd { faces }, Some(ContentFile::Cage { cage, matches })) => {
-                let cage = Arc::new(read_cage(&name, cage)?);
-                let matches = matches
-                    .iter()
-                    .map(|m| self.subd_match(&name, m))
-                    .collect::<Result<Vec<_>, Refusal>>()?;
-                Feature::Subd(SubdFeature::new(name, cage, kernel_subd_faces(*faces)).with_matches(matches))
+            (FeatureSpec::Subd { faces }, Some(ContentFile::Cage(stored))) => {
+                let definition = self.subd_definition(&name, stored)?;
+                Feature::Subd(
+                    SubdFeature::new(name, definition.cage, kernel_subd_faces(*faces)).with_matches(definition.matches),
+                )
+            }
+            (FeatureSpec::OptimizeTopology { study }, Some(ContentFile::Optimization { profile, thickness }))
+                if !study.deferred =>
+            {
+                let cages = OptimizationCages {
+                    profile: self.subd_definition(&name, profile)?,
+                    thickness: thickness.as_ref().map(|d| self.subd_definition(&name, d)).transpose()?,
+                };
+                let Feature::OptimizeTopology(mut feature) = feature_of(&file.spec, name, &mut read)? else {
+                    unreachable!("an optimization spec makes an optimization feature")
+                };
+                feature.set_edited_cages(cages);
+                Feature::OptimizeTopology(feature)
             }
             (FeatureSpec::Import { file, text: Some(text) }, None) => {
                 Feature::Import(ImportFeature::new(name, file.clone(), Arc::from(text.as_str())))
@@ -2441,6 +2497,13 @@ impl<'f> NameReader<'f> {
             }
             (spec, None) => feature_of(spec, name, &mut read)?,
         };
+        if let Feature::OptimizeTopology(study) = &mut feature {
+            if let Some(bytes) = &file.optimization_result {
+                study.set_checkpoint(Arc::from(bytes.0.as_slice()));
+            } else if study.edited_cages().is_none() {
+                study.defer();
+            }
+        }
         if feature.is_hideable() {
             feature.set_hidden(file.hidden);
         } else if file.hidden {
@@ -2510,6 +2573,20 @@ impl<'f> NameReader<'f> {
         };
         let source = transformed_sketch(self.reference(transform.source)?)?;
         Ok(transform.feature(name, source, result))
+    }
+
+    /// Restores the checked cage and all of its associative targets.
+    ///
+    /// # Errors
+    /// The failures of [`read_cage`] and [`Self::subd_match`].
+    fn subd_definition(&self, name: &Name, file: &SubdDefinitionFile) -> Result<SubdDefinition, Refusal> {
+        let cage = Arc::new(read_cage(name, &file.cage)?);
+        let matches = file
+            .matches
+            .iter()
+            .map(|m| self.subd_match(name, m))
+            .collect::<Result<_, _>>()?;
+        Ok(SubdDefinition { cage, matches })
     }
 
     /// A match of the Subd feature named `name`.

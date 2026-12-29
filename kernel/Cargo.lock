@@ -375,6 +375,7 @@ dependencies = [
  "pm-naming",
  "pm-numerics",
  "pm-operations",
+ "pm-optimization",
  "pm-oriented-geometry",
  "pm-sketch",
  "pm-subd",
@@ -463,6 +464,23 @@ dependencies = [
  "pm-geometry",
  "pm-naming",
  "pm-numerics",
+ "pm-oriented-geometry",
+ "pm-subd",
+ "pm-topology",
+ "pm-trace",
+]
+
+[[package]]
+name = "pm-optimization"
+version = "1.18.0-alpha.2"
+dependencies = [
+ "pm-analysis",
+ "pm-face-algorithms",
+ "pm-geometric-algorithms",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-operations",
  "pm-oriented-geometry",
  "pm-subd",
  "pm-topology",

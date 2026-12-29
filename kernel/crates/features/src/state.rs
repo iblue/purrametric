@@ -23,6 +23,7 @@ use crate::edge_piece::CutEdges;
 use crate::error::{FeatureError, FeatureWarning};
 use crate::freeform::FreeformFeatureReport;
 use crate::index::{IndexEntry, NameIndex};
+use crate::optimization::OptimizationReport;
 use crate::plane_choice::{BasePlane, PlanePlace};
 use crate::reference::Located;
 use crate::sketch_piece::CutCurves;
@@ -659,6 +660,8 @@ pub struct State {
     warnings: Vec<FeatureWarning>,
     /// What the Freeform that made this state reports for its page and its view; none where another feature made it.
     freeform: Option<Arc<FreeformFeatureReport>>,
+    /// The result of the optimization that made this state, shared across undo and previews.
+    optimization: Option<Arc<OptimizationReport>>,
     /// Whether every lookup of the index is checked against relating to every object ([`State::set_index_check`]).
     checks_index: bool,
 }
@@ -683,6 +686,7 @@ impl State {
             propagating: Vec::new(),
             warnings: Vec::new(),
             freeform: None,
+            optimization: None,
             checks_index: cfg!(any(test, feature = "verify-special-cases")),
         }
     }
@@ -707,6 +711,7 @@ impl State {
     pub(crate) fn start_feature(&mut self, feature: &Name) {
         self.warnings.clear();
         self.freeform = None;
+        self.optimization = None;
         if !self.features.contains(feature) {
             self.features.push(feature.clone());
             self.drop_pieces();
@@ -748,6 +753,19 @@ impl State {
     fn drop_pieces(&mut self) {
         self.cut_edges = Cache::new();
         self.cut_curves = Cache::new();
+    }
+
+    /// The structural fields and subdivision cage if an optimization made this state.
+    ///
+    /// # Cost
+    /// O(1), without copying the fields.
+    pub fn optimization(&self) -> Option<&OptimizationReport> {
+        self.optimization.as_deref()
+    }
+
+    /// Retains the result with exactly the state holding its Body.
+    pub(crate) fn set_optimization(&mut self, report: OptimizationReport) {
+        self.optimization = Some(Arc::new(report));
     }
 
     /// Sets the report of the Freeform that makes this state.

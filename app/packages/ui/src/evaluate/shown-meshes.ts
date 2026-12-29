@@ -8,7 +8,7 @@ import type { EvaluationKind, ShownAnswer } from '@purrametric/store';
 import type { FaceValues } from '@purrametric/viewer/api';
 
 /** The kinds of evaluations that are maps over the meshes of a view. */
-export type MapKind = Extract<EvaluationKind, 'curvatureMap' | 'normalMap'>;
+export type MapKind = Extract<EvaluationKind, 'curvatureMap' | 'normalMap' | 'optimizationMap'>;
 
 /** The last answer of either map. */
 export type ShownMap = { readonly [K in MapKind]: ShownAnswer<K> }[MapKind];

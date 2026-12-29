@@ -410,6 +410,9 @@ class FakeKernel {
       case 'direction':
       case 'continuity':
       case 'comb':
+      case 'optimizationMap':
+      case 'optimizationGuides':
+      case 'advanceOptimization':
       case 'curvatureMap':
       case 'normalMap':
       case 'curvatureAt':

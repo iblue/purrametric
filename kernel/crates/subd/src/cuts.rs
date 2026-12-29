@@ -9,7 +9,9 @@
 //!
 //! and is closed under going straight on: if an edge at a vertex of four edges is a cut, the edge opposite to it at that
 //! vertex is a cut, where the two cells beside the opposite edge are regular cells of the level (otherwise it is a cut by
-//! rule 2 already). The set is the least fixed point, so it does not depend on the order in which edges are visited.
+//! rule 2 already). A pair of transverse creases at this vertex separates the two sides. There a cut may stop, as
+//! the two cuts along the creases already bound the rectangles on either side. The set is the least fixed point, so
+//! it does not depend on the order in which edges are visited.
 //!
 //! # Closures
 //!
@@ -131,7 +133,7 @@ pub(crate) fn cuts_visiting(
 }
 
 /// The edge opposite to `edge` at `vertex`, if the vertex has four edges and four faces around it: the edge at the
-/// vertex that shares no face with `edge`.
+/// vertex that shares no face with `edge`. Absent across a pair of transverse creases.
 fn opposite_edge(level: &Level, vertex: u32, edge: u32) -> Option<u32> {
     let edges = level.edges_of(vertex as usize);
     if edges.len() != 4 || level.faces_around(vertex as usize).len() != 4 {
@@ -145,6 +147,11 @@ fn opposite_edge(level: &Level, vertex: u32, edge: u32) -> Option<u32> {
         .iter()
         .copied()
         .find(|&e| e != edge && !on_face(e, first) && !on_face(e, second))
+        .filter(|&opposite| {
+            edges
+                .iter()
+                .any(|&e| e != edge && e != opposite && !matches!(mesh.edge_sharpness(e as usize), Sharpness::Crease))
+        })
 }
 
 /// A group of regular cells developed on the grid: the cells with their places, and the periods found on the way.

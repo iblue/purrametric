@@ -885,9 +885,10 @@ The surface cutting through itself is not detected by the conversion: it costs a
 ### 8.1 The feature
 
 ```rust
-pub struct SubdFeature { header: FeatureHeader, cage: Arc<Cage>, faces: SubdFaces, matches: Vec<SubdMatch> }
+pub struct SubdFeature { header: FeatureHeader, definition: SubdDefinition, faces: SubdFaces }
+pub struct SubdDefinition { cage: Arc<Cage>, matches: Vec<SubdMatch> }
 pub enum SubdFaces { Merged, PerCageFace }
-pub struct SubdMatch { chain: Vec<u32> /* vertex numbers in order */, target: Reference, continuity: MatchContinuity }
+pub struct SubdMatch { chain: Vec<u32>, target: Vec<Reference>, continuity: MatchContinuity }
 ```
 
 `Feature::Subd` regenerates in these steps:
@@ -901,18 +902,35 @@ The feature has no references besides its match targets, consumes nothing and cr
 
 As built: a match stores the numbers of the vertices of its chain, the references to the curves of its target (curves of sketches, Edges and pieces of either, resolved with `Need::Many` and joined into one chain) and its continuity; they are applied in the order stored, each to the result of the one before. A target that does not resolve fails the feature with the error of the reference; a chain with vertices the cage no longer has fails with `Subd.MatchChainGone` (the position of the match and the names the vertices had); a tool that fails fails with `Subd.Match.<code of the error of the cage>` (the position of the match first among the numbers, the elements of the error as names); a G1 match whose target has no single Face beside it fails with `Subd.NoFaceBeside`. The file lists the matches after the cage; a file whose match has fewer than two vertices or no target is refused. It is mirrored, patterned and transformed as a Body; "regenerate anew in the mirror image" (pattern of features) reflects the positions of its cage and reverses its faces.
 
+The optimization feature also uses `SubdDefinition`. Its tree entry opens the same editor on the generated result. A result with varying thickness can have two control cages. The profile and thickness open separately, and the feature intersects their solids when it regenerates. During editing, the app hides the source and masking Bodies. These visibility changes last until the editor closes.
+
+| State of the optimization feature | Editable geometry | Regeneration |
+|---|---|---|
+| Saved setup | None | No solve |
+| Successful optimization | One generated cage, or a profile and a thickness cage | Solve or reuse a validated checkpoint |
+| Committed SubD edits | Both definitions if present, with their matches | Apply matches in profile then thickness order, expand symmetries, rebuild the solid, measure its mass and solve for displacement and stress |
+| Failed regeneration of an edit | The saved definitions remain available for repair when the input state exists | No equilibrium or structural plot until the edited result regenerates successfully |
+
+Editing the cages preserves the study inputs. Reanalysis leaves the control points as edited, so the resulting shape may exceed optimization limits. Running the optimizer again and accepting the result replaces the edited cages. Undo of the part restores the previous feature definition.
+
 ### 8.2 The file
 
 The cage as in section 4.5, the symmetries (per component the number of its anchor face and its group: the planes or the axis as origin and three axes, written as they are held, so that what lies exactly on a plane still does after a file), the matches and the option, under the version of the part file. A cage without symmetry writes none. Opening checks the invariants of the cage.
 
+A part file with a manually edited optimization saves the profile and optional thickness definitions together, using the same cage and match representation as a standalone feature. The file omits the solver checkpoint for this geometry. Saving while the editor is open records the current step of its history and excludes any temporary preview. Opening and closing a generated result without a change leaves its checkpoint intact.
+
 ### 8.3 The open cage in the session
 
 ```rust
-struct OpenSubd { feature: Name, draft: bool, history: Arc<History<Cage>>, previewed: Option<Cage>, input: State, faces: SubdFaces, chord: f64, shown: ShownSubd }
+struct Draft { cage: Cage, matches: Arc<Vec<SubdMatch>> }
+struct OpenSubd {
+    feature: Name, thickness: bool, draft: bool, history: Arc<History<Draft>>,
+    previewed: Option<Draft>, input: State, faces: SubdFaces, chord: f64, shown: ShownSubd,
+}
 ```
 
 - `History<T>` is the history of the open sketch made generic (states, current, revision, a depth of at most `HISTORY_DEPTH` steps); the sketch and the cage use the same type. It lives in the lowest crate both reach (`pm-arena`).
-- `draft` is true if the feature had no cage when it was opened: the mode was started for it (the UI inserts the feature with an empty cage and opens it). Cancelling the cage removes a draft as a step of the history of the part; finishing keeps it.
+- `draft` is true for a standalone SubD feature opened with an empty cage. Cancelling removes a draft in one step of the part history. An optimization is never a draft, even if an edit deleted all the cage faces.
 - `previewed` is the cage the last preview made on top of the current state; an edit, an undo, a redo or the end of the preview drops it.
 - `chord` is the chord the density of the meshes is chosen for; a request that changes the cage may give a new quality.
 - `input` is the state before the feature: what is drawn around the cage and what Pull, Match and the creation tools take geometry from.
@@ -923,7 +941,7 @@ struct OpenSubd { feature: Name, draft: bool, history: Arc<History<Cage>>, previ
 
 | Request | Effect | Answer |
 |---|---|---|
-| `OpenSubd { feature, quality }` | opens the cage of the feature | the whole `SubdView`, and the base view |
+| `OpenSubd { feature, thickness, quality }` | opens the main cage by default or the thickness cage when requested and present | the whole `SubdView`, and the base view |
 | `EditSubd { ops, quality }` | applies the operations in order to the current state and pushes the result; all or none (an empty list pushes nothing) | the changed parts, `created`, `selection` |
 | `PreviewSubd { ops }` | applies them to the current state without pushing; replaces an earlier preview | the changed parts against what is shown |
 | `ReplaceSubdEdit { ops, quality }` | applies the operations to the state before the last step of the history and puts the result in the place of that step: the number typed after a drag is no second step. Refused with `WrongState` (`SubdCanUndo`) where there is no step | as `EditSubd` |

@@ -785,6 +785,30 @@ pub fn curvature_map_view(
     })
 }
 
+/// Samples both structural quantities on the same display lattice, without changing the model.
+///
+/// # Preconditions
+/// The Body of the report is live and unchanged in the shown state.
+///
+/// # Errors
+/// A view that has no tessellation yet.
+pub(crate) fn optimization_map_view(
+    state: &State,
+    held: Option<&Tessellation>,
+    report: &pm_features::optimization::OptimizationReport,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Result<Vec<FaceValuesView>, Refusal> {
+    let mut faces = meshed_faces(state, held, &[], names)?;
+    faces.retain(|(f, _)| f.body().id() == report.body);
+    let fields = &report.solution.fields;
+    let lattices = ValueLattice::of_field(&faces, fields.pitch / 2.0, |p| {
+        let sample = fields.at(p);
+        [sample.stress, sample.displacement]
+    });
+    Ok(face_values(&faces, &lattices, names, writer))
+}
+
 /// The normals over the meshes the UI holds of the faces of `state` (all of them where `faces` is empty)
 /// ([`NormalMap::of`]).
 ///

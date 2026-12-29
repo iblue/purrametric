@@ -9,8 +9,9 @@
 //! every face that runs along the piece passes, whatever its level. A side that closes on itself without a vertex on it
 //! is a ring edge.
 //!
-//! The curve of an edge is taken from one of its faces, the owner: the face with the lower degree, else with the smaller
-//! key. The other faces use it forward or backward.
+//! The curve of an Edge comes from its owner. Prefer the lower degree, then the side with more spans, then the smaller
+//! key. The longer side supplies the same iso-curve to consecutive pieces along a subdivided joint. The other Faces
+//! use it forward or backward.
 //!
 //! The edges are numbered by their keys in ascending order (an open piece before a ring, the sites along it compared
 //! one by one, a list that ends before the other first). Pieces, keys and the sites of the pieces live in flat arrays
@@ -350,7 +351,16 @@ pub(crate) fn joints(boundaries: &Boundaries, order: &[u32], sites: &Sites) -> J
     let keyed = KeyedPieces::new(&pieces);
     let rank = |piece: &Piece| {
         let face = order[piece.patch as usize] as usize;
-        (boundaries.degree(face), boundaries.key(face), piece.patch, piece.side)
+        let side = boundaries
+            .chain(face, piece.side as usize)
+            .expect("a piece lies on a side");
+        (
+            boundaries.degree(face),
+            std::cmp::Reverse(side.sharp.len()),
+            boundaries.key(face),
+            piece.patch,
+            piece.side,
+        )
     };
     let mut edges = Vec::new();
     let mut edge_of_piece = vec![(0u32, true); pieces.list.len()];

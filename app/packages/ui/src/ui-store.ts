@@ -375,7 +375,15 @@ export interface UiState {
    * The analysis that colours the faces, or none: one at a time. It stays on when its tool closes, until the user
    * switches it off, and also shows while a feature's page is open.
    */
-  readonly faceAnalysis: FaceAnalysisKind | null;
+  readonly faceAnalysis: FaceAnalysisKind | 'structural' | null;
+  /** A structural plot belongs to one optimization in one document. */
+  readonly structuralPlot: {
+    readonly document: number;
+    readonly feature: NameId;
+    readonly quantity: 'stress' | 'displacement';
+  } | null;
+  /** Which section of a feature page its tree entry opens. */
+  readonly featureSection: string | null;
   /**
    * The section view as the user set it last, or none before it was first opened; it is kept while the section is
    * hidden, so that it comes back where it was.
@@ -804,6 +812,8 @@ export function createUiStore(
     stlSettings,
     handleSettings,
     faceAnalysis: null,
+    structuralPlot: null,
+    featureSection: null,
     section: null,
     sectionShown: false,
     pointerAt: null,

@@ -65,6 +65,7 @@ export function canStandOn(state: AppState, on: PickedObject): boolean {
     case 'curve':
     case 'curvePoint':
     case 'origin':
+    case 'body':
     case 'feature':
       return false;
   }

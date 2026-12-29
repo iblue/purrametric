@@ -114,3 +114,27 @@ fn per_cage_face_never_crosses_a_cage_edge_and_merged_faces_do() {
     );
     let _ = FaceIndex::from_at(0);
 }
+
+#[test]
+fn the_crease_of_a_regular_wall_stops_cuts_from_the_cap() {
+    // The lower half has a cap with an irregular cell. The upper half is one
+    // regular wall. Its crease has several pieces, all on the same iso-curve.
+    let mut creases = Vec::new();
+    for x in 0..6 {
+        creases.push(((x, 3), (x + 1, 3)));
+    }
+    let cage = tagged(
+        &grid(6, 6, |_, y| y.saturating_sub(3) as f64),
+        6,
+        &creases,
+        Sharpness::Crease,
+    );
+    let (level, mut regular) = first_level(&cage);
+    assert!(regular.iter().all(|&r| r));
+    let middle = 4 * (6 + 2);
+    regular[middle] = false;
+    let flags = cuts(&level, &regular, false);
+    let groups = rectangles(&level, &regular, &flags, &cell_key(&cage));
+    assert_eq!(groups.iter().filter(|r| r.cells.len() == 6 * 3 * 4).count(), 1);
+    assert_eq!(groups.iter().map(|r| r.cells.len()).sum::<usize>(), regular.len() - 1);
+}

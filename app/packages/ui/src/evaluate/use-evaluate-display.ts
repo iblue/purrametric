@@ -16,6 +16,7 @@ import { contourAnalysis, contourBounds } from './contours';
 import { viewerSection } from './section';
 import { type MapKind, type ShownMap, valuesOnMeshes, viewsOfMap } from './shown-meshes';
 import { evaluatedView } from './views';
+import { useStructuralResult } from './structural';
 import type { CurvatureSettings } from './settings';
 
 /** The number of bands of a banded curvature map: ten steps read as a scale without blurring into a ramp. */
@@ -108,7 +109,11 @@ function useNormalMap(on: boolean): void {
 function useShownMap(): ShownMap | null {
   const kind = useUi((state) => state.faceAnalysis);
   return useAppState((state) =>
-    kind === null ? null : (state.evaluations[kind === 'curvature' ? 'curvatureMap' : 'normalMap']?.shown ?? null),
+    kind === null
+      ? null
+      : (state.evaluations[
+          kind === 'structural' ? 'optimizationMap' : kind === 'curvature' ? 'curvatureMap' : 'normalMap'
+        ]?.shown ?? null),
   );
 }
 
@@ -129,7 +134,14 @@ function useMapValues(): ReadonlyMap<NameId, FaceValues> {
   const views = useViewsOfMap();
   const [shown, evaluated] = useAppState(useShallow(({ mode }) => [activeView(mode), evaluatedView(mode)]));
   return useMemo(
-    () => (map === null ? new Map() : valuesOnMeshes(map.value.map.faces, map.views[evaluated], views[shown])),
+    () =>
+      map === null
+        ? new Map()
+        : valuesOnMeshes(
+            map.value.type === 'optimizationMap' ? map.value.faces : map.value.map.faces,
+            map.views[evaluated],
+            views[shown],
+          ),
     [map, views, shown, evaluated],
   );
 }
@@ -152,6 +164,15 @@ function useEvaluatedAnalysis(): FaceAnalysis | null {
   const bounds = useAppState(contourBounds);
   useCurvatureMap(kind === 'curvature');
   useNormalMap(kind === 'zebra' || kind === 'draftAnalysis');
+  const result = useStructuralResult();
+  const meshes = useShownMeshes(kind === 'structural' && result !== null);
+  const feature = result?.feature;
+  const query = useMemo(
+    (): EvaluationQuery<'optimizationMap'> | null =>
+      meshes !== null && feature !== undefined ? { type: 'optimizationMap', view: meshes.view, feature } : null,
+    [meshes, feature],
+  );
+  useMapQuery('optimizationMap', query);
   const values = useMapValues();
   return useMemo((): FaceAnalysis | null => {
     switch (kind) {
@@ -167,6 +188,15 @@ function useEvaluatedAnalysis(): FaceAnalysis | null {
         return { kind: 'sides' };
       case 'draftAnalysis':
         return { kind: 'draft', pull: settings.draft.pull, angle: settings.draft.angle, normals: values };
+      case 'structural':
+        return result === null || values.size === 0
+          ? null
+          : {
+              kind: 'field',
+              channel: result.quantity === 'stress' ? 'first' : 'second',
+              range: { min: 0, max: result.peak },
+              values,
+            };
       case 'curvature': {
         const range = curvatureRange(settings.curvature, ranges);
         const analysis: CurvatureAnalysis = {
@@ -179,7 +209,7 @@ function useEvaluatedAnalysis(): FaceAnalysis | null {
         return analysis;
       }
     }
-  }, [kind, settings, ranges, values, bounds]);
+  }, [kind, settings, ranges, values, bounds, result]);
 }
 
 /**

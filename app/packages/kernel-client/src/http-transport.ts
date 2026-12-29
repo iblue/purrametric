@@ -1,6 +1,6 @@
 // The channel to the native kernel behind its debug server: every exchange is a POST with the JSON of the request as
 // body and the session's id and the number of the exchange in headers; the response body is the envelope. A stop is a
-// POST to a second endpoint with the same headers.
+// POST to a second endpoint with the same headers. A release lets the host discard a closed page's history.
 import type { SessionChannel } from './session-transport';
 import { TransportError } from './transport';
 
@@ -9,6 +9,9 @@ export const KERNEL_ENDPOINT = '/api/kernel';
 
 /** The path that stops the exchanges of a session up to a number, relative to the page's origin. */
 export const STOP_ENDPOINT = '/api/kernel/stop';
+
+/** The path that releases the memory of a retired page, relative to the page's origin. */
+export const RELEASE_ENDPOINT = '/api/kernel/release';
 
 /** The header that names the session. */
 export const SESSION_HEADER = 'X-Session';
@@ -47,6 +50,13 @@ export function httpChannel(fetch: Fetch): SessionChannel {
         throw new TransportError('unreachable', `HTTP ${response.status}`);
       }
       return await response.arrayBuffer();
+    },
+    async release(session, exchange) {
+      await fetch(RELEASE_ENDPOINT, {
+        method: 'POST',
+        headers: { [SESSION_HEADER]: session, [EXCHANGE_HEADER]: String(exchange) },
+        keepalive: true,
+      });
     },
     async stop(session, exchange, signal) {
       await fetch(STOP_ENDPOINT, {

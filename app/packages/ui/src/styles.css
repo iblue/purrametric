@@ -1,6 +1,8 @@
 /* The look of the application: a dark title bar, the command toolbar with tabs, the left column with the feature
    tree and the feature settings, the bars that resize panels, the 3D view with its floating buttons, the debugger with
    its highlighted source, and the status bar. */
+@import './features/optimization/optimization.css';
+
 :root {
   /* The factor on the time of every transition: 1, or 0 under reduced motion (see `.app[data-motion]`). */
   --motion: 1;

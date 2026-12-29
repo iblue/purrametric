@@ -15,6 +15,7 @@ use crate::appearance::{Appearance, AppearanceTarget, Look, LookError};
 use crate::drivers::VariableRefusal;
 use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, FeatureWarning, OperationKind};
 use crate::feature::Feature;
+use crate::optimization::OptimizationRun;
 use crate::regeneration::{Regenerated, Regeneration};
 use crate::state::{PlacedSketch, State};
 
@@ -326,6 +327,7 @@ impl Part {
         }
         self.variables = Arc::new(PartVariables { table, values });
         if let Some(first) = first {
+            self.defer_optimizations(first);
             self.drop_cache(first);
         }
         if renames_in_sketch {
@@ -483,6 +485,7 @@ impl Part {
         Arc::make_mut(&mut self.features).insert(at, feature);
         Arc::make_mut(&mut self.states).insert(at, None);
         self.rollback += 1;
+        self.defer_optimizations(at + 1);
         self.changed(at);
         at
     }
@@ -505,6 +508,7 @@ impl Part {
         );
         self.assert_driven(&feature);
         Arc::make_mut(&mut self.features)[at] = feature;
+        self.defer_optimizations(at + 1);
         self.changed(at);
     }
 
@@ -545,6 +549,7 @@ impl Part {
         let features = Arc::make_mut(&mut self.features);
         let feature = features.remove(from);
         features.insert(to, feature);
+        self.defer_optimizations(from.min(to));
         self.changed(from.min(to));
         Ok(())
     }
@@ -568,6 +573,7 @@ impl Part {
         if at < self.rollback {
             self.rollback -= 1;
         }
+        self.defer_optimizations(at);
         self.changed(at);
     }
 
@@ -578,6 +584,7 @@ impl Part {
     pub fn suppress(&mut self, at: usize, suppressed: bool) {
         if self.features[at].is_suppressed() != suppressed {
             Arc::make_mut(&mut self.features)[at].set_suppressed(suppressed);
+            self.defer_optimizations(at + 1);
             self.changed(at);
         }
     }
@@ -776,6 +783,23 @@ impl Part {
             && Arc::ptr_eq(&self.appearance, &other.appearance)
     }
 
+    /// History edits can change the material domain without changing a
+    /// referenced name. Invalidate downstream studies before resolving
+    /// references or meshing. Rollback and cache rebuilds leave them intact.
+    fn defer_optimizations(&mut self, from: usize) {
+        let Some(offset) = self.features[from..]
+            .iter()
+            .position(|f| matches!(f, Feature::OptimizeTopology(_)))
+        else {
+            return;
+        };
+        for feature in &mut Arc::make_mut(&mut self.features)[from + offset..] {
+            if let Feature::OptimizeTopology(study) = feature {
+                study.defer();
+            }
+        }
+    }
+
     /// Notes a change from `at` on: the cache from there is dropped, the revision counts.
     fn changed(&mut self, at: usize) {
         self.drop_cache(at);
@@ -803,12 +827,17 @@ impl Part {
     /// The features from `from` to the marker; per feature its operations, the naming of what it changed and the
     /// check of the bodies it changed.
     pub fn regenerate(&mut self, from: usize) -> Result<(), FeatureFailure> {
+        self.regenerate_with(from, None)
+    }
+
+    /// As in [`Self::regenerate`], offering the first feature a matching partial solve.
+    fn regenerate_with(&mut self, from: usize, mut solve: Option<OptimizationRun>) -> Result<(), FeatureFailure> {
         let mut input = self.start(from).clone();
         let mut inputs = self.inputs_before(from);
         self.drop_cache(from);
         let mut kept = None;
         for at in from..self.rollback {
-            let run = self.run(at, &input, &inputs, kept.as_ref())?;
+            let run = self.run(at, &input, &inputs, kept.as_ref(), solve.take())?;
             let state = run.state;
             kept = run.kept;
             self.refresh(at, &input, &state, run.refreshed);
@@ -832,7 +861,7 @@ impl Part {
         let mut inputs = self.inputs_before(from);
         let mut kept = None;
         for at in from..self.rollback {
-            let run = self.run(at, &input, &inputs, kept.as_ref())?;
+            let run = self.run(at, &input, &inputs, kept.as_ref(), None)?;
             let state = run.state;
             kept = run.kept;
             inputs.push(std::mem::replace(&mut input, state));
@@ -884,7 +913,24 @@ impl Part {
     /// # Cost
     /// The features from the first uncomputed one to the rollback marker; a rebuild regenerates every feature.
     pub fn update(&mut self) -> Result<(), FeatureFailure> {
-        let failure = self.first_uncomputed().map_or(Ok(()), |from| self.regenerate(from));
+        self.update_with_optimization(None)
+    }
+
+    /// Updates the part, resuming a partial solve if it belongs to the first uncomputed
+    /// feature and its resolved study and input World still agree.
+    ///
+    /// # Preconditions
+    /// None. A stale run is discarded.
+    ///
+    /// # Errors
+    /// As for [`Self::update`].
+    ///
+    /// # Cost
+    /// As for [`Self::update`], less the steps already solved.
+    pub fn update_with_optimization(&mut self, solve: Option<OptimizationRun>) -> Result<(), FeatureFailure> {
+        let failure = self
+            .first_uncomputed()
+            .map_or(Ok(()), |from| self.regenerate_with(from, solve));
         if self.needs_rebuild() {
             return self.rebuild();
         }
@@ -943,6 +989,16 @@ impl Part {
         if let Some(sketch) = sketch {
             Arc::make_mut(&mut self.features)[at].set_edited_sketch(Arc::new(sketch));
         }
+        if matches!(self.features[at], Feature::OptimizeTopology(_))
+            && !self.features[at].is_suppressed()
+            && let Feature::OptimizeTopology(study) = &mut Arc::make_mut(&mut self.features)[at]
+        {
+            if let Some(report) = state.optimization().filter(|r| &r.feature == study.header().name()) {
+                study.set_checkpoint(report.solution.checkpoint.clone());
+            } else {
+                study.defer();
+            }
+        }
         if refreshed.iter().all(Option::is_none) {
             return;
         }
@@ -963,6 +1019,7 @@ impl Part {
         input: &State,
         inputs: &[State],
         kept: Option<&Arc<Scope>>,
+        solve: Option<OptimizationRun>,
     ) -> Result<Regenerated, FeatureFailure> {
         let feature = &self.features[at];
         if feature.is_suppressed() {
@@ -983,7 +1040,10 @@ impl Part {
                 Bug::guard(|| {
                     let mut ctx = Regeneration::new(feature, input, &self.features[..at], inputs, &operation)
                         .following(kept.map(Arc::as_ref));
-                    feature.regenerate(&mut ctx)?;
+                    match (feature, solve) {
+                        (Feature::OptimizeTopology(study), Some(run)) => study.resume(&mut ctx, Some(run))?,
+                        _ => feature.regenerate(&mut ctx)?,
+                    }
                     ctx.finish()?;
                     Ok(ctx.into_parts())
                 })

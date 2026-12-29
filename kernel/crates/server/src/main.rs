@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pm_api::host::{DirectorySink, EXCHANGE_HEADER, SESSION_HEADER, Sessions, log};
-use pm_server::{DEFAULT_PORT, KERNEL_PATH, STOP_PATH};
+use pm_server::{DEFAULT_PORT, KERNEL_PATH, RELEASE_PATH, STOP_PATH};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 
 /// The interface the server listens on: loopback, so that only the machine itself reaches it.
@@ -38,7 +38,7 @@ const STATUS_START_FAILED: i32 = 1;
 
 /// HTTP status of a reply.
 const STATUS_OK: u16 = 200;
-/// HTTP status of a stop: done, nothing to answer.
+/// HTTP status of an acknowledged stop or release with an empty reply.
 const STATUS_NO_CONTENT: u16 = 204;
 /// HTTP status of a request without the session header or the exchange header.
 const STATUS_BAD_REQUEST: u16 = 400;
@@ -153,6 +153,8 @@ enum Done {
     },
     /// The session was told to stop its work through the exchange of this number.
     Stopped { session: String, exchange: u64 },
+    /// The page retired the session.
+    Released { session: String },
 }
 
 /// Answers one request, on its own thread, and logs it then: standard error may be a file on a disk that is busy, and
@@ -178,6 +180,7 @@ fn answer(sessions: &Sessions, mut request: tiny_http::Request) {
             millis(sent)
         )),
         Some(Done::Stopped { session, exchange }) => log(format_args!("{session}: stop through exchange {exchange}")),
+        Some(Done::Released { session }) => log(format_args!("{session}: released")),
         None => {}
     }
     if let Err(error) = answered {
@@ -202,11 +205,9 @@ fn header(request: &tiny_http::Request, name: &'static str) -> Option<String> {
 /// The response to one HTTP request, and what the log says of it if it reached a session.
 fn respond(sessions: &Sessions, request: &mut tiny_http::Request) -> (Reply, Option<Done>) {
     let refused = |code: u16, text: &str| (status(code, text), None);
-    let stops = match request.url() {
-        KERNEL_PATH => false,
-        STOP_PATH => true,
-        _ => return refused(STATUS_NOT_FOUND, "not found"),
-    };
+    if !matches!(request.url(), KERNEL_PATH | STOP_PATH | RELEASE_PATH) {
+        return refused(STATUS_NOT_FOUND, "not found");
+    }
     if *request.method() != Method::Post {
         return refused(STATUS_METHOD_NOT_ALLOWED, "POST only");
     }
@@ -216,7 +217,11 @@ fn respond(sessions: &Sessions, request: &mut tiny_http::Request) -> (Reply, Opt
     let Some(exchange) = header(request, EXCHANGE_HEADER).and_then(|value| value.parse::<u64>().ok()) else {
         return refused(STATUS_BAD_REQUEST, "no exchange header with a number");
     };
-    if stops {
+    if request.url() == RELEASE_PATH {
+        sessions.release(&session);
+        return (status(STATUS_NO_CONTENT, ""), Some(Done::Released { session }));
+    }
+    if request.url() == STOP_PATH {
         sessions.stop(&session, exchange);
         return (status(STATUS_NO_CONTENT, ""), Some(Done::Stopped { session, exchange }));
     }

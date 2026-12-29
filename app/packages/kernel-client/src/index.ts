@@ -60,6 +60,7 @@ export {
   type Fetch,
   httpChannel,
   KERNEL_ENDPOINT,
+  RELEASE_ENDPOINT,
   SESSION_HEADER,
   STOP_ENDPOINT,
 } from './http-transport';

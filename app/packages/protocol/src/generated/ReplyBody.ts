@@ -17,8 +17,10 @@ import type { DebugInspection } from "./DebugInspection";
 import type { DefinitionMeshes } from "./DefinitionMeshes";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
+import type { ErrorView } from "./ErrorView";
 import type { EvaluationView } from "./EvaluationView";
 import type { F32Buffer } from "./F32Buffer";
+import type { FaceValuesView } from "./FaceValuesView";
 import type { FilletPreviewView } from "./FilletPreviewView";
 import type { FrameView } from "./FrameView";
 import type { FreeformEdgeChoiceView } from "./FreeformEdgeChoiceView";
@@ -36,9 +38,12 @@ import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
 import type { NormalMapView } from "./NormalMapView";
 import type { OccurrenceView } from "./OccurrenceView";
+import type { OptimizationGuidesView } from "./OptimizationGuidesView";
+import type { OptimizationProgress } from "./OptimizationProgress";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
 import type { PlaneDefinition } from "./PlaneDefinition";
+import type { RegionMeshView } from "./RegionMeshView";
 import type { RequestError } from "./RequestError";
 import type { SeedParameterView } from "./SeedParameterView";
 import type { SketchView } from "./SketchView";
@@ -133,7 +138,27 @@ around: InContextAround | null,
  * After the request opened a file of the earlier application: how its translation went; none for every
  * other reply. Boxed, because almost no reply has it.
  */
-translated: TranslationView | null, } | { "type": "previewed", 
+translated: TranslationView | null, } | { "type": "optimizationGuides", 
+/**
+ * Geometry of the study, if valid.
+ */
+guides: OptimizationGuidesView | null, 
+/**
+ * The unresolved reference or incompatible study choices, if any.
+ */
+error: ErrorView | null, } | { "type": "optimizationProgress", 
+/**
+ * Current equilibrium and remaining work.
+ */
+progress: OptimizationProgress, 
+/**
+ * One subdivision of the last solved design, absent if its cage could not be displayed.
+ */
+mesh: RegionMeshView | null, } | { "type": "optimizationMap", 
+/**
+ * A lattice on every Face of the result Body.
+ */
+faces: Array<FaceValuesView>, } | { "type": "previewed", 
 /**
  * The objects that show what the edited feature adds to its input: faces on new surfaces, new construction
  * planes, points and Curves, and the sketches that are new or lie elsewhere (each by its feature), or the

@@ -36,6 +36,7 @@ use crate::mirror::MirrorFeature;
 use crate::move_face::MoveFaceFeature;
 use crate::mutual_trim::MutualTrimFeature;
 use crate::offset_surface::OffsetSurfaceFeature;
+use crate::optimization::OptimizationFeature;
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterLocation};
 use crate::pattern::{InstanceMarker, PatternFeature};
 use crate::piece_picks::TrimPiece;
@@ -223,6 +224,8 @@ pub enum Feature {
     PipeCut(PipeCutFeature),
     /// Sheets that cut each other along their intersections, of whose pieces some stay, joined where they meet.
     MutualTrim(MutualTrimFeature),
+    /// A solid designed inside another solid with maximum stiffness under load.
+    OptimizeTopology(Box<OptimizationFeature>),
     /// Solids from the regions that sheets enclose together, of which some stay.
     Enclose(EncloseFeature),
     /// Faces of solids tilted to a draft angle about a neutral plane, the faces around them following.
@@ -275,6 +278,7 @@ macro_rules! of_every_kind {
             Feature::Lip($f) => $value,
             Feature::PipeCut($f) => $value,
             Feature::MutualTrim($f) => $value,
+            Feature::OptimizeTopology($f) => $value,
             Feature::Enclose($f) => $value,
             Feature::Draft($f) => $value,
             Feature::SplitLine($f) => $value,
@@ -338,6 +342,7 @@ impl Feature {
             Feature::Lip(_) => Token::Lip,
             Feature::PipeCut(_) => Token::PipeCut,
             Feature::MutualTrim(_) => Token::MutualTrim,
+            Feature::OptimizeTopology(_) => Token::OptimizeTopology,
             Feature::Enclose(_) => Token::Enclose,
             Feature::Draft(_) => Token::Draft,
             Feature::SplitLine(_) => Token::SplitLine,
@@ -658,6 +663,7 @@ impl Feature {
             | Feature::Unknit(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
             | Feature::Enclose(_)
             | Feature::Subd(_)
             | Feature::Import(_) => Vec::new(),
@@ -707,6 +713,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
             | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
@@ -765,6 +772,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
             | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
@@ -826,6 +834,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
             | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_) => {}
@@ -873,6 +882,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
             | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
@@ -992,6 +1002,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
             | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::Knit(_)
@@ -1141,6 +1152,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
             | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)

@@ -294,6 +294,20 @@ pub fn mesh_quality(quality: Option<MeshQualityView>) -> Result<MeshQuality, Ref
     })
 }
 
+/// Packs one shaded triangle set into the reply, with the supplied positions and normals in World coordinates.
+pub(crate) fn region_mesh(
+    points: &[Vec3],
+    normals: &[Vec3],
+    triangles: &[u32],
+    writer: &mut EnvelopeWriter,
+) -> pm_protocol::interference::RegionMeshView {
+    pm_protocol::interference::RegionMeshView {
+        positions: writer.push_f32(&flat(points, None)),
+        normals: writer.push_f32(&flat(normals, None)),
+        triangles: writer.push_u32(triangles),
+    }
+}
+
 /// The wire form of the mesh of a face of the body `body`, with the names of its face, edges and vertices in `world`,
 /// the world the mesh was made for, and whether the face's surface is a plane.
 ///

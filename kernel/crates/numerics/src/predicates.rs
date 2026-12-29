@@ -181,6 +181,55 @@ pub fn left_turns(points: &[Vec2], order: impl IntoIterator<Item = usize>) -> Ve
     chain
 }
 
+impl Vec2 {
+    /// Barycentric weights in a half-open triangle. A point on a shared side
+    /// belongs to the triangle containing a point infinitesimally above it,
+    /// with a second-order displacement to the left. The same rule assigns a
+    /// vertex of a planar triangulation to at most one incident triangle.
+    /// Weights refer to the unperturbed point, in the order of the corners.
+    ///
+    /// # Preconditions
+    /// All coordinates are finite and in the range of [`orient`].
+    ///
+    /// # Errors
+    /// Returns `None` outside the half-open triangle or for collinear corners.
+    ///
+    /// # Cost
+    /// At most three exact orientation predicates and no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec2;
+    /// let tri = [Vec2::ZERO, Vec2::new(1.0,0.0), Vec2::new(0.0,1.0)];
+    /// assert_eq!(Vec2::new(0.5,0.0).half_open_barycentric(tri), Some([0.5,0.5,0.0]));
+    /// assert!(Vec2::new(0.5,0.5).half_open_barycentric(tri).is_none());
+    /// ```
+    pub fn half_open_barycentric(self, [a, b, c]: [Vec2; 3]) -> Option<[f64; 3]> {
+        // At a collinear point the two leading terms of the perturbed
+        // determinant are dx · ε + dy · ε².
+        let side = |p, q| {
+            let (sign, area) = orientation(p, q, self);
+            let order = if sign == Ordering::Equal {
+                lexicographic(q, p)
+            } else {
+                sign
+            };
+            (order, area)
+        };
+        let (s, x) = side(b, c);
+        let (t, y) = side(c, a);
+        if s == Ordering::Equal || t != s {
+            return None;
+        }
+        let (u, z) = side(a, b);
+        if u != s {
+            return None;
+        }
+        let sum = x + y + z;
+        (sum != 0.0).then(|| [x / sum, y / sum, z / sum])
+    }
+}
+
 /// The share t of the way from `a` to `b` at which the segment between them crosses the line through `p` and `q`: the
 /// point a + (b − a) · t lies on the line up to rounding. It is the ratio of the signed distances of a and b from the
 /// line, each as twice the area of the triangle it makes with p and q, with the sign [`orient`] gives it: the two
@@ -614,6 +663,42 @@ impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_open_barycentrics_partition_a_fan_in_both_orientations() {
+        let o = Vec2::ZERO;
+        let ring = [
+            Vec2::new(1., 0.),
+            Vec2::new(0., 1.),
+            Vec2::new(-1., 0.),
+            Vec2::new(0., -1.),
+        ];
+        for p in [
+            o,
+            ring[0] * 0.5,
+            ring[1] * 0.5,
+            Vec2::new(0.125, -0.5),
+            Vec2::new(-0.25, 0.25),
+        ] {
+            let mut covered = 0;
+            for i in 0..ring.len() {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                let forward = p.half_open_barycentric([o, a, b]);
+                let reversed = p.half_open_barycentric([o, b, a]);
+                assert_eq!(forward, reversed.map(|[x, y, z]| [x, z, y]));
+                if let Some([x, y, z]) = forward {
+                    assert_eq!(x + y + z, 1.0);
+                    assert_eq!(a * y + b * z, p);
+                    covered += 1;
+                }
+            }
+            assert_eq!(covered, 1);
+        }
+        let a = ring[0];
+        assert_eq!(o.half_open_barycentric([o, a, a]), None);
+        assert_eq!(o.half_open_barycentric([o, a, -a]), None);
+        assert_eq!((a * 2.0).half_open_barycentric([o, a, ring[1]]), None);
+    }
 
     #[test]
     fn orientation_of_clear_and_collinear_points() {

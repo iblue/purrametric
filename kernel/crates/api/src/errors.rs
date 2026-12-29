@@ -139,6 +139,32 @@ impl Coded for FeatureError {
             FeatureError::Operation(failure) => failure.describe(data),
             FeatureError::Sketch(error) => error.describe(data),
             FeatureError::Check(failure) => failure.describe(data),
+            FeatureError::Optimization(failure) => {
+                use pm_features::optimization::solver::Failure;
+                data.segment("Optimization").segment(match failure {
+                    Failure::Solid => "Solid",
+                    Failure::ForeignFace => "ForeignFace",
+                    Failure::Direction => "Direction",
+                    Failure::Material => "Material",
+                    Failure::Quantity => "Quantity",
+                    Failure::Resolution => "Resolution",
+                    Failure::Shapes => "Shapes",
+                    Failure::Conflict => "Conflict",
+                    Failure::Fixture => "Fixture",
+                    Failure::Load => "Load",
+                    Failure::FlatFace => "FlatFace",
+                    Failure::Circle => "Circle",
+                    Failure::Disconnected => "Disconnected",
+                    Failure::Equilibrium => "Equilibrium",
+                    Failure::Convergence => "Convergence",
+                    Failure::Mass => "Mass",
+                    Failure::Stress => "Stress",
+                    Failure::Displacement => "Displacement",
+                    Failure::Unsupported => "Unsupported",
+                    Failure::Region => "Region",
+                    Failure::Surface => "Surface",
+                });
+            }
             FeatureError::Subd(failure) => {
                 data.segment("Subd");
                 failure.describe(data);

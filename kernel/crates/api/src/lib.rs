@@ -34,6 +34,7 @@ pub mod host;
 pub mod interference;
 pub mod measure;
 pub mod names;
+mod optimization;
 pub mod session;
 pub mod sketch;
 mod sketch_pattern;

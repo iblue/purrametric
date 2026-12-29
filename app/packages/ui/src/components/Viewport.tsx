@@ -42,7 +42,14 @@ import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } f
 import type { MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import type { PickedObject } from '../features/feature-module';
-import { draftBasePlanes, draftNames, faceMenu, focusOf, placementCommands } from '../features/registry';
+import {
+  draftBasePlanes,
+  draftNames,
+  faceMenu,
+  focusOf,
+  pageVisibility,
+  placementCommands,
+} from '../features/registry';
 import { pickableIn } from '../features/pages';
 import { HandleValueField } from '../modes/handle-value-field';
 import { MODES } from '../modes/registry';
@@ -69,6 +76,7 @@ import { Toasts } from './Toasts';
 import { useCommandValue } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
+import { StructuralLegend } from '../evaluate/structural';
 import { useEvaluateDisplay, useViewsOfMap } from '../evaluate/use-evaluate-display';
 
 /** The inputs keys are typed into: every one but a check box, which only the space bar presses. */
@@ -166,8 +174,18 @@ function useViewerState(viewer: Viewer | null) {
   const hover = useAppState((state) => state.hover);
   const hoverReference = useAppState((state) => state.hoverReference);
   const complete = useViewsOfMap();
-  const hiddenBodies = useAppState((state) => state.hiddenBodies);
-  const views = useMemo(() => visibleViews(complete, hiddenBodies), [complete, hiddenBodies]);
+  const hiddenBodies = useAppState((state) => state.subd?.baseHidden ?? state.hiddenBodies);
+  const activeField = useUi((state) => state.activeField);
+  const views = useMemo(() => {
+    const input = mode.kind === 'editFeature' ? complete[mode.draft.reference] : complete.Main;
+    const hidden = pageVisibility(
+      mode,
+      activeField,
+      input.bodies.map((body) => body.name),
+      hiddenBodies,
+    );
+    return visibleViews(complete, hidden);
+  }, [complete, hiddenBodies, mode, activeField]);
   const flat = useAppState((state) => state.flat);
   const facesShown = useUi((state) => facesOfSurfaceSketch(state.unwrapped));
   const sketch = useAppState((state) => state.sketch);
@@ -203,7 +221,6 @@ function useViewerState(viewer: Viewer | null) {
   const connection = useAppState((state) => state.connection);
   const basePlanesShown = useUi((state) => state.basePlanesShown);
   const hoverPlane = useUi((state) => state.hoverPlane);
-  const activeField = useUi((state) => state.activeField);
   // The errors of the features the user looks at: their objects emphasized, their places marked.
   const errors = useMemo(() => markedErrors({ mode, part, hover, selection: applied }), [mode, part, hover, applied]);
   const errorObjects = useMemo(() => errors.flatMap((error) => error.objects), [errors]);
@@ -302,7 +319,9 @@ function useViewerState(viewer: Viewer | null) {
     mode,
   ]);
   const assembly = useAppState((state) => state.assembly);
-  const hasBody = views.Main.bodies.length > 0 || (assembly?.view.occurrences.length ?? 0) > 0;
+  const hasBody =
+    (mode.kind === 'editFeature' ? complete : views)[activeView(mode)].bodies.length > 0 ||
+    (assembly?.view.occurrences.length ?? 0) > 0;
   const pickable = useMemo(() => pickableIn(mode, activeField).includes('basePlane'), [mode, activeField]);
   // The base planes and the construction planes leave the view while a planar sketch is edited, as a plane in the plane
   // of the sketch would lie over it; a 3D sketch has no plane of its own and puts points and lines on them.
@@ -762,7 +781,7 @@ function ShownAnalyses() {
   if (section) {
     shown.push(['command.section', () => ui.setState({ sectionShown: false })]);
   }
-  if (analysis !== null) {
+  if (analysis !== null && analysis !== 'structural') {
     shown.push([`command.${analysis}`, () => ui.setState({ faceAnalysis: null })]);
   }
   if (shown.length === 0) {
@@ -929,6 +948,7 @@ export function Viewport() {
         <ShownAnalyses />
       </div>
       <StrainLegend />
+      <StructuralLegend />
       <SketchComb />
       <Corner />
       <Toasts />

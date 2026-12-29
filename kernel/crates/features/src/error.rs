@@ -63,6 +63,8 @@ pub enum FeatureError {
     Internal(BugReport),
     /// The cage of a Subd feature does not convert into bodies.
     Subd(SubdFailure),
+    /// The optimization has invalid data or cannot produce a feasible solid.
+    Optimization(pm_optimization::Failure),
     /// An import feature creates no bodies from its file.
     Import(ImportFailure),
     /// A curve feature cannot make its curve.

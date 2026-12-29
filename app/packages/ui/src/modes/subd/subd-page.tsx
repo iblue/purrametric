@@ -249,6 +249,8 @@ export function SubdColumn({ confirmation }: ModePageProps) {
   if (open === null || confirmation === null) {
     return null;
   }
+  const cages = context.state.part?.features.find((feature) => feature.name === open.feature)?.optimizationCages;
+  const { mode } = context.state;
   const failure: SubdRefusal | null =
     open.refusal ?? (open.error === null ? null : { type: 'subd', error: open.error });
   return (
@@ -260,6 +262,9 @@ export function SubdColumn({ confirmation }: ModePageProps) {
         cancel={commandAction(context, confirmation.cancel)}
       />
       {failure !== null && <Failure error={failure} />}
+      {cages?.thickness && mode.kind === 'subd' && (
+        <div className="pm-note">{context.t(mode.thickness ? 'opt.editThickness' : 'opt.editProfile')}</div>
+      )}
       <FirstSection open={open} />
       <SelectionSection open={open} />
       <MatchesSection open={open} />
@@ -270,12 +275,14 @@ export function SubdColumn({ confirmation }: ModePageProps) {
           options={DISPLAYS}
           change={(display) => app.actions.setSubdDisplay(display)}
         />
-        <ChoiceField
-          label="subd.faces"
-          value={open.facesOption}
-          options={FACES}
-          change={(faces) => app.actions.setSubdFaces(faces)}
-        />
+        {!cages && (
+          <ChoiceField
+            label="subd.faces"
+            value={open.facesOption}
+            options={FACES}
+            change={(faces) => app.actions.setSubdFaces(faces)}
+          />
+        )}
       </Section>
       <FindingsSection open={open} />
     </>

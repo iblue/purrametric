@@ -55,6 +55,7 @@ use pm_font::FontSet;
 use pm_operations::InterferenceCache;
 
 mod assembly;
+mod optimization;
 mod previews;
 mod subd;
 use assembly::{AssemblyState, occurrence_path};
@@ -317,6 +318,8 @@ struct SessionState {
     /// What the last previews computed, for the edit that confirms one of them; also after the end of the preview, which
     /// comes before the edit.
     previews: Previews,
+    /// Partial work of one interactive optimization, dropped when the input or edit changes.
+    optimizing: Option<Arc<optimization::Pending>>,
     /// The fonts the UI gave the session: the outline of a text is set from them when a request adds or changes it and
     /// when a part file is read.
     fonts: Arc<FontSet>,
@@ -355,6 +358,7 @@ impl Session {
                 base: ViewCache::new(ViewKind::Base),
                 previewed: None,
                 previews: Previews::default(),
+                optimizing: None,
                 fonts: Arc::default(),
                 interference: Arc::default(),
             },
@@ -580,6 +584,15 @@ impl SessionState {
                 self.closed()?;
                 self.preview(edit, quality, writer)
             }
+            RequestBody::OptimizationGuides { edit } => {
+                self.closed()?;
+                self.optimization_guides(edit)
+            }
+            RequestBody::AdvanceOptimization { edit, quality } => {
+                self.closed()?;
+                self.advance_optimization(edit, mesh_quality(*quality)?, writer)
+            }
+            RequestBody::OptimizationMap { view, feature } => self.optimization_map(*view, *feature, writer),
             RequestBody::FeatureInput { feature, quality } => {
                 self.closed()?;
                 let quality = mesh_quality(*quality)?;
@@ -602,6 +615,7 @@ impl SessionState {
                 })
             }
             RequestBody::EndPreview => {
+                self.optimizing = None;
                 self.previewed = None;
                 Ok(self.part_body(Vec::new()))
             }
@@ -638,7 +652,11 @@ impl SessionState {
                 let quality = mesh_quality(*quality)?;
                 self.open_sketch(*feature, quality, writer)
             }
-            RequestBody::OpenSubd { feature, quality } => self.open_subd(*feature, *quality, writer),
+            RequestBody::OpenSubd {
+                feature,
+                thickness,
+                quality,
+            } => self.open_subd(*feature, thickness.unwrap_or(false), *quality, writer),
             RequestBody::EditSubd { ops, quality } => self.edit_subd(ops, *quality, writer),
             RequestBody::ReplaceSubdEdit { ops, quality } => self.replace_subd_edit(ops, *quality, writer),
             RequestBody::PreviewSubd { ops } => self.preview_subd(ops, writer),
@@ -1065,16 +1083,13 @@ impl SessionState {
                 RegenerationScope::Part => preview.applied(),
             });
         }
-        let mut part = applied.clone();
-        apply_edit(&mut part, edit, &self.names)?;
-        let marker = part.rollback();
-        if let RegenerationScope::EditedFeature = scope
-            && let FeatureEdit::Replace { feature, .. } = edit
-        {
-            let at = feature_at(&part, *feature, &self.names)?;
-            part.set_rollback(at + 1);
-        }
-        let failure = part.update().err();
+        let (mut part, marker) = self.prepare_edit(&applied, edit, scope)?;
+        let solve = self
+            .optimizing
+            .take()
+            .filter(|p| p.matches(&applied, edit))
+            .map(|p| Arc::unwrap_or_clone(p).into_run());
+        let failure = part.update_with_optimization(solve).err();
         let step = Step { part, failure };
         match scope {
             RegenerationScope::EditedFeature => self.previews.keep(
@@ -1088,6 +1103,26 @@ impl SessionState {
             RegenerationScope::Part => {}
         }
         Ok(step)
+    }
+
+    /// Updates the feature list and stops a preview at the edited feature. Returns the
+    /// original marker so confirming the edit can regenerate the remaining features.
+    fn prepare_edit(
+        &self,
+        applied: &Part,
+        edit: &FeatureEdit,
+        scope: RegenerationScope,
+    ) -> Result<(Part, usize), Refusal> {
+        let mut part = applied.clone();
+        apply_edit(&mut part, edit, &self.names)?;
+        let marker = part.rollback();
+        if let RegenerationScope::EditedFeature = scope
+            && let FeatureEdit::Replace { feature, .. } = edit
+        {
+            let at = feature_at(&part, *feature, &self.names)?;
+            part.set_rollback(at + 1);
+        }
+        Ok((part, marker))
     }
 
     /// `reply` with the report of the translation of the file of the earlier application that the request opened or
@@ -1128,6 +1163,7 @@ impl SessionState {
     /// the part before the change are dropped.
     fn part_changed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
         self.previews = Previews::default();
+        self.optimizing = None;
         let main = self.main_view(quality, writer);
         ReplyBody::Part {
             part: self.part_view(),

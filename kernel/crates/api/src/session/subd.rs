@@ -1,7 +1,7 @@
 //! The open cage of the session: the requests that open it, edit it, preview its edits, select in it, step through its
 //! history, check it, export it and close it, by the pattern of the open sketch.
 //!
-//! The cage is the content of a `Subd` feature, edited on its own with a history of its own ([`History<Cage>`]); the part
+//! A SubD feature or optimization result owns the cage, edited on its own with a history of its own. The part
 //! does not change while it is open, and requests that would change the part are refused. Every request works on a clone
 //! of the session's state, which replaces it only if the request is carried out, so an operation that fails leaves the
 //! cage as it was.
@@ -22,7 +22,7 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_arena::History;
 use pm_errors::Bug;
-use pm_features::{Feature, Part, State, SubdFeature, SubdMatch};
+use pm_features::{Feature, Part, State, SubdDefinition, SubdMatch};
 use pm_naming::Name;
 use pm_numerics::larger_exact;
 use pm_protocol::model::ModelView;
@@ -45,12 +45,14 @@ use crate::views::mesh_quality;
 
 /// The cage open for editing.
 ///
-/// Invariant: `feature` names a `Subd` feature of the current part, which does not change while the cage is open
+/// Invariant: `feature` names the owner of the cage in the current part, which stays fixed while the cage is open
 /// (requests that change the part are refused); `previewed` is the current state of the history with a batch applied, if
 /// a preview is shown; `shown` is what the UI holds of the cage and its surface.
 #[derive(Clone)]
 pub(super) struct OpenSubd {
     feature: Name,
+    /// True for the second cage of a variable-thickness result.
+    thickness: bool,
     /// Whether the feature had no cage when it was opened: the mode was started for it, and cancelling removes it.
     draft: bool,
     history: Arc<History<Draft>>,
@@ -244,16 +246,16 @@ impl SessionState {
         }
     }
 
-    /// Opens the cage of a `Subd` feature, refusing while a sketch or a cage is open. The base view shows what the cage
+    /// Opens a SubD cage, refusing while a sketch or a cage is open. The base view shows what the cage
     /// is drawn among, at `quality`.
     ///
     /// # Errors
     /// [`Refusal::WrongState`] with `SketchClosed` or `SubdClosed` if a sketch or a cage is open, and with
-    /// `InputComputed` if a feature before it fails; [`Refusal::BadRequest`] if `feature` is no `Subd` feature of the
-    /// part.
+    /// `InputComputed` if a feature before it fails. [`Refusal::BadRequest`] if the feature lacks the requested cage.
     pub(super) fn open_subd(
         &mut self,
         feature: NameId,
+        thickness: bool,
         quality: Option<pm_protocol::model::MeshQualityView>,
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
@@ -261,18 +263,38 @@ impl SessionState {
         let quality = mesh_quality(quality)?;
         let part = self.step().part;
         let at = feature_at(&part, feature, &self.names)?;
-        let subd = subd_feature(&part, at)?;
+        let owner = &part.features()[at];
         let base = Input::new(&part, at).state()?.clone();
+        let optimized;
+        let (cage, matches, faces, draft) = match owner {
+            Feature::Subd(f) if !thickness => (f.cage(), f.matches(), f.faces(), f.cage().is_empty()),
+            _ => {
+                let missing = || Refusal::BadRequest(format!("{} has no such SubD cage", owner.name().to_text()));
+                optimized = crate::optimization::cages(&part, at).ok_or_else(missing)?;
+                let definition = if thickness {
+                    optimized.thickness.as_ref().ok_or_else(missing)?
+                } else {
+                    &optimized.profile
+                };
+                (
+                    &definition.cage,
+                    definition.matches.as_slice(),
+                    SubdFaces::Merged,
+                    false,
+                )
+            }
+        };
         self.subd = Some(OpenSubd {
-            feature: subd.header().name().clone(),
-            draft: subd.cage().is_empty(),
+            feature: owner.name().clone(),
+            thickness,
+            draft,
             history: Arc::new(History::new(Draft {
-                cage: Cage::clone(subd.cage()),
-                matches: Arc::new(subd.matches().to_vec()),
+                cage: Cage::clone(cage),
+                matches: Arc::new(matches.to_vec()),
             })),
             previewed: None,
             input: base.clone(),
-            faces: subd.faces(),
+            faces,
             chord: quality.chord(),
             shown: ShownSubd::default(),
         });
@@ -633,38 +655,41 @@ fn exists(cage: &Cage, element: &SubdElement) -> bool {
     domain_element(cage, element).is_some()
 }
 
-/// The `Subd` feature at `at`.
-///
-/// # Errors
-/// [`Refusal::BadRequest`] if the feature is of another kind.
-fn subd_feature(part: &Part, at: usize) -> Result<&SubdFeature, Refusal> {
-    match &part.features()[at] {
-        Feature::Subd(f) => Ok(f),
-        other => Err(Refusal::BadRequest(format!(
-            "{} is no Subd feature",
-            other.name().to_text()
-        ))),
-    }
-}
-
 /// A clone of `part` whose feature of the open cage has the cage and the matches as the history has them now, not
 /// regenerated.
 ///
 /// # Preconditions
-/// The feature of `open` is a `Subd` feature of `part`: the part does not change while a cage is open.
+/// The part does not change while a cage is open. Its owner still holds the requested cage.
 pub(super) fn with_open_cage(part: &Part, open: &OpenSubd) -> Part {
     let mut part = part.clone();
     let at = part
         .position(&open.feature)
         .expect("the feature of the open cage is in the part, which does not change while it is open");
-    let Feature::Subd(old) = &part.features()[at] else {
-        panic!("the feature of the open cage is a Subd feature");
-    };
     let draft = open.history.current();
-    let feature = Feature::Subd(
-        old.with_cage(Arc::new(draft.cage.clone()))
-            .with_matches(draft.matches.as_ref().clone()),
-    );
+    let definition = SubdDefinition {
+        cage: Arc::new(draft.cage.clone()),
+        matches: draft.matches.as_ref().clone(),
+    };
+    let feature = match &part.features()[at] {
+        Feature::Subd(old) => Feature::Subd(old.with_cage(definition.cage).with_matches(definition.matches)),
+        Feature::OptimizeTopology(old) => {
+            if open.history.is_as_opened() {
+                return part;
+            }
+            let mut cages = crate::optimization::cages(&part, at)
+                .expect("the opened optimization still has its cages")
+                .into_owned();
+            if open.thickness {
+                cages.thickness = Some(definition);
+            } else {
+                cages.profile = definition;
+            }
+            let mut study = old.clone();
+            study.set_edited_cages(cages);
+            Feature::OptimizeTopology(study)
+        }
+        _ => unreachable!("only a SubD feature or optimization owns an open cage"),
+    };
     part.replace(at, feature);
     part
 }

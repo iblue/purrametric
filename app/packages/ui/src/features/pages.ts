@@ -6,6 +6,7 @@ import {
   type DraftPicks,
   type FeatureDraft,
   isDecided,
+  solvedDraft,
   type Mode,
   type PreviewMode,
   type Spec,
@@ -72,7 +73,13 @@ export function changeDraft(app: App, spec: Spec, awaiting?: readonly string[]):
  * None.
  */
 export function draftComplete(draft: FeatureDraft): boolean {
-  return isDecided(draft) && withFeature(draft.spec, (module, spec) => module.complete(spec));
+  return (
+    isDecided(draft) &&
+    withFeature(
+      draft.spec,
+      (module, spec) => module.complete(spec) && (module.requiresResult !== true || solvedDraft(draft)),
+    )
+  );
 }
 
 /** Whether `spec` holds the parameters of a feature of `module`'s kind. */

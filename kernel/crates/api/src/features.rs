@@ -79,6 +79,8 @@ pub fn part_view(
         .map(|(at, feature)| FeatureView {
             name: names.id(feature.name()),
             spec: feature_spec(feature, names),
+            optimization: crate::optimization::report(part, at, names),
+            optimization_cages: crate::optimization::cages_view(part, at),
             drivers: crate::variables::driver_views(feature),
             suppressed: feature.is_suppressed(),
             hidden: feature.is_hidden(),
@@ -188,6 +190,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Lip { .. } => Token::Lip,
         FeatureSpec::PipeCut { .. } => Token::PipeCut,
         FeatureSpec::MutualTrim { .. } => Token::MutualTrim,
+        FeatureSpec::OptimizeTopology { .. } => Token::OptimizeTopology,
         FeatureSpec::Enclose { .. } => Token::Enclose,
         FeatureSpec::Draft { .. } => Token::Draft,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
@@ -785,6 +788,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(edges);
             found.extend(faces);
         }
+        Some(FeatureSpec::OptimizeTopology { study }) => crate::optimization::collect(study, &mut found),
         Some(FeatureSpec::MutualTrim {
             sheets, solid, picks, ..
         }) => {
@@ -1290,7 +1294,7 @@ fn connectors_view(connectors: &LoftConnectors, names: &mut NameTable) -> LoftCo
 
 /// The index of the feature that `edit` inserts or replaces in `part`, the part with the edit applied; none for other
 /// edits, several changes as one among them, and for a replaced feature the part does not hold.
-fn edited_at(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<usize> {
+pub(crate) fn edited_at(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<usize> {
     match edit {
         // The marker moves behind an inserted feature.
         FeatureEdit::Insert { .. } => part.rollback().checked_sub(1),

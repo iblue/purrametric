@@ -268,3 +268,35 @@ fn the_points_and_normals_of_a_mesh_are_the_surface_at_the_grid_to_the_bit() {
         );
     }
 }
+
+#[test]
+fn the_coarse_preview_has_smooth_normals_and_splits_crease_edges() {
+    let cage = cube();
+    let preview = cage.preview_mesh().expect("a regular subdivision");
+    assert_eq!(preview.positions.len(), 26);
+    assert_eq!(preview.triangles.len(), 48);
+    assert_eq!(preview.cage_faces.len(), preview.triangles.len());
+    for (p, n) in preview.positions.iter().zip(preview.normals.iter()) {
+        assert!(n.is_unit() && p.dot(*n) > 0.0);
+    }
+    let mut builder = crate::CageBuilder::new(&cage);
+    for (edge, _) in cage.edges() {
+        builder.set_sharpness(edge, Sharpness::Crease);
+    }
+    let preview = builder.finish().cage.preview_mesh().expect("six square faces");
+    assert_eq!(preview.positions.len(), 6 * 9);
+    for &[a, b, c] in &preview.triangles {
+        let [u, v, w] = [a, b, c].map(|n| preview.normals[n as usize]);
+        assert!(u.is_unit());
+        assert_eq!((u, v), (v, w));
+    }
+}
+
+#[test]
+fn empty_cages_and_undefined_preview_normals() {
+    assert!(Cage::new().preview_mesh().expect("empty preview").positions.is_empty());
+    let mut builder = crate::CageBuilder::new(&Cage::new());
+    let vertices = [Vec3::ZERO, Vec3::X, Vec3::X * 2.0].map(|p| builder.add_vertex(p));
+    builder.add_face(&vertices);
+    assert!(builder.finish().cage.preview_mesh().is_none());
+}

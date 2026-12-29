@@ -510,3 +510,89 @@ fn second_derivative_bound(face: &ComplexFace) -> f64 {
     }
     bound * factor
 }
+
+impl crate::Cage {
+    /// Makes a lightweight preview of the entire cage after one subdivision.
+    /// Corners share an area-weighted normal across smooth edges and split along creases.
+    /// The two triangles of each refined quad carry its parent face number.
+    ///
+    /// # Preconditions
+    /// The cage has valid topology.
+    ///
+    /// # Errors
+    /// Returns none if the preview exceeds [`SUBD_TRIANGLES_MAX`] or if a normal has no direction.
+    /// An empty cage has an empty preview.
+    ///
+    /// # Cost
+    /// Eight triangles per original quad. Time O(n α(n)) and O(n) storage for n face corners.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage,CageBuilder};
+    /// let mut builder=CageBuilder::new(&Cage::new());
+    /// let vertices=[Vec3::ZERO,Vec3::X,Vec3::Y].map(|p|builder.add_vertex(p));
+    /// builder.add_face(&vertices);
+    /// let cage=builder.finish().cage;
+    /// assert_eq!(cage.preview_mesh().expect("nondegenerate triangle").triangles.len(),6);
+    /// ```
+    pub fn preview_mesh(&self) -> Option<FaceMesh> {
+        use crate::Mesh;
+        use pm_numerics::DisjointSets;
+
+        // A refined face always has four corners. Each coarse corner gives one refined face.
+        const SIDES: usize = 4;
+        let topology = self.topology();
+        if topology.half_edge_count() > SUBD_TRIANGLES_MAX / 2 {
+            return None;
+        }
+        let refined = Mesh::from_cage(self, |id, _| self.vertex(id).position()).refine();
+        let mesh = &refined.mesh;
+        let mut sets = DisjointSets::new(SIDES * mesh.face_count());
+        for edge in 0..mesh.edge_count() {
+            if mesh.edge_sharpness(edge).is_sharp() {
+                continue;
+            }
+            if let (first, Some(second)) = mesh.edge_faces(edge) {
+                for vertex in mesh.edge_ends(edge) {
+                    let corner = |face| {
+                        let slot = mesh
+                            .face_vertices(face)
+                            .iter()
+                            .position(|&n| n as usize == vertex)
+                            .expect("an incident face contains both ends");
+                        face * SIDES + slot
+                    };
+                    sets.union(corner(first), corner(second));
+                }
+            }
+        }
+        let labels = sets.labels();
+        let count = labels.iter().max().map_or(0, |&i| i + 1);
+        let mut positions = vec![Vec3::ZERO; count];
+        let mut normals = vec![Vec3::ZERO; count];
+        let mut triangles = Vec::with_capacity(mesh.face_count() * 2);
+        let mut cage_faces = Vec::with_capacity(mesh.face_count() * 2);
+        for (f, indices) in labels.as_chunks::<SIDES>().0.iter().enumerate() {
+            let vertices = mesh.face_vertices(f);
+            let area = Vec3::area_vector(vertices.iter().map(|&v| mesh.points()[v as usize]));
+            for (&n, &v) in indices.iter().zip(vertices) {
+                positions[n] = mesh.points()[v as usize];
+                normals[n] = normals[n] + area;
+            }
+            let [a, b, c, d] = indices.map(|i| i as u32);
+            triangles.extend([[a, b, c], [a, c, d]]);
+            let parent = topology.face_ids()[refined.parents[f].face];
+            cage_faces.extend([self.face(parent).number(); 2]);
+        }
+        for normal in &mut normals {
+            *normal = normal.normalized()?;
+        }
+        Some(FaceMesh {
+            positions,
+            normals,
+            triangles,
+            cage_faces,
+        })
+    }
+}

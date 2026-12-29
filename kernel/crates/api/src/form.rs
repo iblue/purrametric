@@ -783,6 +783,9 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             faces: f.faces().iter().map(|r| to.reference(r)).collect(),
             radius: f.radius(),
         },
+        Feature::OptimizeTopology(f) => FeatureSpec::OptimizeTopology {
+            study: Box::new(crate::optimization::spec(f.parameters(), to)),
+        },
         Feature::MutualTrim(f) => FeatureSpec::MutualTrim {
             sheets: f.sheets().iter().map(|r| to.reference(r)).collect(),
             solid: f.solid().map(|r| to.reference(r)),
@@ -3063,6 +3066,11 @@ pub(crate) fn feature_of<O: ReadObjects>(
                 .map(|id| read.reference(id))
                 .collect::<Result<Vec<Reference>, Refusal>>()?;
             Ok(Feature::PipeCut(PipeCutFeature::new(name, edges, faces, *radius)))
+        }
+        FeatureSpec::OptimizeTopology { study } => {
+            let p = crate::optimization::parameters(study, read)?;
+            let feature = pm_features::optimization::OptimizationFeature::new(name, p);
+            Ok(Feature::OptimizeTopology(Box::new(feature)))
         }
         FeatureSpec::MutualTrim {
             sheets,

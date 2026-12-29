@@ -21,6 +21,7 @@ export {
   type AppState,
   type Connection,
   createApp,
+  draftEdit,
   DRAG_TAG,
   type Inspected,
   type Evaluated,
@@ -162,6 +163,7 @@ export {
   type DraftPicks,
   type FeatureDraft,
   isDecided,
+  solvedDraft,
   type Mode,
   MODEL_MODE,
   type PreviewAnswer,
@@ -266,3 +268,5 @@ export {
   viewPolylines,
   visibleViews,
 } from './views';
+
+export { studyInputs } from './optimization';

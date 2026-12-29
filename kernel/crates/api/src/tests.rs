@@ -48,6 +48,7 @@ mod extrude_curves;
 mod held_references;
 mod import_codes;
 mod in_context_sketch;
+mod optimization;
 mod shared_stretches;
 mod sketch_conic;
 mod sketch_history;

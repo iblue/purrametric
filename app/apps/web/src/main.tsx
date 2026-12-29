@@ -29,8 +29,13 @@ if (!root) {
 // stored in its IndexedDB, and so are the fonts they loaded.
 const storage = safeStorage(() => window.localStorage);
 const tabStorage = safeStorage(() => window.sessionStorage);
+const transport = createTransport(window.location.search, defaultKind(import.meta.env.VITE_KERNEL));
+// A page in the back-forward cache can resume its session. Every other departure retires the page.
+window.addEventListener('pagehide', (event) => {
+  if (!event.persisted) transport.dispose();
+});
 const app = createApp({
-  transport: createTransport(window.location.search, defaultKind(import.meta.env.VITE_KERNEL)),
+  transport,
   // Only a kernel over HTTP has exchanges with this path; of the kernel in the worker nothing is reported.
   observeExchanges: (report) => observeExchanges(KERNEL_ENDPOINT, report),
   storage: keyValueAutosave(storage),
