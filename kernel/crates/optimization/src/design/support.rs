@@ -36,6 +36,75 @@ impl Block {
 }
 
 impl Rules {
+    /// With support confined to the column below, an entire cantilever
+    /// can otherwise terminate on the bed without ever reaching a load.
+    /// Each reachable layer component grows from its prescribed regions.
+    /// Reverse breadth-first order puts the most distant samples first.
+    ///
+    /// # Preconditions
+    /// The initial design has passed build support and connectivity checks.
+    ///
+    /// # Cost
+    /// Linear in the number of cells. One distance and at most one queue
+    /// entry per cell, plus the reverse links used by individual removals.
+    pub(super) fn connect_layers(&mut self, required: &[bool], initial: &Design) {
+        if self.support.is_empty() || self.support.iter().any(|below| below.len() > 1) {
+            return;
+        }
+        let mut order: Vec<_> = required
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| v.then_some(i))
+            .collect();
+        let seeds = order.len();
+        let mut seen = required.to_vec();
+        self.extend(&mut order, &mut seen, &initial.material, true, super::LATERAL);
+        if order.len() == seeds {
+            return;
+        }
+        self.distance = vec![usize::MAX; required.len()];
+        for &seed in &order[..seeds] {
+            self.distance[seed] = 0;
+        }
+        order.drain(..seeds);
+        for &i in &order {
+            let neighbors = &self.neighbors[i][..super::LATERAL];
+            let next = neighbors
+                .iter()
+                .flatten()
+                .map(|&j| self.distance[j])
+                .min()
+                .expect("the flood reached this cell from a neighbour in the layer");
+            self.distance[i] = next + 1;
+            for &j in neighbors.iter().flatten() {
+                if self.distance[j] == next {
+                    self.dependents[j].push(i);
+                }
+            }
+        }
+        order.reverse();
+        self.routes = order;
+    }
+
+    /// The full set of shortest paths remains available. A move can
+    /// change the route by changing which neighbour is occupied.
+    fn nearer(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        self.neighbors[i][..super::LATERAL]
+            .iter()
+            .flatten()
+            .copied()
+            .filter(move |&j| self.distance[j] < self.distance[i])
+    }
+
+    /// Both the support below and a route to an anchor in this layer
+    /// must survive a sharp move. Layers without anchors need only support.
+    pub(super) fn supported(&self, design: &Design, i: usize) -> bool {
+        (self.support.is_empty() || self.support[i].is_empty() || self.support[i].iter().any(|&j| design.material[j]))
+            && (self.distance.is_empty()
+                || matches!(self.distance[i], 0 | usize::MAX)
+                || self.nearer(i).any(|j| design.material[j]))
+    }
+
     /// Project the volume averages of the design groups onto the
     /// supported densities. Each strict violation joins two blocks,
     /// so at most one fewer than the number of groups can occur.
@@ -87,29 +156,11 @@ impl Rules {
                 if below.is_empty() || !initial.material[i] {
                     continue;
                 }
-                let upper = sets.find(i);
-                let mut best = None;
-                for &j in below {
-                    if !initial.material[j] {
-                        continue;
-                    }
-                    let b = sets.find(j);
-                    if let Some(old) = best {
-                        let previous: Block = blocks[old];
-                        match compare_with_tolerance(blocks[b].value, previous.value, MEASURE_ACCURACY) {
-                            Comparison::Within | Comparison::Less => continue,
-                            Comparison::Greater => {}
-                        }
-                    }
-                    best = Some(b);
-                }
-                let lower = best.expect("each active upper cell has an admissible support");
-                match compare_with_tolerance(blocks[upper].value, blocks[lower].value, MEASURE_ACCURACY) {
-                    Comparison::Less | Comparison::Within => continue,
-                    Comparison::Greater => {}
-                }
-                Self::pool(&mut sets, &mut blocks, upper, lower);
-                changed = true;
+                let candidates = below.iter().copied().filter(|&j| initial.material[j]);
+                changed |= Self::enforce(&mut sets, &mut blocks, i, candidates);
+            }
+            for &i in &self.routes {
+                changed |= Self::enforce(&mut sets, &mut blocks, i, self.nearer(i));
             }
             if !changed {
                 break;
@@ -120,6 +171,37 @@ impl Rules {
             *density = blocks[roots[i]].value;
         }
         Some(Pools { roots, blocks })
+    }
+
+    /// Enforce one density inequality using the strongest admissible
+    /// support. Equal values retain the first side in grid order.
+    fn enforce(
+        sets: &mut DisjointSets,
+        blocks: &mut [Block],
+        i: usize,
+        candidates: impl Iterator<Item = usize>,
+    ) -> bool {
+        let upper = sets.find(i);
+        let mut best = None;
+        for j in candidates {
+            let b = sets.find(j);
+            if let Some(old) = best {
+                let previous: Block = blocks[old];
+                match compare_with_tolerance(blocks[b].value, previous.value, MEASURE_ACCURACY) {
+                    Comparison::Within | Comparison::Less => continue,
+                    Comparison::Greater => {}
+                }
+            }
+            best = Some(b);
+        }
+        let lower = best.expect("each active upper cell has an admissible support");
+        match compare_with_tolerance(blocks[upper].value, blocks[lower].value, MEASURE_ACCURACY) {
+            Comparison::Less | Comparison::Within => false,
+            Comparison::Greater => {
+                Self::pool(sets, blocks, upper, lower);
+                true
+            }
+        }
     }
 
     fn pool(sets: &mut DisjointSets, blocks: &mut [Block], a: usize, b: usize) {
@@ -151,5 +233,47 @@ impl Pools {
     pub(crate) fn active(&self, i: usize) -> bool {
         let block = self.blocks[self.roots[i]];
         !block.fixed && crate::positive(block.volume)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Shape, domain::Domain, tests::bar};
+    use pm_numerics::Vec3;
+
+    #[test]
+    fn in_plane_routes_accept_either_predecessor_and_do_not_cross_the_bed() {
+        let (world, mut study) = bar();
+        study.shapes = vec![Shape::Print(Vec3::Z, 0.0)];
+        let mut domain = Domain::new(&world, &study).unwrap();
+        let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+        // One prescribed corner on the bed. The sample diagonally
+        // opposite in its first square has two equally short paths.
+        domain.required.fill(false);
+        domain.required[0] = true;
+        let (rules, initial) = Rules::new(&mut domain, &system).unwrap();
+        let at = |x, y, z| domain.grid.index([x, y, z]);
+        let a = at(1, 0, 0);
+        let b = at(0, 1, 0);
+        let diagonal = at(1, 1, 0);
+        assert_eq!(rules.distance[diagonal], 2);
+        assert_eq!(rules.distance[at(1, 1, 1)], usize::MAX);
+        let mut design = initial.clone();
+        design.material[a] = false;
+        assert!(rules.supported(&design, diagonal));
+        design.material[b] = false;
+        assert!(!rules.supported(&design, diagonal));
+        design.material[a] = true;
+        assert!(rules.supported(&design, diagonal));
+        let mut density = vec![0.0; initial.material.len()];
+        density[b] = 0.5;
+        density[diagonal] = 1.0;
+        rules
+            .project_field(&system, &initial, &mut density, None, None)
+            .unwrap();
+        assert_eq!(density[diagonal], density[b]);
+        assert!((density[b] - 0.75).abs() < 1e-10);
+        assert_eq!(density[a], 0.0);
     }
 }

@@ -23,7 +23,7 @@ impl Rules {
     /// interruption between two spans the same way. A neighbouring gap
     /// leaves an undercut intact.
     fn sheet_openings(&self, grid: &Grid, material: &[bool], free: &[bool], retained: &mut [bool]) {
-        const LATERAL: usize = 4;
+        use super::LATERAL;
         let [nx, ny, nz] = grid.n;
         let stride = nx * ny;
         let mut footprint = vec![false; stride];

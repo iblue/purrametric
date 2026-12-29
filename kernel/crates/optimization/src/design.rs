@@ -6,6 +6,9 @@
 mod continuity;
 mod openings;
 mod support;
+
+/// The four full sides within a print layer or a projected section.
+const LATERAL: usize = SIDES.len() - 2;
 pub(crate) use support::Pools;
 
 /// The median density separates the two material phases. An exact tie
@@ -80,7 +83,11 @@ pub(crate) struct Design {
 pub(crate) struct Rules {
     pub(crate) groups: Vec<Group>,
     support: Vec<Vec<usize>>,
-    above: Vec<Vec<usize>>,
+    /// Reverse links for both build support and in-plane paths.
+    dependents: Vec<Vec<usize>>,
+    /// Cells in descending layer distance, excluding roots and unreached cells.
+    routes: Vec<usize>,
+    distance: Vec<usize>,
     neighbors: Vec<[Option<usize>; 6]>,
     legal: [bool; 256],
 }
@@ -105,7 +112,9 @@ impl Rules {
         let mut rules = Self {
             groups: Vec::new(),
             support,
-            above,
+            dependents: above,
+            routes: Vec::new(),
+            distance: Vec::new(),
             neighbors: (0..grid.count()).map(|i| grid.neighbors(i)).collect(),
             legal: std::array::from_fn(|m| manifold(m as u8)),
         };
@@ -149,6 +158,9 @@ impl Rules {
             rules.groups.push(group);
         }
         rules.prepare(grid, &mut design)?;
+        if !grid.extrude {
+            rules.connect_layers(&domain.required, &design);
+        }
         Ok((rules, design))
     }
 
@@ -210,10 +222,6 @@ impl Rules {
             return Err(Failure::Disconnected);
         }
         Ok(())
-    }
-
-    fn supported(&self, design: &Design, i: usize) -> bool {
-        self.support.is_empty() || self.support[i].is_empty() || self.support[i].iter().any(|&j| design.material[j])
     }
 
     /// At least one exposed full side for erosion, or a full side on material for accretion.
@@ -281,13 +289,23 @@ impl Rules {
     pub(crate) fn erode(&self, grid: &Grid, design: &mut Design, order: &[usize], target: f64, open: usize) {
         self.reduce(grid, design, &order[..open], target, Move::Cut);
         self.reduce(grid, design, &order[open..], target, Move::Trim);
-        if design.above(target) {
+        // Removing the tip of a supported path can expose a predecessor
+        // earlier in the ranking. Revisit only the remaining candidates.
+        let mut previous = order.len() + 1;
+        while design.above(target) {
             let rest: Vec<_> = order
                 .iter()
                 .copied()
                 .filter(|&j| design.enabled(&self.groups[j]))
                 .collect();
+            if rest.len() >= previous {
+                break;
+            }
+            previous = rest.len();
             self.reduce(grid, design, &rest, target, Move::Cut);
+            if self.routes.is_empty() {
+                break;
+            }
         }
     }
 
@@ -557,7 +575,7 @@ impl Design {
                 if value {
                     rules.supported(self, i)
                 } else {
-                    rules.above[i]
+                    rules.dependents[i]
                         .iter()
                         .all(|&j| !self.material[j] || rules.supported(self, j))
                 }

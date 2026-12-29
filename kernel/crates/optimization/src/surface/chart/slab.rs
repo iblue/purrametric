@@ -75,6 +75,9 @@ impl Trim {
 struct Row {
     coord: f64,
     sample: [usize; 2],
+    /// For an inserted row, the adjacent column across the refined boundary
+    /// and the distance towards its centre, as a fraction of the pitch.
+    toward: Option<(usize, f64)>,
 }
 
 impl Row {
@@ -92,6 +95,7 @@ impl Row {
             rows.push(Self {
                 coord: lo - step * i as f64,
                 sample: [0, 1],
+                toward: None,
             });
         }
         for k in 0..=spans {
@@ -104,12 +108,14 @@ impl Row {
                     grid.at(axis, at)
                 },
                 sample: [at.saturating_sub(1), (at + 1).min(count)],
+                toward: None,
             });
         }
         for i in 1..=padding {
             rows.push(Self {
                 coord: hi + step * i as f64,
                 sample: [count - 1, count],
+                toward: None,
             });
         }
         rows
@@ -125,18 +131,24 @@ struct Stack {
 }
 
 impl Stack {
+    /// One preview step splits a control quad into four pairs of triangles.
+    const CAPACITY: usize = pm_subd::SUBD_TRIANGLES_MAX / (4 * 2);
+
+    /// The two sheets and four side walls on a rectangular control lattice.
+    fn quads(width: usize, height: usize) -> Option<usize> {
+        (width.checked_mul(height)? - 1).checked_mul(2)
+    }
+
     /// Each padded layer is a closed rectangular net. Account for all six
     /// sides before allocating the tool. A native cage preview splits each
     /// control quad into four quads of two triangles each.
     fn new(chart: &Chart, bands: usize, compact: bool) -> Option<Self> {
-        const TRIANGLES_PER_QUAD: usize = 4 * 2;
         let [nx, ny, _] = chart.frame.count;
-        let mut budget = pm_subd::SUBD_TRIANGLES_MAX / TRIANGLES_PER_QUAD;
+        let mut budget = Self::CAPACITY;
         for i in 1..=bands {
             let u = nx.div_ceil(STRIDE) + 2 * i;
             let v = ny.div_ceil(STRIDE) + 2 * i;
-            let quads = (u + 1).checked_mul(v + 1)? - 1;
-            budget = budget.checked_sub(quads.checked_mul(2)?)?;
+            budget = budget.checked_sub(Self::quads(u + 1, v + 1)?)?;
         }
         Some(Self {
             layers: vec![vec![[0.0; 2]; chart.spans.len()]; bands],
@@ -311,6 +323,98 @@ impl Chart {
         self.clip(fit, positions, net, false)
     }
 
+    /// A step deeper than the entire cubic support separates two height
+    /// observations. Diffusion must not exchange their values. The print
+    /// chart has a shared lower plane, so only the upper graph can jump.
+    pub(super) fn steep(&self, i: usize, j: usize) -> bool {
+        let a = self.spans[i];
+        let b = self.spans[j];
+        self.refine && a.present() && b.present() && a.ends[1].abs_diff(b.ends[1]) > 2 * FIT_REACH
+    }
+
+    /// Place four regularly spaced ordinates across each steep transition.
+    /// Two observations on either side leave a full cubic span centred on
+    /// the step. Their support lies inside the two adjacent cells. Every
+    /// ordinate remains strictly ordered, even on consecutive transitions.
+    fn rows(&self, grid: &crate::grid::Grid, axis: usize, padding: usize) -> Vec<Row> {
+        // Four quarter-cell spans centred on a boundary have midpoints
+        // at odd eighths of the adjacent cells.
+        const PARTS: usize = 8;
+        const OFFSETS: [usize; 2] = [1, 3];
+        let mut rows = Row::rows(grid, axis, padding);
+        if !self.refine {
+            return rows;
+        }
+        let mut steps = vec![false; grid.n[axis]];
+        let width = self.frame.count[0];
+        let along_u = axis == self.frame.axes[0];
+        let side = 2 * usize::from(!along_u) + 1;
+        for i in 0..self.spans.len() {
+            if let Some(j) = self.frame.neighbors(i)[side]
+                && self.steep(i, j)
+            {
+                steps[if along_u { j % width } else { j / width }] = true;
+            }
+        }
+        if !steps.contains(&true) {
+            return rows;
+        }
+        // A regular row sampling both sides would average across the jump.
+        rows.retain(|row| {
+            let [a, b] = row.sample;
+            b == a + 1 || !steps[a + 1]
+        });
+        for (j, &step) in steps.iter().enumerate() {
+            if step {
+                for offset in OFFSETS {
+                    for (cell, other, part) in [(j - 1, j, PARTS - offset), (j, j - 1, offset)] {
+                        rows.push(Row {
+                            coord: part_bound(grid.at(axis, cell), grid.at(axis, cell + 1), PARTS, part),
+                            sample: [cell, cell + 1],
+                            toward: Some((other, (PARTS / 2 - offset) as f64 / PARTS as f64)),
+                        });
+                    }
+                }
+            }
+        }
+        rows.sort_by_key(|r| pm_numerics::total_order_key(r.coord));
+        rows
+    }
+
+    /// An inserted control row crosses the entire sheet. Away from the
+    /// jump it must reproduce a sloping plane rather than repeat a sample
+    /// at several distinct positions. Interpolate towards each face
+    /// neighbour independently. Each weight is less than one half, so
+    /// even at a crossing the centre keeps a positive share. The two
+    /// graphs use identical weights and never sample across a deep step.
+    fn sample(&self, heights: &[[f64; 2]], x: Row, y: Row) -> [f64; 2] {
+        let nx = self.frame.count[0];
+        let [x0, x1] = x.sample;
+        let [y0, y1] = y.sample;
+        let mut sum = [0.0; 2];
+        for v in y0..y1 {
+            for u in x0..x1 {
+                let i = u + v * nx;
+                let mut value = heights[i];
+                let adjacent = [
+                    x.toward.map(|(a, w)| (a + v * nx, w)),
+                    y.toward.map(|(b, w)| (u + b * nx, w)),
+                ];
+                for (j, weight) in adjacent.into_iter().flatten() {
+                    if !self.steep(i, j) {
+                        for (k, z) in value.iter_mut().enumerate() {
+                            *z += weight * (heights[j][k] - heights[i][k]);
+                        }
+                    }
+                }
+                for (s, z) in sum.iter_mut().zip(value) {
+                    *s += z;
+                }
+            }
+        }
+        sum.map(|z| z / ((x1 - x0) * (y1 - y0)) as f64)
+    }
+
     /// Append the graphs on identical lateral coordinates. Heights stay
     /// in layer units until the internal joints have been fitted. On a
     /// protected side the end samples lie beyond the stock so the original
@@ -326,28 +430,18 @@ impl Chart {
     ) -> Option<Layer> {
         let grid = &domain.grid;
         let f = self.frame;
-        let [nx, _, nz] = f.count;
+        let nz = f.count[2];
         let [u, v, _] = f.axes;
-        let rows = |axis: usize| Row::rows(grid, axis, padding);
-        let x = rows(u);
-        let y = rows(v);
+        let x = self.rows(grid, u, padding);
+        let y = self.rows(grid, v, padding);
         let width = x.len();
+        if self.refine && Stack::quads(width, y.len())? > Stack::CAPACITY {
+            return None;
+        }
         let count = y.len() * width;
         let offset = positions.len();
         positions.resize(offset + 2 * count, Vec3::ZERO);
-        let sample = |i: usize, j: usize| {
-            let [x0, x1] = x[i].sample;
-            let [y0, y1] = y[j].sample;
-            let mut sum = [0.0; 2];
-            for v in y0..y1 {
-                for u in x0..x1 {
-                    for (s, z) in sum.iter_mut().zip(heights[u + v * nx]) {
-                        *s += z;
-                    }
-                }
-            }
-            sum.map(|z| z / ((x1 - x0) * (y1 - y0)) as f64)
-        };
+        let sample = |i: usize, j: usize| self.sample(heights, x[i], y[j]);
         for (j, row) in y.iter().enumerate() {
             for (i, col) in x.iter().enumerate() {
                 let p = i + width * j + offset;
@@ -635,5 +729,47 @@ impl Domain {
             return Err(Failure::Surface);
         }
         Ok(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surface::chart::{Projection, Span};
+
+    #[test]
+    fn inserted_rows_reproduce_a_plane_and_do_not_mix_across_a_steep_wall() {
+        let chart = Chart {
+            frame: Projection {
+                axes: [0, 1, 2],
+                count: [2, 2, 32],
+            },
+            spans: [4, 6, 8, 24]
+                .map(|z| Span {
+                    ends: [0, z],
+                    locked: [true, false],
+                })
+                .to_vec(),
+            cost: 0,
+            extra: 0,
+            bands: 1,
+            refine: true,
+        };
+        let heights: Vec<_> = chart.spans.iter().map(|s| s.ends.map(|z| z as f64)).collect();
+        let row = |a, w| Row {
+            coord: if a == 0 { 0.5 + w } else { 1.5 - w },
+            sample: [a, a + 1],
+            toward: Some((1 - a, w)),
+        };
+        for u in [0.125, 0.375] {
+            for v in [0.125, 0.375] {
+                assert_eq!(
+                    chart.sample(&heights, row(0, u), row(0, v)),
+                    [0.0, 4.0 + 2.0 * u + 4.0 * v]
+                );
+                assert_eq!(chart.sample(&heights, row(1, u), row(0, v)), [0.0, 6.0 - 2.0 * u]);
+                assert_eq!(chart.sample(&heights, row(1, u), row(1, v)), [0.0, 24.0]);
+            }
+        }
     }
 }

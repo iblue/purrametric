@@ -27,6 +27,21 @@ If a selected Face has no boundary samples, the Cartesian grid bisects intervals
 
 A shape constraint needs a compatible grid and source. An unavailable combination fails explicitly. Kept regions, fixtures, loads and forbidden regions apply to the whole symmetry group.
 
+### Load paths in printed layers
+
+When no adjacent column can support a new layer at the selected angle, each occupied column continues down to the bed. The search also connects free material to prescribed material within a layer wherever the initial design permits that connection. This limits the search to paths that get one cell closer to a prescribed region at every step. The search can choose between equally short paths. This restriction can exclude longer curved load paths.
+
+| Layer component | Search rule |
+|---|---|
+| A neighboring column can support an overhang on the grid | Pool unsupported densities with the strongest available support below. |
+| Only the same column can support a layer, and a prescribed region is reachable in that layer | Apply the support below and a second density bound from the strongest neighbor closer to a prescribed region. Ties use grid side order. |
+| Only the same column can support a layer, without a prescribed region in the component | Use the support below. |
+| An extrusion already ties the complete column together | Retain its shared variable. |
+
+A breadth-first traversal from all prescribed samples supplies distances within each plane. A sharp cell exchange has to leave a valid route in every affected layer. Removing a tip can expose earlier candidates in the ranking. The search revisits the remaining candidates until it reaches its allowance or no further removal succeeds. The traversal needs linear storage and time in the number of grid cells. Each additional pass visits only the ranked candidates and checks connectivity in batches.
+
+On a uniform print grid, a height change larger than the full cubic support separates adjacent observations. Smoothing stops across that step. Two extra control rows on each side span the step with a continuous turn. Those rows cross the entire sheet. Away from the jump their heights follow the local slope in each direction with a convex weight towards the adjacent sample. The control grid stays ordered across consecutive changes, including ribs one cell wide. The finished Body is checked for bed contact, overhang, mass and equilibrium.
+
 ## Continuation and connectivity
 
 Cubic splines describe the continuous material field. The finite element model uses trilinear solid elements. A graded element scales stiffness with the cube of its material fraction plus a residual stiffness near void. The gradient of each design move comes from the solved strain energy and the integrated spline basis. Density projections return the corresponding derivative to all contributors. The following decisions use the current displacement space and the current mass allowance.

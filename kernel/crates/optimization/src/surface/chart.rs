@@ -177,6 +177,8 @@ struct Chart {
     extra: usize,
     /// Number of pairs of regular sheets covering the full projection.
     bands: usize,
+    /// A uniform print chart can resolve deep steps by inserting control rows.
+    refine: bool,
 }
 
 impl Chart {
@@ -304,6 +306,7 @@ impl Chart {
             cost,
             extra,
             bands,
+            refine: grid.support.is_some() && grid.uniform() && bands == 1,
         })
     }
 
@@ -332,7 +335,7 @@ impl Chart {
                     }
                     let mut delta = 0.0;
                     for j in neighbors.into_iter().flatten() {
-                        if moving(j, end) {
+                        if moving(j, end) && !self.steep(i, j) {
                             delta += heights[j][end] - heights[i][end];
                         }
                     }

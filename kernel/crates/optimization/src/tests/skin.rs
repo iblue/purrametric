@@ -299,3 +299,51 @@ fn a_second_resolved_slot_is_kept_open_across_the_web() {
     }
     assert!(matches!(body.classify(Vec3::X * 6.0, None), Containment3::Inside));
 }
+
+#[test]
+fn the_printed_plate_connects_each_layer_to_the_loaded_flange() {
+    let (mut world, mut study) = bar();
+    let half = Vec3::new(106.66512915129152, 10.0, 75.78413424896578);
+    let source = block(&mut world, -half, half * 2.0);
+    let fixed = planar(&world, source, -Vec3::X);
+    let loaded = planar(&world, source, Vec3::Z);
+    study.source = source;
+    study.fixed = vec![fixed];
+    study.loads = vec![(vec![loaded], Action::Force(-Vec3::Z * 100.0))];
+    study.retain = vec![Region::Faces(vec![fixed, loaded], 3.0)];
+    study.shapes = vec![Shape::Print(Vec3::X, 10.0f64.to_radians())];
+    study.resolution = Resolution::Volume(6.0);
+    study.limits = vec![Limit::MassFraction(0.10)];
+    study.material = Material {
+        density: 2700.0,
+        strength: 300.0,
+        elasticity: Elasticity::Isotropic {
+            young: 70000.0,
+            poisson: 0.33,
+        },
+    };
+    let solution = study.start(&world).unwrap().finish().unwrap();
+    let report = &solution.report;
+    assert!(report.mass <= report.best.original_mass * 0.10);
+    assert!(report.mass > report.best.original_mass * 0.095);
+    // Compare the stiffness of the finished rib to the last sharp trial.
+    // The projected limit must still carry the load out to the free end.
+    assert!(report.best.compliance < 1.0, "{:?}", report.best);
+    assert!(report.best.compliance < 1.25 * report.history[report.history.len() - 2].compliance);
+    let (built, id) = verify(&world, &solution);
+    let body = built.body(id);
+    assert!(body.faces().count() < 12);
+    use pm_face_algorithms::{Containment3, prelude::*};
+    for y in [-9.0, 9.0] {
+        let mut in_rib = false;
+        for z in -74..=74 {
+            let at = Vec3::new(0.0, y, z as f64);
+            let inside = !matches!(body.classify(at, None), Containment3::Outside);
+            assert!(!in_rib || inside, "free stripe at {at:?}");
+            if z >= 40 {
+                assert!(inside, "missing rib at {at:?}");
+            }
+            in_rib = inside;
+        }
+    }
+}
