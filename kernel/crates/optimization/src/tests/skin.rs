@@ -347,3 +347,66 @@ fn the_printed_plate_connects_each_layer_to_the_loaded_flange() {
         }
     }
 }
+
+#[test]
+fn an_extrusion_across_a_bent_arm_converges_with_a_thin_web() {
+    let (mut world, mut study) = bar();
+    let corners = [
+        (49.00830258302583, -3.7822864152408617),
+        (-9.801660516605166, 69.32656967332002),
+        (-122.57841328413285, 67.48155122313553),
+        (-122.57841328413285, 114.76014900911339),
+        (11.89790975689509, 116.96017065395638),
+        (101.59132841328415, 35.42435565117981),
+        (101.59132841328415, -8.85608715324824),
+    ]
+    .into_iter()
+    .rev()
+    .map(|(y, z)| Vec3::new(0.0, y, z))
+    .collect();
+    let source = polygon(
+        &mut world,
+        corners,
+        Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap(),
+        30.0,
+    );
+    study.source = source;
+    study.fixed = vec![planar(&world, source, Vec3::Y)];
+    study.loads = vec![(vec![planar(&world, source, -Vec3::Y)], Action::Force(-Vec3::Z * 100.0))];
+    study.shapes = vec![Shape::Extrude(Vec3::Z)];
+    study.resolution = Resolution::Automatic(4);
+    study.limits = vec![Limit::MassFraction(0.30)];
+    study.material = Material {
+        density: 2700.0,
+        strength: 300.0,
+        elasticity: Elasticity::Isotropic {
+            young: 70000.0,
+            poisson: 0.33,
+        },
+    };
+    let solution = study.start(&world).unwrap().finish().unwrap();
+    let report = &solution.report;
+    assert!(report.mass <= report.best.original_mass * 0.30);
+    assert!(report.mass > report.best.original_mass * 0.28);
+    let (built, id) = verify(&world, &solution);
+    assert!(built.body(id).faces().count() < 24);
+}
+
+#[test]
+fn mirrored_thick_offsets_restore_the_support_and_the_stepped_holes() {
+    let (world, mut study) = drilled_bracket();
+    let mut keep = Vec::new();
+    for region in &study.retain {
+        if let Region::Faces(faces, _) = region {
+            keep.extend_from_slice(faces);
+        }
+    }
+    study.retain = vec![Region::Faces(keep, 10.0)];
+    study.shapes = vec![Shape::Mirror(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap())];
+    study.resolution = Resolution::Automatic(4);
+    study.limits = vec![Limit::MassFraction(0.60)];
+    let result = study.solve(&world, None).unwrap();
+    let (part, id) = verify(&world, &result);
+    assert!(result.report.mass <= result.report.best.original_mass * 0.60);
+    assert!(part.body(id).faces().count() < 100);
+}

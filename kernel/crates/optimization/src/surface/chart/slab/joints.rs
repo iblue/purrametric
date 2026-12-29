@@ -2,9 +2,12 @@
 //! A shared run is continuous through its section, including where a
 //! neighboring column separates into two distant sheets.
 
-use super::{Chart, Columns, JOINT_LAP, STRIDE, Stack};
+use super::{Chart, Columns, JOINT_LAP, Row, STRIDE, Stack};
+use crate::grid::Grid;
 use pm_geometry::KnotVector;
-use pm_numerics::{Comparison, Vec3, compare_parameters, larger_exact, smaller_exact};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, Roots, Vec3, classify, compare_parameters, larger_exact, smaller_exact,
+};
 
 /// The regular subdivision sheet is a tensor product of cubic splines.
 /// Each parameter touches four successive controls.
@@ -40,23 +43,67 @@ pub(super) struct Sample {
 }
 
 impl Sample {
-    /// Evaluate the common cubic basis at all cell centres in order.
-    ///
-    /// # Preconditions
-    /// The axis contains at least one cell and the rows are uniform.
+    fn basis(knots: &KnotVector, t: f64) -> Self {
+        let basis = knots.basis(t, 0);
+        Self {
+            first: basis.first() as usize,
+            weights: std::array::from_fn(|j| basis.at(0, j)),
+        }
+    }
+
+    fn knots(spans: usize) -> KnotVector {
+        KnotVector::new(DEGREE, (0..=spans + DEGREE).map(|k| k as f64).collect(), true)
+            .expect("simple uniform knots spanning at least one full cubic support")
+    }
+
+    /// Uniform spacing makes the map from the cubic parameter to the
+    /// projected coordinate affine, including the first ghost controls.
     pub(super) fn axis(cells: usize) -> Vec<Self> {
         let spans = cells.div_ceil(STRIDE);
-        let knots = KnotVector::new(DEGREE, (0..=spans + DEGREE).map(|k| k as f64).collect(), true)
-            .expect("simple uniform knots spanning at least one full cubic support");
+        let knots = Self::knots(spans);
         (0..cells)
-            .map(|i| {
-                let t = DEGREE as f64 + (i as f64 + 0.5) * spans as f64 / cells as f64;
-                let basis = knots.basis(t, 0);
-                Self {
-                    first: basis.first() as usize,
-                    weights: std::array::from_fn(|j| basis.at(0, j)),
-                }
-            })
+            .map(|i| Self::basis(&knots, DEGREE as f64 + (i as f64 + 0.5) * spans as f64 / cells as f64))
+            .collect()
+    }
+
+    /// Locate a centre in a graded knot span. The control abscissae are
+    /// strictly increasing, hence the coordinate has a unique inverse on
+    /// the regular part of the sheet. For a centre in the end collar use
+    /// the nearest regular section common to every band.
+    fn graded(knots: &KnotVector, rows: &[Row], center: f64) -> Self {
+        let f = |t| {
+            let basis = knots.basis(t, 1);
+            let mut value = 0.0;
+            let mut derivative = 0.0;
+            for j in 0..WIDTH {
+                let x = rows[basis.first() as usize + j].coord - center;
+                value += basis.at(0, j) * x;
+                derivative += basis.at(1, j) * x;
+            }
+            (value, derivative)
+        };
+        let lo = DEGREE as f64;
+        let hi = rows.len() as f64;
+        let t = match classify(f(lo).0, LINEAR_RESOLUTION) {
+            Comparison::Greater | Comparison::Within => lo,
+            Comparison::Less => match classify(f(hi).0, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => hi,
+                Comparison::Greater => Roots::find_in(f, lo, hi, LINEAR_RESOLUTION)
+                    .expect("the monotone coordinate brackets the centre over a bounded number of spans"),
+            },
+        };
+        Self::basis(knots, t)
+    }
+
+    fn centers(grid: &Grid, axis: usize) -> Vec<Self> {
+        let n = grid.n[axis];
+        if grid.uniform_axis(axis) {
+            return Self::axis(n);
+        }
+        let rows = Row::rows(grid, axis, 1);
+        let knots = Self::knots(n.div_ceil(STRIDE));
+        (0..n)
+            .map(|i| Self::graded(&knots, &rows, (grid.at(axis, i) + grid.at(axis, i + 1)) * 0.5))
             .collect()
     }
 }
@@ -123,17 +170,17 @@ impl Chart {
     /// by the available thickness. The two exterior sheets never move.
     ///
     /// # Preconditions
-    /// Uniform projection axes. Control positions are in the projection
+    /// Control positions are in the projection
     /// frame with depths measured in layers.
     ///
     /// # Cost
     /// One control displacement per position, two axis tables and one
     /// fixed-size stencil per visited column. Linear in band count times
     /// footprint size, without heap allocation inside the traversal.
-    pub(super) fn close_joints(&self, layers: &[Layer], columns: &Columns, positions: &mut [Vec3]) {
-        let [nx, ny, _] = self.frame.count;
-        let xs = Sample::axis(nx);
-        let ys = Sample::axis(ny);
+    pub(super) fn close_joints(&self, grid: &Grid, layers: &[Layer], columns: &Columns, positions: &mut [Vec3]) {
+        let nx = self.frame.count[0];
+        let xs = Sample::centers(grid, self.frame.axes[0]);
+        let ys = Sample::centers(grid, self.frame.axes[1]);
         let mut motion = vec![0.0; positions.len()];
         for (k, bands) in layers.windows(2).enumerate() {
             let (a, b) = (bands[0], bands[1]);
@@ -202,6 +249,28 @@ mod tests {
                 assert!((t * cells as f64 / spans as f64 - (i as f64 + 0.5)).abs() < 1e-12);
                 assert!(sample.first + WIDTH <= spans + DEGREE);
             }
+        }
+    }
+
+    #[test]
+    fn graded_samples_follow_the_cubic_abscissa_and_stop_at_the_regular_ends() {
+        let coords = [-4., 0., 4., 6., 7., 8., 12.];
+        let rows = coords.map(|coord| Row {
+            coord,
+            sample: [0, 1],
+            toward: None,
+        });
+        let knots = Sample::knots(rows.len() - DEGREE);
+        for x in [-1., 0.5, 4., 6.25, 7.5, 8.25, 10.] {
+            let at = Sample::graded(&knots, &rows, x);
+            let actual = at
+                .weights
+                .iter()
+                .enumerate()
+                .map(|(j, &w)| w * coords[at.first + j])
+                .sum::<f64>();
+            let expected = f64::clamp(x, 0., 8.5);
+            assert!((actual - expected).abs() <= LINEAR_RESOLUTION);
         }
     }
 

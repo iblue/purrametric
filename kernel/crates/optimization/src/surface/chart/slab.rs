@@ -312,9 +312,10 @@ impl Chart {
             )?);
         }
         let grid = &domain.grid;
-        if layers.len() > 1 && self.frame.axes[..2].iter().all(|&a| grid.uniform_axis(a)) {
-            self.close_joints(&layers, columns, &mut positions);
-            if let Some((ring, folded)) = self.fold(domain, columns, &layers, &positions)
+        if layers.len() > 1 {
+            self.close_joints(grid, &layers, columns, &mut positions);
+            if self.frame.axes[..2].iter().all(|&a| grid.uniform_axis(a))
+                && let Some((ring, folded)) = self.fold(domain, columns, &layers, &positions)
                 && let Some(result) = self.clip(fit, ring, folded, true)
             {
                 return Some(result);
@@ -518,7 +519,11 @@ impl Chart {
     /// spans the two stock planes. Only the second cage sets the thickness.
     fn fit(&self, fit: &Fit<'_>) -> Option<Trim> {
         let domain = fit.domain;
-        let columns = Columns::new(self, domain, fit.design, fit.compact, fit.masks.is_some());
+        // A graded projection can contain several small gaps within
+        // one coarse support. Fit their moments only where the continuous
+        // field and neighbouring sections admit a single interval.
+        let combine = fit.compact || !domain.grid.uniform();
+        let columns = Columns::new(self, domain, fit.design, combine, fit.masks.is_some());
         let mut result = self.trim(fit, &columns)?;
         let limit = if fit.compact && domain.grid.block {
             Some(fit.design.mass)
@@ -586,7 +591,19 @@ impl Chart {
         let columns: Vec<_> = self
             .spans
             .iter()
-            .map(|s| s.present().then_some((s.ends[0] + s.ends[1]) / 2))
+            .enumerate()
+            .map(|(i, s)| {
+                s.present().then(|| {
+                    // The middle can lie in an original bore. A material
+                    // sample on the same column carries the retained wall.
+                    let middle = (s.ends[0] + s.ends[1]) / 2;
+                    if domain.inside[self.frame.index(&domain.grid, i, middle)] {
+                        middle
+                    } else {
+                        s.ends[0]
+                    }
+                })
+            })
             .collect();
         let grid = &domain.grid;
         let w = self.frame.axes[2];

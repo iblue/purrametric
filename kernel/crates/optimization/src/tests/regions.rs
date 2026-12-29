@@ -71,6 +71,20 @@ fn stepped_beam(extrude: bool) -> (World, Study) {
 fn check_step(extrude: bool) {
     let (world, study) = stepped_beam(extrude);
     let solution = study.start(&world).unwrap().finish().unwrap();
+    // At the root the full-section bending stress is 6 F L / (b h²).
+    // Allow a quarter above that full-span estimate for the local
+    // restraint. A break across the midplane creates a larger peak.
+    let nominal = 6.0 * 1000.0 * (2.0 * END) / (WIDTH * 4.0 * TOP * TOP);
+    assert!(solution.report.best.stress < 1.25 * nominal);
+    if !extrude {
+        assert!(
+            solution
+                .report
+                .thickness
+                .as_ref()
+                .is_some_and(|t| t.vertices().count() < 3000)
+        );
+    }
     let (mut after, body) = verify(&world, &solution);
     let Region::Faces(faces, _) = &study.retain[0] else {
         unreachable!()

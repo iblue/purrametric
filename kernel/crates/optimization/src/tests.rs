@@ -44,6 +44,11 @@ fn block(world: &mut World, min: Vec3, size: Vec3) -> BodyId {
 }
 
 fn plate(world: &mut World, corners: Vec<Vec3>, depth: f64) -> BodyId {
+    let frame = Frame::new(corners[0], Vec3::Z, Vec3::X).unwrap();
+    polygon(world, corners, frame, depth)
+}
+
+fn polygon(world: &mut World, corners: Vec<Vec3>, frame: Frame, depth: f64) -> BodyId {
     let segments = (0..corners.len())
         .map(|i| {
             let (line, t1) = Line::from_to(corners[i], corners[(i + 1) % corners.len()]).unwrap();
@@ -56,7 +61,6 @@ fn plate(world: &mut World, corners: Vec<Vec3>, depth: f64) -> BodyId {
             }
         })
         .collect();
-    let frame = Frame::new(corners[0], Vec3::Z, Vec3::X).unwrap();
     prism(world, frame, &[ProfileLoop { segments, corners }], depth)
 }
 

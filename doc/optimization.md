@@ -63,6 +63,8 @@ Local equilibrium corrections act at independent fine nodes. Fixed nodes and nod
 
 For a grid of N cells, a component flood takes linear time and memory. When components separate, a priority queue visits at most N sites per component in O(N log N) time with linear reusable storage. Fields and the element operator use storage proportional to the active grid and the number of distinct element templates. The elapsed time estimate changes with redistribution speed, refinement, the linear solve and the cost of constructing the Body.
 
+In a swept section, each independent control moves material across the whole depth. During the scalar multiplier solve the previous trust radius scales each control's volume derivative. This makes an exchange at fixed allowance conserve the linearized volume after local damping. The next move uses the radius updated for the current direction. Volumetric controls use the new radius immediately to damp local reversals. In both cases the projected volume is rebalanced before equilibrium.
+
 ## Searching for an allowable mass
 
 When a response limit is present, the solver reduces the allowance towards the mass of the mandatory regions. It stops that reduction at an active mechanical limit or when the load paths leave no room for removal. A sharp design is then fitted and analysed. Its mass comes from the resulting volume. Its displacement and stress come from integrating the actual Body, including the stock and material tools.
@@ -94,9 +96,12 @@ A column through the thickness can contain several intervals of material. The fi
 | Observation | Construction |
 |---|---|
 | A gap lies entirely in stock or exclusion cuts that the final Boolean will reapply | Continue the interval through the cut. The analytic tool restores the opening. |
-| Two bands in a single interval separate at the column centre on a uniform projection | Evaluate the cubic basis there and move the two inner sheets towards half a layer of overlap. Limit the motion by the adjacent sheets. Leave exterior heights unchanged. |
+| Several short gaps occur within the support of a graded projected grid | Combine intervals by width and first moment if the continuous field and neighbouring sections admit a connection. Leave required and excluded samples intact. |
+| Two bands in a single interval separate at the column centre | Evaluate the cubic basis there and move the two inner sheets towards half a layer of overlap. Limit the motion by the adjacent sheets. Leave exterior heights unchanged. |
 | A reflected stack has a central opening and all other joints close | Try a regular periodic strip around the opening. Build the outer envelope as a positive component and orient the strip inward. |
 | A second opening is resolved, the strip lacks clearance or the resulting trim fails validation | Fit the original pairs of sheets with the joint corrections. |
+
+The projected centre on a graded grid is located by inverting the monotone cubic coordinate on each axis. A centre beyond the regular portion uses the nearest regular end common to all bands. A preserved side wall interrupted by a stock cut uses a surviving sample for its Face label. The cut is reapplied to the finished sheet.
 
 On each projected axis the strip follows the widest continuous interval of empty midplane samples at each station. Ties prefer more columns with occupied walls on both sides, then the greater starting coordinate. Each turn needs one control span, so a clear interval needs at least four cells. A connected group of sixteen missed columns has the area of a separate resolved opening. Between admissible axes the one covering more split columns wins, with the first projection axis taking an exact tie.
 

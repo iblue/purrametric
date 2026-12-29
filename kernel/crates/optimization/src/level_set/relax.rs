@@ -333,8 +333,25 @@ impl Phase {
         }
         let level = self.level(space);
         let sums = level.integrate(system, |i| free[i].then_some((derivative[i], layout.slope[i])));
-        let total: f64 = sums.iter().map(|&(_, v)| v).sum();
-        let current: f64 = sums.iter().zip(&self.coefficients).map(|((_, v), x)| v * x).sum();
+        // In a section a single coefficient moves the whole column. Hold
+        // its radius fixed for the multiplier solve so the damped move
+        // lies in the tangent plane of the requested volume. A volume
+        // lattice damps reversals immediately after the multiplier solve.
+        let section = level.axes[2].knots.is_none();
+        let weight = |i: usize, volume: f64| {
+            if section {
+                volume * self.motion(i).radius
+            } else {
+                volume
+            }
+        };
+        let total: f64 = sums.iter().enumerate().map(|(i, &(_, v))| weight(i, v)).sum();
+        let current: f64 = sums
+            .iter()
+            .zip(&self.coefficients)
+            .enumerate()
+            .map(|(i, ((_, v), x))| weight(i, *v) * x)
+            .sum();
         let budget = if positive(free_mass) {
             current + volume * ((target - layout.mass) / free_mass)
         } else {
@@ -345,7 +362,8 @@ impl Phase {
             .coefficients
             .iter()
             .zip(sums)
-            .map(|(&x, (d, v))| Update {
+            .enumerate()
+            .map(|(i, (&x, (d, v)))| Update {
                 lower: larger_exact(x - limit, 0.0, "lower step bound"),
                 upper: smaller_exact(x + limit, 1.0, "upper step bound"),
                 rate: if positive(v) && positive(d) {
@@ -353,7 +371,7 @@ impl Phase {
                 } else {
                     0.0
                 },
-                volume: v,
+                volume: weight(i, v),
             })
             .collect();
         let step = Self::multiplier(&changes, budget, total);
@@ -365,11 +383,11 @@ impl Phase {
             .zip(&self.coefficients)
             .enumerate()
             .map(|(i, (c, &x))| {
-                let trial = c.at(step);
-                {
-                    let motion = self.moves.get(i).copied().unwrap_or(Motion::FIRST).next(trial - x);
-                    (x + (trial - x) * 0.5 * motion.radius, motion)
-                }
+                let delta = c.at(step) - x;
+                let motion = self.motion(i);
+                let next = motion.next(delta);
+                let radius = if section { motion.radius } else { next.radius };
+                (x + delta * 0.5 * radius, next)
             })
             .unzip();
         Self {
@@ -379,6 +397,10 @@ impl Phase {
             sharpness: self.sharpness,
             allowance: target,
         }
+    }
+
+    fn motion(&self, i: usize) -> Motion {
+        self.moves.get(i).copied().unwrap_or(Motion::FIRST)
     }
 
     /// Transfer the current field to the nested control lattice once

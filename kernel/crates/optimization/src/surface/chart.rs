@@ -289,7 +289,12 @@ impl Chart {
                 } else {
                     cost += STRIPS;
                     let first = domain.protected.get(&(frame.index(grid, id, lo), side));
-                    if (lo + 1..hi).any(|z| domain.protected.get(&(frame.index(grid, id, z), side)) != first) {
+                    // A paired fit spans stock cuts. A gap removed by
+                    // the final Boolean contributes no wall to match.
+                    if (lo + 1..hi).any(|z| {
+                        let i = frame.index(grid, id, z);
+                        (!paired || domain.inside[i]) && domain.protected.get(&(i, side)) != first
+                    }) {
                         return None;
                     }
                     if first.is_some() {
