@@ -6,7 +6,7 @@ The [Optimize Topology feature](features.md) keeps the source solid and creates 
 
 Choose the source Body, material parameters and resolution. A printed orthotropic material uses the build direction for Z and a print path for X. Its elastic constants belong to these material axes. The build direction in a manufacturing constraint is a separate choice. The sample values in the material selector need to be replaced with measurements for the material and process.
 
-Required and excluded regions can each use several Bodies or an offset from selected Faces. A Face offset measures distance from the trimmed region, including its rim. Only the part inside the source participates. A required site cannot also be excluded. Fixed supports and loads use Faces on the source. Normal force requires a plane. Pressure acts inward along the surface normal for a positive value. A torque distributes a couple about the loaded centroid with zero resultant force. The direction of a circle uses its axis.
+Required and excluded regions can each use several Bodies or an offset from selected Faces. The search measures the offset from the trimmed Face, including its rim. The finished Body uses the thickened Face, with round joins where selected Faces share a concave Edge. Only the part inside the source participates. A required site cannot also be excluded. Fixed supports and loads use Faces on the source. Normal force requires a plane. Pressure acts inward along the surface normal for a positive value. A torque distributes a couple about the loaded centroid with zero resultant force. The direction of a circle uses its axis.
 
 The most restrictive limit of each kind applies. A mass percentage refers to the source solid. A stress percentage refers to the specified tensile strength. Displacement is a magnitude. Display units are stored with the input. The structural kernel uses mm, N, MPa and kg. The intermediate values refer to the current equilibrium. Only the final values refer to the accepted manufactured shape.
 
@@ -110,5 +110,15 @@ The tip curves and the distance between walls are fitted with a bending penalty 
 The fit takes linear work and storage in the projected samples and sheet controls, followed by ordered insertion of the cage Edges, subdivision and solid operations. Smoothing changes the local material distribution. The final mass and equilibrium checks use the trimmed Body.
 
 ### Checking the finished Body
+
+An initial result, a saved equilibrium and an edited cage use the same contact checks on the finished Body. A cell near the end of a retained Face can lie inside the search distance and outside the thickened Face. Such a cell may be empty after trimming. The check follows the samples that transferred loads and fixed supports from the selected Faces.
+
+Every node with a nonzero applied load must belong to at least one element with material. Each boundary sample then needs both material and a connection to the displacement field.
+
+| Material near the sampled element side | Contact check |
+|---|---|
+| The outermost layer of integration samples contains material | The element supports the contact at the analysis resolution. |
+| That layer is empty and no node of the side belongs to an occupied element | Reject the disconnected contact. |
+| That layer is empty but a node of the side belongs to an occupied element | Check the original projection onto the source Face. It must lie on or inside the finished Body. A curved seat can pass through an adjacent element. |
 
 The measured volume of the reconstructed Body determines its mass. Excess mass triggers a correction and a new measurement. The final equilibrium integrates the occupied portion of each element against the finished boundary. The stress and displacement displays use that solution. These are linear elastic estimates. Peak stress can be sensitive to load idealization, fixture corners, sampling and the resolution of thin members. A single equivalent stress and tensile strength do not predict every failure mode of an anisotropic print. Check engineering decisions independently.
