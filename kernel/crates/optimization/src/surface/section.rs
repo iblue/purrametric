@@ -18,6 +18,10 @@ const CROSSING_MARGIN: f64 = 0.25;
 /// Moving one quarter of the shortest altitude leaves half the separation
 /// between opposing collar rows of the two incident caps.
 const COLLAR_INSET: f64 = 0.25;
+/// The limit check reports its first folded patch. Allow an initial check
+/// and one local correction per triangle corner before using the continuous
+/// collar, keeping the work bounded independently of the size of the rim.
+const LOCAL_CAP_TRIALS: usize = 1 + 3;
 
 /// A side of the material in the section, oriented with the interior to
 /// the left. The observed crossing is between the two sample centres.
@@ -213,6 +217,11 @@ struct Profile {
 }
 
 impl Profile {
+    /// Triangulate the oriented loops and fit each end independently of
+    /// the material cells. The cap topology can change, while every wall
+    /// keeps its two cubic crease polygons and source Face identity.
+    ///
+    /// Each trial uses linear storage in the rim and cap sizes.
     fn build(self, domain: &Domain, projection: Projection) -> Option<Boundary> {
         let grid = &domain.grid;
         let loops: Vec<_> = self
@@ -226,10 +235,12 @@ impl Profile {
             return None;
         }
         let mut widths = vec![f64::INFINITY; n];
+        let mut incident = vec![0usize; n];
         for t in triangles.triangles().filter(|&t| triangles.contains(t)) {
             let ids = triangles.corners(t);
             for j in 0..3 {
                 let v = ids[j] as usize;
+                incident[v] += 1;
                 let here = triangles.point(ids[j]);
                 let d = here.dist_to_segment(triangles.point(ids[(j + 1) % 3]), triangles.point(ids[(j + 2) % 3]));
                 widths[v] = smaller_exact(widths[v], d, "nearest opposite side in the fan");
@@ -246,34 +257,129 @@ impl Profile {
                 inner.push(p.point + normal * distance);
             }
         }
-        let mut positions = Vec::with_capacity(4 * n);
-        let mut locked = vec![false; 4 * n];
+        let mut selected = vec![false; n];
+        // The extrusion ends at these planes. A separate trimming sheet
+        // needs a regular strip along the entire intersection profile.
+        if grid.extrude {
+            for (chain, indices) in self.loops.iter().zip(triangles.input_vertices()) {
+                for (i, &id) in indices.iter().enumerate() {
+                    let before = (i + chain.len() - 1) % chain.len();
+                    // A single cap triangle between two sharp edges makes
+                    // an automatic corner. Preserve the cubic crease through
+                    // such an ear unless the walls already meet in a corner.
+                    selected[id as usize] = incident[id as usize] == 1 && chain[i].patch == chain[before].patch;
+                }
+            }
+            for _ in 0..LOCAL_CAP_TRIALS {
+                let Some(cap) = self.mesh(grid, projection, &triangles, &inner, &selected) else {
+                    break;
+                };
+                let result = cap
+                    .cage
+                    .compact_layout()
+                    .and_then(|layout| layout.surface(&cap.cage.positions()));
+                match result {
+                    Ok(_) => return Some(cap),
+                    Err(pm_subd::SubdError::Fold { faces }) => {
+                        // Each row starts with n vertices in rim order.
+                        // A narrow triangle can fold as the sharp rim
+                        // approaches its limit. Mark its unreinforced
+                        // corners on both caps in the same pass.
+                        let vertices = faces
+                            .into_iter()
+                            .flat_map(|id| cap.cage.face(id).corners().iter().copied())
+                            .collect::<std::collections::BTreeSet<_>>();
+                        let row = cap.original.len() / 2;
+                        let mut changed = false;
+                        for (i, (id, _)) in cap.original.iter().enumerate() {
+                            let j = i % row;
+                            if j < n && !selected[j] && vertices.contains(id) {
+                                selected[j] = true;
+                                changed = true;
+                            }
+                        }
+                        if !changed {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        // A high-valence fan or a fold at a strip endpoint requires a
+        // continuous row around each rim. The caller checks this limit.
+        selected.fill(true);
+        self.mesh(grid, projection, &triangles, &inner, &selected)
+    }
+
+    /// The two caps use identical triangulations. An inset control is
+    /// shared by its adjacent triangles and both incident rim strips.
+    fn mesh(
+        &self,
+        grid: &Grid,
+        projection: Projection,
+        triangles: &Triangulation,
+        inner: &[Vec2],
+        selected: &[bool],
+    ) -> Option<Boundary> {
+        let n = selected.len();
+        let mut count = n;
+        let map = selected
+            .iter()
+            .enumerate()
+            .map(|(i, &inset)| {
+                if inset {
+                    count += 1;
+                    count - 1
+                } else {
+                    i
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut positions = Vec::with_capacity(2 * count);
+        let mut locked = vec![false; 2 * count];
         let axis = projection.axes[2];
         let ends = [grid.at(axis, 0), grid.at(axis, grid.n[axis])];
         for (layer, z) in ends.into_iter().enumerate() {
+            let place = |p| grid.frame.global(projection.lift(p, z));
             for (i, p) in self.loops.iter().flatten().enumerate() {
-                positions.push(grid.frame.global(projection.lift(p.point, z)));
-                locked[layer * n + i] = p.fixed;
+                positions.push(place(p.point));
+                locked[layer * count + i] = p.fixed;
             }
-        }
-        for z in ends {
-            positions.extend(inner.iter().map(|&p| grid.frame.global(projection.lift(p, z))));
+            positions.extend(
+                inner
+                    .iter()
+                    .zip(selected)
+                    .filter(|(_, inset)| **inset)
+                    .map(|(&p, _)| place(p)),
+            );
         }
         let mut net = Net::default();
         for (chain, indices) in self.loops.iter().zip(triangles.input_vertices()) {
             for (i, p) in chain.iter().enumerate() {
                 let a = indices[i] as usize;
                 let b = indices[(i + 1) % indices.len()] as usize;
-                net.add(vec![b, a, a + 2 * n, b + 2 * n], Patch::Cap, None).ok()?;
-                net.add(vec![a + n, b + n, b + 3 * n, a + 3 * n], Patch::Cap, None)
-                    .ok()?;
-                net.add(vec![a, b, b + n, a + n], p.patch, p.source).ok()?;
+                if selected[a] || selected[b] {
+                    // Only one inset at the end of a strip gives a triangle.
+                    let strip = |u: usize, v: usize, offset: usize| {
+                        let mut corners = vec![u + offset, v + offset];
+                        for k in [v, u] {
+                            if selected[k] {
+                                corners.push(map[k] + offset);
+                            }
+                        }
+                        corners
+                    };
+                    net.add(strip(b, a, 0), Patch::Cap, None).ok()?;
+                    net.add(strip(a, b, count), Patch::Cap, None).ok()?;
+                }
+                net.add(vec![a, b, b + count, a + count], p.patch, p.source).ok()?;
             }
         }
         for triangle in triangles.triangles().filter(|&t| triangles.contains(t)) {
-            let [a, b, c] = triangles.corners(triangle).map(|v| v as usize + 2 * n);
+            let [a, b, c] = triangles.corners(triangle).map(|v| map[v as usize]);
             net.add(vec![c, b, a], Patch::Cap, None).ok()?;
-            net.add(vec![a + n, b + n, c + n], Patch::Cap, None).ok()?;
+            net.add(vec![a + count, b + count, c + count], Patch::Cap, None).ok()?;
         }
         net.finish(grid, positions.clone(), positions, &locked, false).ok()
     }
@@ -312,3 +418,6 @@ impl Projection {
         Profile { loops }.build(domain, *self)
     }
 }
+
+#[cfg(test)]
+mod tests;
