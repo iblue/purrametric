@@ -31,6 +31,7 @@ struct Fit<'a> {
 mod columns;
 mod fold;
 mod joints;
+mod lattice;
 use columns::Columns;
 use joints::Layer;
 
@@ -81,6 +82,16 @@ struct Row {
 }
 
 impl Row {
+    /// Nearest column boundary when `spans` equal intervals cover `count`
+    /// columns. A tie goes to the higher boundary.
+    ///
+    /// # Preconditions
+    /// The column count fits in 32 bits and `k <= spans <= count`, with
+    /// at least one span. The product can exceed a 32-bit index.
+    fn boundary(count: usize, spans: usize, k: usize) -> usize {
+        ((k as u64 * count as u64 + (spans / 2) as u64) / spans as u64) as usize
+    }
+
     /// Distribute controls according to the transverse sampling density, with
     /// a linear extension through either end. Average the nearest pair of
     /// columns at an interior control. At either end use only the last column.
@@ -99,8 +110,7 @@ impl Row {
             });
         }
         for k in 0..=spans {
-            // The product of two valid axis lengths can exceed a 32-bit index.
-            let at = ((k as u64 * count as u64 + (spans / 2) as u64) / spans as u64) as usize;
+            let at = Self::boundary(count, spans, k);
             rows.push(Self {
                 coord: if grid.uniform_axis(axis) {
                     part_bound(lo, hi, spans, k)
@@ -139,16 +149,18 @@ impl Stack {
         (width.checked_mul(height)? - 1).checked_mul(2)
     }
 
-    /// Each padded layer is a closed rectangular net. Account for all six
-    /// sides before allocating the tool. A native cage preview splits each
-    /// control quad into four quads of two triangles each.
+    /// Multiple bands need their common lattice through joint projection.
+    /// Account for all six sides of each slab before allocating the stack.
+    /// A single band can drop rows before the preview budget is applied.
     fn new(chart: &Chart, bands: usize, compact: bool) -> Option<Self> {
         let [nx, ny, _] = chart.frame.count;
-        let mut budget = Self::CAPACITY;
-        for i in 1..=bands {
-            let u = nx.div_ceil(STRIDE) + 2 * i;
-            let v = ny.div_ceil(STRIDE) + 2 * i;
-            budget = budget.checked_sub(Self::quads(u + 1, v + 1)?)?;
+        if bands > 1 {
+            let mut budget = Self::CAPACITY;
+            for i in 1..=bands {
+                let u = nx.div_ceil(STRIDE) + 2 * i;
+                let v = ny.div_ceil(STRIDE) + 2 * i;
+                budget = budget.checked_sub(Self::quads(u + 1, v + 1)?)?;
+            }
         }
         Some(Self {
             layers: vec![vec![[0.0; 2]; chart.spans.len()]; bands],
@@ -302,14 +314,20 @@ impl Chart {
                 target: Stack::band([0.0, depth as f64], j, columns.bands, depth, stack.reach),
                 outer: [j == 0, j + 1 == columns.bands],
             });
-            layers.push(self.layer(
-                domain,
-                &self.extended(h, extension),
-                j + 1,
-                extension,
-                &mut positions,
-                &mut net,
-            )?);
+            let layer = self.layer(domain, &self.extended(h, extension), j + 1, extension, &mut positions)?;
+            if columns.bands == 1
+                && domain.grid.uniform()
+                && let Some((sparse, controls)) = layer.reduced(&positions)
+            {
+                let mut walls = Net::default();
+                if sparse.attach(&mut walls).is_some()
+                    && let Some(result) = self.clip(fit, controls, walls, false)
+                {
+                    return Some(result);
+                }
+            }
+            layer.attach(&mut net)?;
+            layers.push(layer);
         }
         let grid = &domain.grid;
         if layers.len() > 1 {
@@ -427,7 +445,6 @@ impl Chart {
         padding: usize,
         extension: Option<Extension>,
         positions: &mut Vec<Vec3>,
-        net: &mut Net,
     ) -> Option<Layer> {
         let grid = &domain.grid;
         let f = self.frame;
@@ -436,10 +453,12 @@ impl Chart {
         let x = self.rows(grid, u, padding);
         let y = self.rows(grid, v, padding);
         let width = x.len();
-        if self.refine && Stack::quads(width, y.len())? > Stack::CAPACITY {
+        // The temporary lattice can grow on both axes at steep steps.
+        // Bound its sample pairs by the allocation for a full design grid.
+        let count = y.len().checked_mul(width)?;
+        if count > crate::grid::MAX_CELLS {
             return None;
         }
-        let count = y.len() * width;
         let offset = positions.len();
         positions.resize(offset + 2 * count, Vec3::ZERO);
         let sample = |i: usize, j: usize| self.sample(heights, x[i], y[j]);
@@ -490,20 +509,6 @@ impl Chart {
                 }
                 for (k, z) in z.into_iter().enumerate() {
                     positions[p + k * count] = Vec3::new(col.coord, row.coord, z);
-                }
-                if i + 1 == width || j + 1 == y.len() {
-                    continue;
-                }
-                let ids = [p, p + 1, p + width, p + width + 1];
-                for (s, yes) in [i == 0, i + 2 == width, j == 0, j + 2 == y.len(), true, true]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if !yes {
-                        continue;
-                    }
-                    let corners = SIDES[s].map(|v| ids[v % 4] + count * (v / 4));
-                    net.add(corners.to_vec(), Patch::Wall(s), None).ok()?;
                 }
             }
         }

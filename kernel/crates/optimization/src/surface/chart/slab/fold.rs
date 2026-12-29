@@ -384,7 +384,8 @@ impl Chart {
                 envelope[i] = Stack::band(ends, 0, 1, self.frame.count[2], JOINT_LAP);
             }
         }
-        self.layer(domain, &self.extended(envelope, None), 1, None, &mut out, &mut net)?;
+        self.layer(domain, &self.extended(envelope, None), 1, None, &mut out)?
+            .attach(&mut net)?;
         strip.remesh(self, domain, layers, positions, &mut out, &mut net)?;
         Some((out, net))
     }
