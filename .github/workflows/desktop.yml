@@ -74,6 +74,9 @@ jobs:
         # Each runner builds its own system's targets; Linux x86_64 could cross-compile the Windows ones as well, which
         # the Windows runner builds with the MSI.
         run: tools/package.sh --out dist/desktop ${{ matrix.targets }}
+        env:
+          # The runners have 16 GB, and nothing else runs on them.
+          BUILD_MEMORY_LIMIT: 13G
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.name }}
