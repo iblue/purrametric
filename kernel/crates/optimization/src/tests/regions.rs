@@ -397,6 +397,58 @@ fn two_loaded_bores_preserve_the_seats_at_low_mass_and_higher_resolution() {
 }
 
 #[test]
+fn the_exact_seat_can_lie_behind_the_last_layer_of_samples() {
+    // At a one millimetre pitch, the recessed seat is represented on
+    // the same boundary sides as the plateau, a quarter cell higher.
+    let (mut world, mut study) = bar();
+    let recess = block(&mut world, Vec3::new(5., -2., 1.75), Vec3::new(7., 4., 0.25));
+    let body = world.boolean(study.source, &[recess], BoolOp::Subtract).unwrap().bodies[0];
+    study.source = body;
+    study.fixed = vec![planar(&world, body, -Vec3::X)];
+    let seat = with_area(&world, body, 7. * 4.);
+    study.loads = vec![(vec![seat], Action::Pressure(1.))];
+    let domain = Domain::new(&world, &study).unwrap();
+    assert_eq!(domain.grid.n, [12, 4, 4]);
+    let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+    let (cut, material) = system.clipped(&domain, world.body(body)).unwrap();
+    assert!(material.iter().all(|&m| m));
+    assert!((cut.volume(domain.grid.index([8, 2, 3])) - 0.75).abs() < 1e-8);
+}
+
+#[test]
+fn the_edited_body_keeps_a_ledge_without_filling_the_search_cells_beyond_its_rim() {
+    let (mut world, mut study) = bar();
+    study.fixed = vec![planar(&world, study.source, -Vec3::Z)];
+    let base = study.start(&world).unwrap().finish().unwrap();
+
+    // Give the stock a step at x=5. The selected ledge at z=2
+    // thickens down into the bar. Its one millimetre search band
+    // also includes the row above the bar beside the riser.
+    let stock = world.copy_body(study.source);
+    let step = block(&mut world, Vec3::new(0., -2., 2.), Vec3::new(5., 4., 2.));
+    let union = world.boolean(stock, &[step], BoolOp::Unite).unwrap();
+    world.merge_faces_along(&union.edges);
+    let body = union.bodies[0];
+    study.source = body;
+    study.fixed = vec![planar(&world, body, -Vec3::Z)];
+    study.loads[0].0 = vec![with_area(&world, body, 4. * 4.)];
+    study.retain = vec![Region::Faces(vec![with_area(&world, body, 7. * 4.)], 1.)];
+    let domain = Domain::new(&world, &study).unwrap();
+    assert!(
+        domain
+            .required
+            .iter()
+            .zip(&domain.centers)
+            .any(|(&need, p)| need && p.z > 2.)
+    );
+
+    let edited = study.evaluate_cages(&world, base.report.cage, None).unwrap();
+    assert_eq!(edited.report.mass, base.report.mass);
+    assert_eq!(edited.report.best.cells, base.report.best.cells);
+    assert!((edited.report.best.compliance - base.report.best.compliance).abs() < 1e-8);
+}
+
+#[test]
 fn an_edited_profile_crossing_the_outer_plane_is_clipped_to_the_solid() {
     use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement};
     let (world, mut study) = drilled_mount(2, 0.6);
@@ -455,6 +507,17 @@ fn the_cross_drilled_mount_keeps_analytic_bores_and_an_editable_profile_at_low_m
     assert!(result.prepared.body(result.body).faces().count() < 100);
     let restored = study.restore(&world, &result.report.checkpoint).unwrap();
     assert_eq!(restored.report.best, result.report.best);
+    let reopened = study
+        .evaluate_cages(&world, result.report.cage, result.report.thickness)
+        .unwrap();
+    assert_eq!(
+        reopened.report.best,
+        Progress {
+            iteration: 1,
+            total: 1,
+            ..result.report.best
+        }
+    );
 }
 
 #[test]

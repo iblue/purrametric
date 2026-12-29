@@ -386,15 +386,7 @@ impl Study {
         let solid = Solid::measure(&domain, prepared, body, cage, thickness)?;
         let (system, material) =
             Structure::new(&domain, self.material.law()?)?.clipped(&domain, solid.prepared.body(solid.body))?;
-        if domain
-            .required
-            .iter()
-            .zip(&material)
-            .any(|(&need, &present)| need && !present)
-        {
-            return Err(Failure::Disconnected);
-        }
-        let response = system.solve(&material)?;
+        let response = system.solve_checked(&material, |r| bounds.borderline(r))?;
         let progress = Progress::measured(&response, solid.mass, &material, domain.mass, 1, 1);
         let mut result = solid.solution(&domain, bounds.mass, &system, &material, &response, progress);
         result.report.history.push(progress);

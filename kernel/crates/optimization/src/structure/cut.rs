@@ -7,6 +7,7 @@
 use std::{array, collections::BTreeMap, f64::consts::TAU};
 
 use pm_analysis::{BodyMesh, MeshQuality};
+use pm_face_algorithms::{Containment3, FaceAlgorithmsBodyRef, FaceIndex};
 use pm_geometric_algorithms::TriangleMesh;
 use pm_numerics::{
     Box3, BoxTree, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_with_tolerance, equal_exact, smaller_exact,
@@ -16,7 +17,7 @@ use pm_topology::BodyRef;
 
 use super::{Brick, Domain, Failure, Grid, Structure};
 use crate::element::Cartesian;
-use crate::grid::SAMPLES;
+use crate::grid::{SAMPLES, SIDES};
 
 /// Keep the chord error below one quarter of a sample spacing. On
 /// curved tools also sample a full circle with at least 64 chords.
@@ -37,6 +38,20 @@ struct Fill([u64; SAMPLES]);
 
 impl Fill {
     const SOLID: Self = Self([u64::MAX; SAMPLES]);
+
+    /// Whether a material sample reaches the layer facing this cell side.
+    /// The low and high columns contain one bit from each transverse row.
+    fn touches(&self, side: usize) -> bool {
+        const ROW: u64 = (1 << SAMPLES) - 1;
+        const COLUMN: u64 = u64::MAX / ROW;
+        let layer = (side % 2) * (SAMPLES - 1);
+        let mask = match side / 2 {
+            0 => COLUMN << layer,
+            1 => ROW << (SAMPLES * layer),
+            _ => return self.0[layer] != 0,
+        };
+        self.0.iter().any(|slice| slice & mask != 0)
+    }
 
     /// Compress adjacent samples to disjoint axis-aligned subdomains.
     /// Each box receives a complete positive Gauss rule. No partial
@@ -240,10 +255,11 @@ impl Scan {
 }
 
 impl Structure {
-    /// Every nonzero load row needs at least one incident brick with
-    /// positive material volume. This also covers a partial brick where
-    /// the material occupies only a fraction of the basis support.
-    fn check_load_support(&self, filled: &[Fill]) -> Result<(), Failure> {
+    /// Every nonzero load row needs material in the support of its basis
+    /// function. Every transferred load and fixture also needs its source
+    /// contact. Where a cut misses the sampled side, the projected contact
+    /// may survive across a cell boundary on the exact trimmed Body.
+    fn check_contacts(&self, domain: &Domain, body: BodyRef<'_>, filled: &[Fill]) -> Result<(), Failure> {
         let mut supported = vec![false; self.load.len() / 3];
         for (cell, fill) in self.cells.iter().zip(filled) {
             if *fill != Fill::default() {
@@ -253,7 +269,7 @@ impl Structure {
             }
         }
         let loads = self.load.as_chunks::<3>().0;
-        if supported.into_iter().zip(loads).any(|(present, load)| {
+        if supported.iter().zip(loads).any(|(&present, load)| {
             !present
                 && !equal_exact(
                     load,
@@ -262,6 +278,20 @@ impl Structure {
                 )
         }) {
             return Err(Failure::Disconnected);
+        }
+        let mut index = None;
+        for contact in &domain.contacts {
+            if filled[contact.cell].touches(contact.side) {
+                continue;
+            }
+            let corners = self.cells[contact.cell].nodes;
+            if !SIDES[contact.side].iter().any(|&corner| supported[corners[corner]]) {
+                return Err(Failure::Disconnected);
+            }
+            let index = index.get_or_insert_with(|| FaceIndex::new(body));
+            if matches!(body.classify(contact.point, Some(index)), Containment3::Outside) {
+                return Err(Failure::Disconnected);
+            }
         }
         Ok(())
     }
@@ -273,7 +303,7 @@ impl Structure {
     /// The domain supplied the original grid and force vector.
     ///
     /// # Errors
-    /// Returns `Failure::Disconnected` if clipping leaves a loaded node
+    /// Returns `Failure::Disconnected` for a lost attachment or a loaded node
     /// without material, or the tessellation or integration error if the
     /// trimmed Body cannot be sampled.
     pub(crate) fn clipped(&self, domain: &Domain, body: BodyRef<'_>) -> Result<(Self, Vec<bool>), Failure> {
@@ -293,7 +323,7 @@ impl Structure {
         };
         let filled = scan.sample(grid)?;
         drop(scan);
-        self.check_load_support(&filled)?;
+        self.check_contacts(domain, body, &filled)?;
         let mut system = self.clone();
         let mut templates = BTreeMap::new();
         let mut boxes = Vec::new();
@@ -334,6 +364,38 @@ mod tests {
     use super::*;
     use crate::{Resolution, grid::BOUNDARY_BUDGET};
     use pm_numerics::part_bound;
+
+    #[test]
+    fn every_subcell_touches_only_its_incident_sides() {
+        for z in 0..SAMPLES {
+            for y in 0..SAMPLES {
+                for x in 0..SAMPLES {
+                    let mut fill = Fill::default();
+                    fill.0[z] = 1u64 << (x + y * SAMPLES);
+                    for (axis, coordinate) in [x, y, z].into_iter().enumerate() {
+                        assert_eq!(fill.touches(2 * axis), coordinate == 0);
+                        assert_eq!(fill.touches(2 * axis + 1), coordinate == SAMPLES - 1);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_at_either_end_loses_contact_even_when_every_brick_has_material() {
+        for end in [-1., 1.] {
+            let (mut world, study) = crate::tests::bar();
+            let domain = Domain::new(&world, &study).unwrap();
+            let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+            let step = domain.grid.at(0, 1) - domain.grid.at(0, 0);
+            let half = pm_numerics::Transform::from_translation(Vec3::X * (end * 0.5 * step));
+            world.transform_body(study.source, &half).unwrap();
+            assert!(matches!(
+                system.clipped(&domain, world.body(study.source)),
+                Err(Failure::Disconnected)
+            ));
+        }
+    }
 
     #[test]
     fn clipped_material_must_still_support_every_loaded_node() {

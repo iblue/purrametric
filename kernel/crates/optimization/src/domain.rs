@@ -26,6 +26,7 @@ struct Patch {
     nodes: [usize; 4],
     normal: Vec3,
     area: f64,
+    at: FacePlace,
 }
 
 impl Patch {
@@ -110,11 +111,21 @@ impl<'w> Solid<'w> {
                     nodes: ids,
                     normal,
                     area,
+                    at: place.at,
                 });
             }
         }
         result
     }
+}
+
+/// One side used to transfer a load or restraint, and its projection onto
+/// the selected source Face. A sloping or curved Face can cross another cell.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Contact {
+    pub(crate) cell: usize,
+    pub(crate) side: usize,
+    pub(crate) point: Vec3,
 }
 
 /// Fixed geometry and loads for one solve. All cell and node vectors use the numbering of `grid`.
@@ -126,7 +137,10 @@ pub(crate) struct Domain {
     pub(crate) nodes: Vec<Vec3>,
     pub(crate) inside: Vec<bool>,
     pub(crate) excluded: Vec<bool>,
+    /// Conservative search mask, including offsets and any symmetry images.
     pub(crate) required: Vec<bool>,
+    /// Original boundary samples carrying a prescribed force or displacement.
+    pub(crate) contacts: Vec<Contact>,
     pub(crate) fixed: Vec<bool>,
     pub(crate) forces: Vec<Vec3>,
     /// Original Faces at the sampled sides, including the corresponding images.
@@ -322,6 +336,7 @@ impl Domain {
             interfaces: BTreeMap::new(),
             protected: BTreeMap::new(),
             required: Vec::new(),
+            contacts: Vec::new(),
             grid,
             nodes,
             centers,
@@ -332,24 +347,27 @@ impl Domain {
         };
         data.required = study.mask(world, &data, &boundary, &study.retain, true)?;
         let exclude = study.mask(world, &data, &boundary, &study.exclude, false)?;
-        let mut kept = BTreeSet::new();
+        let contacts: BTreeSet<_> = study
+            .fixed
+            .iter()
+            .chain(study.loads.iter().flat_map(|(faces, _)| faces))
+            .copied()
+            .collect();
+        let mut kept = contacts.clone();
         for region in &study.retain {
             if let Region::Faces(faces, _) = region {
                 kept.extend(faces.iter().copied());
             }
         }
         for face in &study.fixed {
-            kept.insert(*face);
             for patch in boundary.get(face).ok_or(Failure::Resolution)? {
                 for node in patch.nodes {
                     data.fixed[node] = true;
                 }
             }
         }
-        for (faces, _) in &study.loads {
-            kept.extend(faces.iter().copied());
-        }
         for id in kept {
+            let contact = contacts.contains(&id);
             let patches = boundary.get_mut(&id).ok_or(Failure::Resolution)?;
             let sampled: f64 = patches.iter().map(|p| p.area).sum();
             let scale = world.face(id).area().map_err(|_| Failure::Resolution)? / sampled;
@@ -359,7 +377,19 @@ impl Domain {
             for patch in patches {
                 patch.area *= scale;
                 data.required[patch.cell] = true;
-                if patch.aligned(&data, world.face(id)) {
+                let face = world.face(id);
+                if contact {
+                    let point = match patch.at {
+                        FacePlace::Inside(uv) => face.point(uv),
+                        FacePlace::Boundary(lane, t) => face.lane_at(lane).edge().point(t),
+                    };
+                    data.contacts.push(Contact {
+                        cell: patch.cell,
+                        side: patch.side,
+                        point,
+                    });
+                }
+                if patch.aligned(&data, face) {
                     data.interfaces.insert((patch.cell, patch.side), id);
                 }
             }
