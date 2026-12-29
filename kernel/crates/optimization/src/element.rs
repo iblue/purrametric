@@ -8,7 +8,7 @@ mod cartesian;
 pub(crate) use cartesian::Cartesian;
 
 use pm_geometry::Frame;
-use pm_numerics::{Box3, Comparison, Mat3, SINGULAR_PIVOT, Vec3, classify, larger_exact, sqrt};
+use pm_numerics::{Box3, Comparison, Mat3, SINGULAR_PIVOT, Vec3, classify, larger_exact, largest_exact, sqrt};
 
 use crate::{Elasticity, Failure, Material, positive};
 
@@ -249,14 +249,20 @@ impl Stiffness {
 /// the constant gradient transform lets the boxes encode the points.
 #[derive(Clone, Debug)]
 enum Quadrature {
-    Samples(Arc<[Point]>),
-    Affine { map: cartesian::Map, parts: Arc<[Box3]> },
+    Samples {
+        points: Arc<[Point]>,
+        parts: Option<Arc<[Box3]>>,
+    },
+    Affine {
+        map: cartesian::Map,
+        parts: Arc<[Box3]>,
+    },
 }
 
 impl Quadrature {
     fn visit(&self, mut visit: impl FnMut(&Point)) {
         match self {
-            Self::Samples(points) => points.iter().for_each(visit),
+            Self::Samples { points, .. } => points.iter().for_each(visit),
             Self::Affine { map, parts } => {
                 for part in parts.iter() {
                     for index in 0..POINTS {
@@ -281,13 +287,19 @@ pub(crate) struct Brick {
 impl Brick {
     /// Integrates Bᵀ C B at all Gauss points. Component pairs use the same sum in both triangles.
     pub(crate) fn new(positions: [Vec3; CORNERS], law: Law) -> Result<Self, Failure> {
-        let corner = Vec3::new(1.0, 1.0, 1.0);
-        Self::integrated(positions, law, &[Box3::new(-corner, corner)])
+        Self::sampled(positions, law, None)
     }
 
     /// Integrate over disjoint boxes in the natural cube [-1,1]³.
     /// The shape functions still belong to the eight parent nodes.
     pub(crate) fn integrated(positions: [Vec3; CORNERS], law: Law, parts: &[Box3]) -> Result<Self, Failure> {
+        Self::sampled(positions, law, Some(Arc::from(parts)))
+    }
+
+    fn sampled(positions: [Vec3; CORNERS], law: Law, cuts: Option<Arc<[Box3]>>) -> Result<Self, Failure> {
+        let corner = Vec3::new(1.0, 1.0, 1.0);
+        let full = [Box3::new(-corner, corner)];
+        let parts = cuts.as_deref().unwrap_or(&full);
         let mut points = Vec::with_capacity(POINTS * parts.len());
         let mut stiffness = Stiffness([[0.0; DOFS]; DOFS]);
         let directions = law.directions();
@@ -300,7 +312,14 @@ impl Brick {
                 stiffness.add_point(&point, law, directions);
             }
         }
-        Self::from_quadrature(Quadrature::Samples(points.into()), stiffness, volume)
+        Self::from_quadrature(
+            Quadrature::Samples {
+                points: points.into(),
+                parts: cuts,
+            },
+            stiffness,
+            volume,
+        )
     }
 
     fn from_quadrature(points: Quadrature, stiffness: Stiffness, volume: f64) -> Result<Self, Failure> {
@@ -328,6 +347,37 @@ impl Brick {
         })
     }
 
+    /// Material boxes in the natural cube. A full element has no cut list.
+    pub(crate) fn cuts(&self) -> Option<&Arc<[Box3]>> {
+        match &self.points {
+            Quadrature::Samples { parts, .. } => parts.as_ref(),
+            Quadrature::Affine { parts, .. } => Some(parts),
+        }
+    }
+
+    /// Convert a natural coordinate on [-1,1]³ to unit interpolation fractions.
+    pub(crate) fn fractions(p: Vec3) -> Vec3 {
+        (p + Vec3::new(1.0, 1.0, 1.0)) * 0.5
+    }
+
+    /// Each point inside a material box is a convex combination of the
+    /// eight corner motions, so a maximum of its norm occurs at a corner.
+    /// Parent nodes in empty space have no independent physical motion.
+    pub(crate) fn peak(&self, motion: [Vec3; CORNERS]) -> f64 {
+        let Some(parts) = self.cuts() else {
+            return largest_exact(motion.into_iter().map(Vec3::length), 0.0, "largest corner motion");
+        };
+        let lengths = parts.iter().flat_map(Box3::corners).map(|p| {
+            let weights = Self::weights(Self::fractions(p));
+            motion
+                .iter()
+                .zip(weights)
+                .fold(Vec3::ZERO, |v, (&u, w)| v + u * w)
+                .length()
+        });
+        largest_exact(lengths, 0.0, "largest occupied corner motion")
+    }
+
     /// The basis-weighted integral of the equivalent stress and the integral
     /// of each basis function. Their ratio after assembly recovers nodal values.
     pub(crate) fn stress_integrals(&self, u: [Vec3; CORNERS], law: Law) -> [(f64, f64); CORNERS] {
@@ -335,7 +385,7 @@ impl Brick {
         let mut sums = [(0.0, 0.0); CORNERS];
         self.points.visit(|point| {
             let stress = sqrt(point.stress(&local, law).mises_squared());
-            let fraction = (point.location + Vec3::new(1.0, 1.0, 1.0)) * 0.5;
+            let fraction = Self::fractions(point.location);
             for (sum, basis) in sums.iter_mut().zip(Self::weights(fraction)) {
                 let w = basis * point.volume;
                 sum.0 += w * stress;
@@ -379,6 +429,28 @@ mod tests {
 
     fn motion(f: impl Fn(Vec3) -> Vec3) -> [f64; DOFS] {
         array::from_fn(|i| f(brick()[i / 3])[i % 3])
+    }
+
+    #[test]
+    fn only_occupied_corners_contribute_to_the_displacement_limit() {
+        let law = resin(Elasticity::Isotropic {
+            young: 2000.0,
+            poisson: 0.25,
+        })
+        .law()
+        .unwrap();
+        let whole = Brick::new(brick(), law).unwrap();
+        let motion = brick().map(|p| Vec3::X * (p.x * p.y * p.z));
+        assert_eq!(whole.peak(motion), 16.0);
+        let p = Vec3::new(1., 1., 1.);
+        let boxes = [Box3::new(-p, Vec3::ZERO), Box3::new(Vec3::ZERO, p * 0.5)];
+        let expected = 16.0 * 0.75 * 0.75 * 0.75;
+        let sampled = Brick::integrated(brick(), law, &boxes).unwrap();
+        let affine = Cartesian::new(brick(), law).unwrap().integrate(&boxes).unwrap();
+        for element in [sampled, affine] {
+            assert_eq!(element.peak(motion), expected);
+            assert_eq!(element.peak([Vec3::Z; CORNERS]), 1.0);
+        }
     }
 
     #[test]

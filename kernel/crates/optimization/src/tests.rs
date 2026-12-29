@@ -65,7 +65,11 @@ fn polygon(world: &mut World, corners: Vec<Vec3>, frame: Frame, depth: f64) -> B
 }
 
 fn wheel(world: &mut World) -> BodyId {
-    let circles = [(10.0, Direction::Along), (3.0, Direction::Against)].map(|(r, direction)| ProfileLoop {
+    washer(world, 10.0, 3.0, 4.0)
+}
+
+fn washer(world: &mut World, outer: f64, inner: f64, depth: f64) -> BodyId {
+    let circles = [(outer, Direction::Along), (inner, Direction::Against)].map(|(r, direction)| ProfileLoop {
         corners: vec![],
         segments: vec![ProfileSegment {
             curve: Curve::Circle(Circle::new(Frame::WORLD, r)),
@@ -75,7 +79,7 @@ fn wheel(world: &mut World) -> BodyId {
             name: name(r as u32),
         }],
     });
-    prism(world, Frame::WORLD, &circles, 4.0)
+    prism(world, Frame::WORLD, &circles, depth)
 }
 
 fn planar(world: &World, body: BodyId, d: Vec3) -> FaceId {

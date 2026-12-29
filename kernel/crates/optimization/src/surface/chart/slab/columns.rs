@@ -210,7 +210,18 @@ impl Columns {
         let mut motion = vec![[0.0; 2]; self.intervals.len()];
         for (i, span) in chart.spans.iter().enumerate() {
             let [lo, hi] = span.ends;
-            if (lo..hi).any(|z| domain.required[chart.frame.index(&domain.grid, i, z)]) {
+            let fixed = |z| domain.required[chart.frame.index(&domain.grid, i, z)];
+            if !span.present() {
+                continue;
+            }
+            // In a build each column starts on the bed. The upper end
+            // can retreat within its last layer even over a fixed base.
+            let held = if domain.grid.support.is_some() {
+                fixed(hi - 1)
+            } else {
+                (lo..hi).any(fixed)
+            };
+            if held {
                 continue;
             }
             let runs = self.at(i);

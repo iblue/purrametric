@@ -561,4 +561,14 @@ fn a_manual_pitch_resolves_a_shallow_seat_and_an_opposite_loaded_pin() {
     let mut job = study.start(&world).unwrap();
     let first = job.advance().unwrap();
     assert!(first.compliance > 0.0);
+    let solution = job.finish().unwrap();
+    let result = &solution.report;
+    let (built, id) = verify(&world, &solution);
+    assert!(built.body(id).faces().count() < 80);
+    assert!(result.thickness.is_some());
+    assert!(result.mass <= result.best.original_mass * 0.10);
+    assert!(result.mass > result.best.original_mass * 0.099);
+    assert!(result.best.stress < 13.0, "{:?}", result.best);
+    assert!(result.best.displacement < 0.04);
+    assert!(result.best.compliance < 3.5);
 }

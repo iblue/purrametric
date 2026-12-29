@@ -114,6 +114,8 @@ pub(crate) struct Structure {
 #[derive(Clone, Debug)]
 pub(crate) struct Response {
     pub(crate) displacement: Vec<Vec3>,
+    /// A cut can leave interpolation nodes outside material.
+    occupied_peak: Option<f64>,
     pub(crate) stress: Vec<f64>,
     pub(crate) sensitivity: Vec<f64>,
     pub(crate) compliance: f64,
@@ -157,6 +159,11 @@ impl Structure {
 
     pub(crate) fn volume(&self, i: usize) -> f64 {
         self.bricks[self.cells[i].template].volume
+    }
+
+    /// Shares a cut cell's integration boxes with the field interpolator.
+    pub(crate) fn cuts(&self, i: usize) -> Option<&std::sync::Arc<[pm_numerics::Box3]>> {
+        self.bricks[self.cells[i].template].cuts()
     }
 
     /// Adds the stress integrals at shared nodes, including coincident corners
@@ -308,9 +315,19 @@ impl Structure {
         if !sensitivity.iter().chain(&stress).all(|x| x.is_finite()) {
             return Err(Failure::Equilibrium);
         }
-        let displacement = u.as_chunks::<3>().0.iter().copied().map(Vec3::from).collect();
+        let displacement: Vec<_> = u.as_chunks::<3>().0.iter().copied().map(Vec3::from).collect();
+        let occupied_peak = self.bricks.iter().any(|b| b.cuts().is_some()).then(|| {
+            let peaks = self
+                .cells
+                .iter()
+                .zip(material)
+                .filter(|(_, active)| **active)
+                .map(|(c, _)| self.bricks[c.template].peak(c.nodes.map(|i| displacement[i])));
+            largest_exact(peaks, 0.0, "largest displacement in occupied material")
+        });
         Ok(Response {
             displacement,
+            occupied_peak,
             stress,
             sensitivity,
             compliance,
@@ -329,10 +346,12 @@ impl Response {
     }
 
     pub(crate) fn peak_displacement(&self) -> f64 {
-        largest_exact(
-            self.displacement.iter().map(|d| d.length()),
-            0.0,
-            "maximum nodal displacement",
-        )
+        self.occupied_peak.unwrap_or_else(|| {
+            largest_exact(
+                self.displacement.iter().map(|d| d.length()),
+                0.0,
+                "maximum nodal displacement",
+            )
+        })
     }
 }

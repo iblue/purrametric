@@ -40,7 +40,7 @@ When no adjacent column can support a new layer at the selected angle, each occu
 
 A breadth-first traversal from all prescribed samples supplies distances within each plane. A sharp cell exchange has to leave a valid route in every affected layer. Removing a tip can expose earlier candidates in the ranking. The search revisits the remaining candidates until it reaches its allowance or no further removal succeeds. The traversal needs linear storage and time in the number of grid cells. Each additional pass visits only the ranked candidates and checks connectivity in batches.
 
-On a uniform print grid, a height change larger than the full cubic support separates adjacent observations. Smoothing stops across that step. Two extra control rows on each side span the step with a continuous turn. Those rows cross the entire sheet. Away from the jump their heights follow the local slope in each direction with a convex weight towards the adjacent sample. The control grid stays ordered across consecutive changes, including ribs one cell wide. The finished Body is checked for bed contact, overhang, mass and equilibrium.
+On a uniform print grid, a height change larger than the full cubic support separates adjacent observations. Smoothing stops across that step. The regular graph blends a shoulder. A rise exceeding three full supports has space for two turns and a wall between them. The fit inserts two extra control rows on each side, spaced by one verification sample interval. Those rows cross the entire sheet. Away from the jump their heights follow the local slope in each direction with a convex weight towards the adjacent sample. The control grid stays ordered across consecutive changes, including ribs one cell wide. The finished Body is checked for bed contact, overhang, mass and equilibrium.
 
 ## Continuation and connectivity
 
@@ -83,9 +83,20 @@ The bracket follows the same ordering of the spline field. A change in the topol
 
 ## Result and verification
 
-The feature stores subdivision control geometry. A section can use a swept cage. A varying thickness can use a second editable control net intersected with the profile. A general solid uses a surface cage. Sharp boundaries and retained analytical Faces participate in the boundary representation. A local turn at a rim can have disjoint layer samples in neighboring columns. The fit accepts that turn when the material returns through an adjacent row or the free gap lies within the support of the cubic basis. A separate pair of sheets can follow each resolved internal split. The fit checks the actual intersections, including mask cuts. On uniform grids the solver can move free sheet endpoints inward by up to half a layer to correct excess mass before removing more cells. Protected columns keep their heights.
+The feature stores subdivision control geometry. A section can use a swept cage. A varying thickness can use a second editable control net intersected with the profile. A general solid uses a surface cage. Sharp boundaries and retained analytical Faces participate in the boundary representation. A local turn at a rim can have disjoint layer samples in neighboring columns. The fit accepts that turn when the material returns through an adjacent row or the free gap lies within the support of the cubic basis. A separate pair of sheets can follow each resolved internal split. The fit checks the actual intersections, including mask cuts. The solver can move free sheet endpoints inward by up to half a layer to correct excess mass before removing more cells. A graded grid starts with the mean cell volume and corrects that estimate using the measured mass after all trimming. Protected columns keep their heights. A print can retain its entire base while moving the opposite end within a free top layer.
 
 For a kept cylindrical bore with two complete circular ends and transverse openings, the kernel can build the annular wall between the ends and recut the crossing holes with the source. This preserves the circular wall around the openings. The construction is restricted to studies without competing exclusions. Other Face tools follow the trimmed Face.
+
+A swept section first fits one cubic rim per loop. The cap triangulation carries extra support controls at a triangle with two consecutive rim Edges and at corners of folded patches. The wall retains its curve throughout these changes. A full support strip remains available when the local fit cannot close.
+
+For one pair of independent sheets the fitter can omit redundant rows of controls. It bounds every affected height by an affine strip on both sheets. The common lateral lattice and the nonnegative cubic basis bound the graph change to one eighth of a verification sample interval. Multiple sheets meeting inside the solid keep a common lattice through the joint fit.
+
+| Web geometry | Treatment |
+| --- | --- |
+| A periodic web connects two complete retained cylindrical walls on a uniform annulus | Use radial rows and a closed angular direction. The final trim restores the two analytical cylinders. |
+| A full-height annular wall borders an opening | Extend the neighboring web into the opening independently of the wall. Keep the two heights of the wall fixed. |
+| A single missing free layer interrupts a web column | Span the interruption within the graph support. A protected gap or deeper split requires the general fit. |
+| The inner collar reaches the axis or the web cannot be trimmed | Use a general control cage. |
 
 Subdivision surfaces can require many Faces around extraordinary Vertices and complex branches.
 
@@ -120,5 +131,7 @@ Every node with a nonzero applied load must belong to at least one element with 
 | The outermost layer of integration samples contains material | The element supports the contact at the analysis resolution. |
 | That layer is empty and no node of the side belongs to an occupied element | Reject the disconnected contact. |
 | That layer is empty but a node of the side belongs to an occupied element | Check the original projection onto the source Face. It must lie on or inside the finished Body. A curved seat can pass through an adjacent element. |
+
+The displacement limit uses the maximum on occupied material. In an uncut element the maximum occurs at a node. On a trimmed element each material box has eight corners in the natural coordinates of the parent element. Trilinear interpolation expresses the displacement inside that box as a convex combination of the corner motions. Their largest norm therefore gives the maximum on the box. The field display projects requests onto the same occupied boxes. In polar elements it projects onto the two chords and the angular sides of the actual subinterval. These operations are linear in the number of integration boxes for one element and share the boxes with the quadrature rule.
 
 The measured volume of the reconstructed Body determines its mass. Excess mass triggers a correction and a new measurement. The final equilibrium integrates the occupied portion of each element against the finished boundary. The stress and displacement displays use that solution. These are linear elastic estimates. Peak stress can be sensitive to load idealization, fixture corners, sampling and the resolution of thin members. A single equivalent stress and tensile strength do not predict every failure mode of an anisotropic print. Check engineering decisions independently.

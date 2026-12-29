@@ -44,6 +44,9 @@ struct Control {
 impl Projection {
     /// Position in the section of a node of the footprint grid.
     fn section_point(&self, grid: &Grid, node: usize) -> Vec2 {
+        if self.periodic {
+            return grid.local_position(node).xy();
+        }
         let width = self.count[0] + 1;
         Vec2::new(grid.at(self.axes[0], node % width), grid.at(self.axes[1], node / width))
     }
@@ -112,6 +115,10 @@ impl Projection {
 /// An exact straight wall needs a control only to bound the aspect ratio
 /// of its incident cap polygons. One per eight cells at the coarsest fit.
 const STRAIGHT_CELLS: usize = 8;
+/// A curved collar samples twice as often as a straight wall. Keep
+/// at least one full cubic support per quadrant, when available.
+const CURVED_CELLS: usize = STRAIGHT_CELLS / 2;
+const RIM_SPANS: usize = 4 * CURVED_CELLS;
 
 /// A simple chain of observed sides. A transition to or from a protected
 /// wall fixes a control point and starts a separate cubic run.
@@ -166,7 +173,11 @@ impl Loop {
             let segment = |i: usize| &self.sides[i % n];
             let patch = segment(start).patch;
             if patch != Patch::Free {
-                let spans = (end - start).div_ceil(STRAIGHT_CELLS / refinement);
+                let spans = if projection.periodic {
+                    (end - start).div_ceil(CURVED_CELLS).max(RIM_SPANS).min(end - start)
+                } else {
+                    (end - start).div_ceil(STRAIGHT_CELLS / refinement)
+                };
                 for k in 0..spans {
                     let j = (k as u64 * (end - start) as u64 / spans as u64) as usize;
                     let s = segment(start + j);
@@ -258,9 +269,9 @@ impl Profile {
             }
         }
         let mut selected = vec![false; n];
-        // The extrusion ends at these planes. A separate trimming sheet
-        // needs a regular strip along the entire intersection profile.
-        if grid.extrude {
+        // Independent caps and complete circular interfaces need a
+        // support strip only at folds or unintended sharp corners.
+        if grid.extrude || projection.periodic {
             for (chain, indices) in self.loops.iter().zip(triangles.input_vertices()) {
                 for (i, &id) in indices.iter().enumerate() {
                     let before = (i + chain.len() - 1) % chain.len();
@@ -410,7 +421,11 @@ impl Projection {
     ) -> Option<Boundary> {
         let grid = &domain.grid;
         let width = |a: usize| (grid.at(a, grid.n[a]) - grid.at(a, 0)) / grid.n[a] as f64;
-        let pitch = smaller_exact(width(self.axes[0]), width(self.axes[1]), "nominal section spacing");
+        let pitch = if self.periodic {
+            grid.pitch
+        } else {
+            smaller_exact(width(self.axes[0]), width(self.axes[1]), "nominal section spacing")
+        };
         let loops = Loop::collect(domain, design, *self, columns)?
             .into_iter()
             .map(|l| l.controls(grid, *self, pitch, refinement))

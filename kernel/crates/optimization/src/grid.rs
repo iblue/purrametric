@@ -526,6 +526,13 @@ impl Grid {
     pub(crate) fn local_position(&self, node: usize) -> Vec3 {
         let indices = self.node_coordinates(node);
         let [x, y, z] = array::from_fn(|a| self.at(a, indices[a]));
+        self.cartesian(Vec3::new(x, y, z))
+    }
+
+    /// Convert fitted grid coordinates (radius, angle and height on a
+    /// polar lattice) to a local point before applying the grid frame.
+    pub(crate) fn cartesian(&self, p: Vec3) -> Vec3 {
+        let Vec3 { x, y, z } = p;
         if self.polar() {
             let (s, c) = sin_cos(y);
             Vec3::new(x * c, x * s, z)

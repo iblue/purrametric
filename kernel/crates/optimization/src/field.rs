@@ -39,35 +39,49 @@ impl Sector {
         Self { bisector, slope }
     }
 
-    /// The orthogonal projection onto a trapezoid. For a fixed x take the
-    /// nearest y. The resulting squared distance is convex and quadratic on
-    /// either side of |y| = slope · x, so its minimizer clips to the two chords.
-    fn project(&self, p: Vec2, chords: [f64; 2]) -> (Vec2, Vec2) {
+    /// Project onto a radial and angular subinterval of this sector.
+    /// The two slopes bound its angular sides. If the nearest point of
+    /// the radial strip misses the wedge, the active side supplies the
+    /// minimizer after clamping its perpendicular foot to the segment.
+    fn project(&self, p: Vec2, chords: [f64; 2], lo: Vec2, hi: Vec2) -> (Vec2, Vec2) {
         let x = p.dot(self.bisector);
         let y = p.dot(self.bisector.perpendicular());
         let k = self.slope;
-        let free = match classify(y.abs() - k * x, LINEAR_RESOLUTION) {
-            Comparison::Greater => (x + k * y.abs()) / (1.0 + k * k),
-            Comparison::Within | Comparison::Less => x,
-        };
         let [inner, outer] = chords;
-        let a = clamp_exact(free, inner, outer, "nearest point between the two chords");
-        let half = k * a;
-        let b = clamp_exact(y, -half, half, "nearest point on the chord");
-        let t = match classify(half, LINEAR_RESOLUTION) {
-            Comparison::Greater => 0.5 * (1.0 + b / half),
-            // Both angular corners have the same nodal value at the pole.
-            Comparison::Within | Comparison::Less => 0.5,
+        let width = outer - inner;
+        let left = inner + width * lo.x;
+        let right = inner + width * hi.x;
+        let first = k * (2.0 * lo.y - 1.0);
+        let last = k * (2.0 * hi.y - 1.0);
+        let free = clamp_exact(x, left, right, "nearest point on the radial strip");
+        let project_side = |slope: f64| {
+            let foot = (x + slope * y) / (1.0 + slope * slope);
+            let u = clamp_exact(foot, left, right, "nearest point on the angular side");
+            (u, u * slope)
         };
-        let delta = Vec2::new(a - x, b - y);
-        (delta, Vec2::new((a - inner) / (outer - inner), t))
+        let (a, b) = match classify(y - first * free, LINEAR_RESOLUTION) {
+            Comparison::Less => project_side(first),
+            Comparison::Within => (free, first * free),
+            Comparison::Greater => match classify(y - last * free, LINEAR_RESOLUTION) {
+                Comparison::Greater => project_side(last),
+                Comparison::Within => (free, last * free),
+                Comparison::Less => (free, y),
+            },
+        };
+        let t = match classify(k * a, LINEAR_RESOLUTION) {
+            Comparison::Greater => 0.5 * (1.0 + b / (k * a)),
+            // Both angular corners have the same nodal value at the pole.
+            Comparison::Within | Comparison::Less => lo.y,
+        };
+        (Vec2::new(a - x, b - y), Vec2::new((a - inner) / width, t))
     }
 }
 
 /// One fitted element of the spatial index. In the Cartesian case the local
 /// axis-aligned box already describes the entire element.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Cell {
+    cuts: Option<std::sync::Arc<[Box3]>>,
     index: usize,
     chords: [f64; 2],
 }
@@ -109,7 +123,11 @@ impl Fields {
             } else {
                 [0.0; 2]
             };
-            cells.push(Cell { index, chords });
+            cells.push(Cell {
+                index,
+                chords,
+                cuts: system.cuts(index).cloned(),
+            });
             boxes.push(Box3::from_points(points));
         }
         let tree = BoxTree::new(boxes);
@@ -126,23 +144,40 @@ impl Fields {
 
     /// The distance and natural coordinates of the closest point on one element.
     fn project(&self, index: usize, p: Vec3) -> (f64, Vec3) {
-        let cell = self.cells[index];
+        let cell = &self.cells[index];
         let bounds = self.tree.bounds_of(index);
-        let interval = |i: usize| {
-            let (lo, hi) = (bounds.min[i], bounds.max[i]);
-            let value = clamp_exact(p[i], lo, hi, "nearest coordinate on the element interval");
-            (value - p[i], (value - lo) / (hi - lo))
+        let project = |lo: Vec3, hi: Vec3| {
+            let interval = |i: usize| {
+                let origin = bounds.min[i];
+                let width = bounds.max[i] - origin;
+                let start = origin + width * lo[i];
+                let end = origin + width * hi[i];
+                let value = clamp_exact(p[i], start, end, "nearest coordinate in occupied material");
+                (value - p[i], (value - origin) / width)
+            };
+            let (dz, w) = interval(2);
+            if self.grid.polar() {
+                let sector = self.sectors[self.grid.coordinates(cell.index)[1]];
+                let (delta, uv) = sector.project(p.xy(), cell.chords, lo.xy(), hi.xy());
+                (delta.with_z(dz).length(), uv.with_z(w))
+            } else {
+                let (dx, u) = interval(0);
+                let (dy, v) = interval(1);
+                (Vec3::new(dx, dy, dz).length(), Vec3::new(u, v, w))
+            }
         };
-        let (dz, w) = interval(2);
-        if self.grid.polar() {
-            let sector = self.sectors[self.grid.coordinates(cell.index)[1]];
-            let (delta, uv) = sector.project(p.xy(), cell.chords);
-            (delta.with_z(dz).length(), uv.with_z(w))
-        } else {
-            let (dx, u) = interval(0);
-            let (dy, v) = interval(1);
-            (Vec3::new(dx, dy, dz).length(), Vec3::new(u, v, w))
+        let Some(parts) = &cell.cuts else {
+            return project(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        };
+        let mut best = (f64::INFINITY, Vec3::ZERO);
+        for part in parts.iter() {
+            let candidate = project(Brick::fractions(part.min), Brick::fractions(part.max));
+            match compare_with_tolerance(candidate.0, best.0, LINEAR_RESOLUTION) {
+                Comparison::Less => best = candidate,
+                Comparison::Greater | Comparison::Within => {}
+            }
         }
+        best
     }
 
     /// Evaluates the fields on the nearest point of the structural mesh.
@@ -196,5 +231,62 @@ impl Fields {
             displacement: motion.length(),
             stress,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Resolution, tests::bar};
+
+    #[test]
+    fn the_nearest_angular_side_can_end_at_either_radial_bound() {
+        let sector = Sector {
+            bisector: Vec2::X,
+            slope: 1.0,
+        };
+        let project = |x, y| sector.project(Vec2::new(x, y), [0., 4.], Vec2::new(0.25, 0.5), Vec2::new(0.75, 1.));
+        for (x, y, u, v) in [
+            (0., -1., 0.25, 0.5),
+            (2., 1., 0.5, 0.75),
+            (1., 3., 0.5, 1.0),
+            (2., 6., 0.75, 1.0),
+            (-1., 1., 0.25, 1.0),
+        ] {
+            let (delta, at) = project(x, y);
+            let nearest = Vec2::new(u * 4., u * 4. * (2. * v - 1.));
+            assert!((at - Vec2::new(u, v)).length() < 1e-12);
+            assert!((Vec2::new(x, y) + delta - nearest).length() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn the_field_stops_at_the_cut_even_inside_the_parent_element() {
+        let (world, study) = bar();
+        let grid = Grid::new(world.body(study.source), Resolution::Automatic(0), &[]).unwrap();
+        let mut displacement = vec![Vec3::ZERO; grid.node_count()];
+        for (i, node) in grid.nodes(0).into_iter().enumerate() {
+            if i % 2 == 1 {
+                displacement[node] = Vec3::X;
+            }
+        }
+        let one = Vec3::new(1.0, 1.0, 1.0);
+        let half = Box3::new(-one, Vec3::new(0., 1., 1.));
+        let fields = Fields {
+            pitch: grid.pitch,
+            stress: vec![0.0; grid.node_count()],
+            cells: vec![Cell {
+                index: 0,
+                chords: [0.0; 2],
+                cuts: Some(vec![half].into()),
+            }],
+            tree: BoxTree::new(vec![Box3::new(Vec3::ZERO, one)]),
+            sectors: vec![],
+            displacement,
+            grid,
+        };
+        let at = |v| fields.at(fields.grid.frame.global(one * v)).displacement;
+        assert!((at(0.25) - 0.25).abs() < 1e-12);
+        assert!((at(0.75) - 0.5).abs() < 1e-12);
     }
 }

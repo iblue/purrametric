@@ -28,6 +28,7 @@ struct Fit<'a> {
     compact: bool,
 }
 
+mod annulus;
 mod columns;
 mod fold;
 mod joints;
@@ -230,6 +231,12 @@ struct Extension {
 }
 
 impl Chart {
+    /// At a complete annular contact the web meets a full wall. Its
+    /// extension across openings comes only from the neighboring web.
+    fn annular_wall(&self, i: usize) -> bool {
+        self.frame.periodic && self.spans[i].ends == [0, self.frame.count[2]]
+    }
+
     /// Fill the undefined heights outside material in order of increasing
     /// distance to the footprint. Each sample averages its predecessors one
     /// step nearer to the material. The two sheets use the same convex weights.
@@ -240,7 +247,9 @@ impl Chart {
             if !col.present() {
                 continue;
             }
-            front.push_back(i);
+            if !self.annular_wall(i) {
+                front.push_back(i);
+            }
             distance[i] = 0;
         }
         while let Some(i) = front.pop_front() {
@@ -250,7 +259,7 @@ impl Chart {
                 if distance[j] == usize::MAX {
                     distance[j] = distance[i] + 1;
                     front.push_back(j);
-                } else if distance[j] < distance[i] {
+                } else if distance[j] < distance[i] && !self.annular_wall(j) {
                     count += 1;
                     for (s, x) in sum.iter_mut().zip(heights[j]) {
                         *s += x;
@@ -275,6 +284,9 @@ impl Chart {
         // On a protected lateral Face every internal seam must also remain
         // closed. Its row prescribes both endpoints of the full section.
         let moving = |i: usize, end: usize| {
+            if self.annular_wall(i) {
+                return false;
+            }
             extension
                 .as_ref()
                 .is_some_and(|ext| !ext.outer[end] && self.spans[i].locked != [true, true])
@@ -305,6 +317,9 @@ impl Chart {
             if col.present() {
                 stack.column(i, columns.at(i), depth);
             }
+        }
+        if self.frame.periodic {
+            return self.annulus(fit, &self.extended(stack.layers.pop()?, None));
         }
         let mut positions = Vec::new();
         let mut net = Net::default();
@@ -348,6 +363,10 @@ impl Chart {
     pub(super) fn steep(&self, i: usize, j: usize) -> bool {
         let a = self.spans[i];
         let b = self.spans[j];
+        if self.frame.periodic {
+            return self.annular_wall(i) != self.annular_wall(j)
+                || (a.present() && b.present() && (0..2).any(|k| a.ends[k].abs_diff(b.ends[k]) > FIT_REACH));
+        }
         self.refine && a.present() && b.present() && a.ends[1].abs_diff(b.ends[1]) > 2 * FIT_REACH
     }
 
@@ -356,9 +375,19 @@ impl Chart {
     /// the step. Their support lies inside the two adjacent cells. Every
     /// ordinate remains strictly ordered, even on consecutive transitions.
     fn rows(&self, grid: &crate::grid::Grid, axis: usize, padding: usize) -> Vec<Row> {
-        // Four quarter-cell spans centred on a boundary have midpoints
-        // at odd eighths of the adjacent cells.
-        const PARTS: usize = 8;
+        // Keep one verification sample between adjacent ordinates. A
+        // periodic web uses two to cover the radial difference between
+        // its chordal control polygon and the analytical rim.
+        let parts = if self.frame.periodic {
+            crate::grid::SAMPLES
+        } else {
+            2 * crate::grid::SAMPLES
+        };
+        // The middle of a cubic support can bridge a shoulder. Reserve
+        // explicit walls for steps longer than three full supports, two
+        // turns with a straight run between them.
+        const WALL_HEIGHT: usize = 3 * 2 * FIT_REACH;
+        // Two pairs of control rows centred on the transition.
         const OFFSETS: [usize; 2] = [1, 3];
         let mut rows = Row::rows(grid, axis, padding);
         if !self.refine {
@@ -371,6 +400,7 @@ impl Chart {
         for i in 0..self.spans.len() {
             if let Some(j) = self.frame.neighbors(i)[side]
                 && self.steep(i, j)
+                && (self.frame.periodic || self.spans[i].ends[1].abs_diff(self.spans[j].ends[1]) > WALL_HEIGHT)
             {
                 steps[if along_u { j % width } else { j / width }] = true;
             }
@@ -386,11 +416,11 @@ impl Chart {
         for (j, &step) in steps.iter().enumerate() {
             if step {
                 for offset in OFFSETS {
-                    for (cell, other, part) in [(j - 1, j, PARTS - offset), (j, j - 1, offset)] {
+                    for (cell, other, part) in [(j - 1, j, parts - offset), (j, j - 1, offset)] {
                         rows.push(Row {
-                            coord: part_bound(grid.at(axis, cell), grid.at(axis, cell + 1), PARTS, part),
+                            coord: part_bound(grid.at(axis, cell), grid.at(axis, cell + 1), parts, part),
                             sample: [cell, cell + 1],
-                            toward: Some((other, (PARTS / 2 - offset) as f64 / PARTS as f64)),
+                            toward: Some((other, (parts / 2 - offset) as f64 / parts as f64)),
                         });
                     }
                 }
@@ -535,22 +565,29 @@ impl Chart {
         } else {
             fit.masks.and_then(|(_, cap)| cap)
         };
-        if let Some(cap) = limit
-            && domain.grid.uniform()
-        {
+        if let Some(cap) = limit {
             self.balance(fit, &columns, cap, &mut result);
         }
         Some(result)
     }
 
-    /// On a uniform grid a unit displacement removes one cell per free
-    /// end before smoothing. Refine that estimate by the change in volume
-    /// after all Booleans. Leave one cell of margin at the requested bound.
+    /// One layer of motion removes approximately one cell per free end.
+    /// On a graded or polar lattice start with the mean cell volume.
+    /// Update the rate from measured volumes after all Booleans.
     fn balance(&self, fit: &Fit<'_>, columns: &Columns, cap: f64, best: &mut Trim) {
         let domain = fit.domain;
         let Some(mut mass) = best.mass(domain) else { return };
         let grid = &domain.grid;
-        let cell = domain.kg_per_volume * (0..3).map(|a| grid.at(a, 1) - grid.at(a, 0)).product::<f64>();
+        let cell = if self.frame.periodic {
+            domain.mass / grid.count() as f64
+        } else if grid.uniform() {
+            domain.kg_per_volume * (0..3).map(|a| grid.at(a, 1) - grid.at(a, 0)).product::<f64>()
+        } else {
+            domain.kg_per_volume
+                * (0..3)
+                    .map(|a| (grid.at(a, grid.n[a]) - grid.at(a, 0)) / grid.n[a] as f64)
+                    .product::<f64>()
+        };
         let tolerance = MEASURE_ACCURACY * domain.mass;
         let motion = columns.motion(self, domain);
         let mut rate = motion.iter().map(|[a, b]| a - b).sum::<f64>() * cell;
@@ -616,7 +653,9 @@ impl Chart {
         let a = grid.at(w, 0);
         let h = (grid.at(w, depth) - a) / depth as f64;
         for p in &mut positions {
-            *p = grid.frame.global(self.frame.lift(Vec2::new(p.x, p.y), a + h * p.z));
+            *p = grid
+                .frame
+                .global(grid.cartesian(self.frame.lift(Vec2::new(p.x, p.y), a + h * p.z)));
         }
         let len = positions.len();
         let slab = net
@@ -765,6 +804,7 @@ mod tests {
             frame: Projection {
                 axes: [0, 1, 2],
                 count: [2, 2, 32],
+                periodic: false,
             },
             spans: [4, 6, 8, 24]
                 .map(|z| Span {

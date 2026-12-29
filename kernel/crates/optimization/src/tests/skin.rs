@@ -329,6 +329,7 @@ fn the_printed_plate_connects_each_layer_to_the_loaded_flange() {
     // Compare the stiffness of the finished rib to the last sharp trial.
     // The projected limit must still carry the load out to the free end.
     assert!(report.best.compliance < 1.0, "{:?}", report.best);
+    assert!(report.best.stress < 3.0, "{:?}", report.best);
     assert!(report.best.compliance < 1.25 * report.history[report.history.len() - 2].compliance);
     let (built, id) = verify(&world, &solution);
     let body = built.body(id);
@@ -409,4 +410,53 @@ fn mirrored_thick_offsets_restore_the_support_and_the_stepped_holes() {
     let (part, id) = verify(&world, &result);
     assert!(result.report.mass <= result.report.best.original_mass * 0.60);
     assert!(part.body(id).faces().count() < 100);
+}
+
+#[test]
+fn periodic_web_keeps_both_complete_annular_contacts() {
+    let (mut world, mut study) = bar();
+    let outer = 95.44092833501223;
+    let inner = 22.57747219783232;
+    study.source = washer(&mut world, outer, inner, 50.0);
+    let cylinder = |r: f64| {
+        world
+            .body(study.source)
+            .faces()
+            .find(|f| matches!(f.surface(),Surface::Cylinder(c) if (c.radius()-r).abs()<1e-8))
+            .unwrap()
+            .id()
+    };
+    let walls = [cylinder(inner), cylinder(outer)];
+    study.fixed = vec![walls[0]];
+    study.loads = vec![
+        (vec![walls[1]], Action::Torque(Vec3::Z * 100000.)),
+        (vec![walls[1]], Action::Pressure(1.0)),
+    ];
+    study.shapes.clear();
+    study.retain = vec![Region::Faces(walls.to_vec(), 4.0)];
+    study.resolution = Resolution::Automatic(4);
+    study.material = Material {
+        density: 2700.,
+        strength: 300.,
+        elasticity: Elasticity::Isotropic {
+            young: 70000.,
+            poisson: 0.33,
+        },
+    };
+    study.limits = vec![Limit::MassFraction(0.30)];
+    let solution = study.start(&world).unwrap().finish().unwrap();
+    let (w, id) = verify(&world, &solution);
+    let b = w.body(id);
+    assert!(b.faces().count() < 32);
+    assert_eq!(
+        b.faces()
+            .filter(|f| matches!(f.surface(), Surface::Cylinder(_)))
+            .count(),
+        2
+    );
+    assert!(solution.report.cage.vertices().count() < 400);
+    assert!(solution.report.thickness.as_ref().unwrap().vertices().count() < 6000);
+    assert!(solution.report.best.stress < 16.);
+    assert!(solution.report.best.displacement < 0.014);
+    assert!(solution.report.best.mass <= solution.report.best.original_mass * 0.3);
 }

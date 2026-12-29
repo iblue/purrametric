@@ -1,4 +1,4 @@
-//! Graph charts on a Cartesian lattice. A chart replaces the turns of a stepped sheet by
+//! Graph charts on a Cartesian lattice or a periodic annulus. A chart replaces the turns of a stepped sheet by
 //! a regular tensor-product net of heights. Its two graphs share a footprint, including
 //! every hole. A vertical band connects the graphs on every loop of that footprint.
 
@@ -31,6 +31,8 @@ const SHARE: f64 = 1.0 / (SIDES_2D + 1) as f64;
 #[derive(Clone, Copy)]
 pub(super) struct Projection {
     pub(super) axes: [usize; 3],
+    /// The last angular column shares its upper vertices with the first.
+    pub(super) periodic: bool,
     pub(super) count: [usize; 3],
 }
 
@@ -40,6 +42,7 @@ impl Projection {
         Self {
             axes,
             count: axes.map(|a| grid.n[a]),
+            periodic: grid.polar() && axis == 2,
         }
     }
 
@@ -86,7 +89,12 @@ impl Projection {
     pub(super) fn corners(&self, id: usize) -> [usize; 4] {
         let u = self.count[0];
         let a = id + id / u;
-        [a, a + 1, a + u + 1, a + u + 2]
+        let next = if self.periodic && id / u + 1 == self.count[1] {
+            id % u
+        } else {
+            a + u + 1
+        };
+        [a, a + 1, next, next + 1]
     }
 
     fn nodes(&self) -> usize {
@@ -98,8 +106,16 @@ impl Projection {
         [
             (!id.is_multiple_of(u)).then(|| id - 1),
             (!(id + 1).is_multiple_of(u)).then_some(id + 1),
-            (id >= u).then(|| id - u),
-            (id + u < u * v).then_some(id + u),
+            if id >= u {
+                Some(id - u)
+            } else {
+                self.periodic.then_some(id + u * (v - 1))
+            },
+            if id + u < u * v {
+                Some(id + u)
+            } else {
+                self.periodic.then_some(id % u)
+            },
         ]
     }
 }
@@ -221,7 +237,19 @@ impl Chart {
                 continue;
             }
             let [lo, hi] = span.ends;
-            if !paired && gaps[id] > 0 {
+            if !paired && gaps[id] > 0 && frame.periodic {
+                // A single missing free layer is below the support of
+                // a web graph. Preserve deeper and prescribed gaps.
+                let missing = (lo..hi).filter(|&z| !design.material[frame.index(grid, id, z)]).count();
+                if missing > 1
+                    || (lo..hi).any(|z| {
+                        let i = frame.index(grid, id, z);
+                        domain.required[i] || domain.excluded[i]
+                    })
+                {
+                    return None;
+                }
+            } else if !paired && gaps[id] > 0 {
                 let mut inside = false;
                 let mut outside = false;
                 for neighbor in frame.neighbors(id) {
@@ -311,7 +339,7 @@ impl Chart {
             cost,
             extra,
             bands,
-            refine: grid.support.is_some() && grid.uniform() && bands == 1,
+            refine: (grid.support.is_some() || frame.periodic) && grid.uniform() && bands == 1,
         })
     }
 
@@ -540,6 +568,16 @@ impl Domain {
     fn charts(&self, design: &Design, paired: bool) -> Vec<Chart> {
         let grid = &self.grid;
         // Layer units represent equal physical volumes only on a uniform grid.
+        if grid.cylinder
+            && !grid.pole
+            && !grid.extrude
+            && grid.uniform()
+            && !paired
+            && grid.sectors == 1
+            && grid.support.is_none()
+        {
+            return Chart::find(self, design, 2, false).into_iter().collect();
+        }
         if (paired && grid.support.is_some()) || grid.polar() || grid.extrude {
             return Vec::new();
         }

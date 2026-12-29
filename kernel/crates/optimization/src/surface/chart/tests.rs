@@ -7,6 +7,7 @@ fn diffusion_preserves_both_sheet_totals_and_stops_at_openings_and_fixed_heights
     let chart = Chart {
         frame: Projection {
             axes: [0, 1, 2],
+            periodic: false,
             count: [5, 1, 10],
         },
         spans: vec![
@@ -72,6 +73,7 @@ fn separate_tips_follow_a_common_rim_only_with_a_solid_return_path() {
     let frame = Projection {
         axes: [0, 1, 2],
         count: [2, 2, 6],
+        periodic: false,
     };
     let spans = [[0, 6], [0, 6], [0, 2], [4, 6]].map(|ends| Span {
         ends,

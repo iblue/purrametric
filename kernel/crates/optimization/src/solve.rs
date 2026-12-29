@@ -78,7 +78,7 @@ pub struct Progress {
     pub mass: f64,
     /// Maximum equivalent stress over all Gauss points.
     pub stress: f64,
-    /// Largest nodal displacement.
+    /// Largest displacement in the occupied element domains.
     pub displacement: f64,
     /// No more design changes remain.
     pub done: bool,
