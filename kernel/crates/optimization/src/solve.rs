@@ -208,7 +208,8 @@ struct Ranking {
     open: usize,
 }
 
-/// The best feasible design and its equilibrium fields, kept together.
+/// A design and equilibrium retained for ranking exchanges. A sizing
+/// descent may start above the cap. Only a verified solid can be published.
 #[derive(Debug)]
 struct Accepted {
     design: Arc<Design>,
@@ -418,7 +419,13 @@ impl Study {
         }
         let space = crate::level_set::Space::new(&domain.grid);
         let sizing = Sizing::new(limits, locked, target, &rules, &design);
-        let goal = if sizing.is_some() { locked } else { target };
+        // With a binding mass cap, establish load paths at that volume
+        // before sizing. Otherwise continue to a mechanical or geometric bound.
+        let goal = if sizing.is_some() && !design.above(target) {
+            locked
+        } else {
+            target
+        };
         let search = design.above(goal).then(|| Search {
             phase: Phase::full(&space, start),
             analysis: Analysis::new(&system, &design.material, &domain.required).map(Arc::new),
@@ -530,12 +537,21 @@ impl Job {
                 0
             };
         }
+        let response_limited = self.sizing.is_some()
+            && problem
+                .limits
+                .check(&progress)
+                .is_err_and(|f| matches!(f, Failure::Stress | Failure::Displacement));
         let saturated = self.sizing.is_some()
             && matches!(
                 compare_with_tolerance(progress.mass, search.budget.mass, MEASURE_ACCURACY * progress.mass),
                 Comparison::Greater
             );
-        if search.settled >= INTERVAL || saturated {
+        // Once the projection is fully sharp, a violated response calls for
+        // a different mass. Bracket on reconstructed Bodies before further
+        // removal. The penalized equilibrium cannot certify a feasible mass.
+        let bracket = response_limited && search.step >= FINAL_LEVEL;
+        if search.settled >= INTERVAL || saturated || bracket {
             self.total = progress.iteration + 1 + FORECAST;
             progress.total = self.total + 1;
             let mass = if self.sizing.is_some() {
@@ -555,12 +571,7 @@ impl Job {
             }
             let reducing = search.budget.active();
             if reducing {
-                if self.sizing.is_some()
-                    && problem
-                        .limits
-                        .check(&progress)
-                        .is_err_and(|f| matches!(f, Failure::Stress | Failure::Displacement))
-                {
+                if response_limited {
                     search.budget.hold();
                 } else {
                     search.budget.advance(change)?;

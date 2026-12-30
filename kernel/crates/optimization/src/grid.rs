@@ -409,6 +409,33 @@ impl Grid {
         })
     }
 
+    /// Bisect every interval for the response check when eight child
+    /// bricks per design cell fit in the direct analysis budget. Keep
+    /// the source frame, reflection planes and periodic sector boundaries.
+    pub(crate) fn verification(&self, study: &crate::Study) -> Option<Self> {
+        if self.count() > DIRECT_CELLS / CORNERS
+            || !self.uniform()
+            || !study.limits.iter().any(|limit| {
+                matches!(
+                    limit,
+                    crate::Limit::Stress(_) | crate::Limit::StrengthFraction(_) | crate::Limit::Displacement(_)
+                )
+            })
+        {
+            return None;
+        }
+        let mut fine = self.clone();
+        fine.n = self.n.map(|n| 2 * n);
+        if fine.needs_grading() {
+            return None;
+        }
+        fine.pitch *= 0.5;
+        if let Some(print) = &mut fine.support {
+            print.reach *= 0.5;
+        }
+        Some(fine)
+    }
+
     /// Keep all requested design samples while they fit the direct search budget.
     /// Each eightfold increase beyond that budget doubles the design capacity
     /// and leaves the remaining refinement to subcell integration of the solid.

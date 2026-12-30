@@ -247,6 +247,7 @@ impl Domain {
     /// Analysis of a given solid needs no second sampling for design changes.
     pub(crate) fn new(world: &World, study: &Study) -> Result<Self, Failure> {
         let grid = Grid::new(world.body(study.source), study.resolution, &study.shapes)?;
+        let grid = grid.verification(study).unwrap_or(grid);
         Self::analysis(world, study, grid)
     }
 
@@ -263,6 +264,11 @@ impl Domain {
             Some(search)
         } else {
             grid.search()
+        };
+        let (grid, search) = if let Some(fine) = grid.verification(study) {
+            (fine, Some(search.unwrap_or(grid)))
+        } else {
+            (grid, search)
         };
         let full = Self::analysis(world, study, grid)?;
         if let Some(coarse) = search

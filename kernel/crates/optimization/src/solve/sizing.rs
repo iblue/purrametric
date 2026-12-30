@@ -138,7 +138,16 @@ impl Job {
         let (mut progress, error, improved) = match measured {
             Ok((solid, response, progress)) => {
                 let error = problem.limits.check(&progress).err();
-                let improved = error.is_none() && Sizing::improves(&progress, self.best.as_deref());
+                let descending = sizing.removal.is_some() && sizing.solid.is_none();
+                let admissible = error.is_none()
+                    || (descending
+                        && Bounds {
+                            mass: None,
+                            ..problem.limits
+                        }
+                        .check(&progress)
+                        .is_ok());
+                let improved = admissible && Sizing::improves(&progress, self.best.as_deref());
                 if improved {
                     let response = if problem.verification.is_some() {
                         problem.system.solve(&design.material)?
@@ -150,7 +159,9 @@ impl Job {
                         response,
                         progress,
                     }));
-                    sizing.solid = Some(Arc::new(solid));
+                    if error.is_none() {
+                        sizing.solid = Some(Arc::new(solid));
+                    }
                 }
                 (progress, error, improved)
             }
@@ -177,6 +188,17 @@ impl Job {
                 next = sizing.reduce(problem, best, false);
             }
         }
+        // The contour order can admit no design between the response
+        // bound and the mass cap. A full, uniform field has no preferred
+        // cut. Use strain energy to order its removals independently.
+        if next.is_none() && self.best.is_none() && sizing.removal.is_none() && sizing.initial.above(problem.target) {
+            let mut start = (*sizing.initial).clone();
+            start
+                .set_level(&problem.rules, |_| Some(1.0))
+                .expect("unit density is a valid field");
+            sizing.removal = Some(start.mass * EXCHANGE_FRACTION);
+            next = Some(start);
+        }
         self.latest = Some(Preview::Solid(design.clone()));
         if let Some(next) = next {
             if self.trials >= TRIAL_LIMIT {
@@ -193,7 +215,11 @@ impl Job {
         } else if error == Some(Failure::Unsupported) {
             self.restart_support(progress.iteration)?;
         } else {
-            return Err(error.expect("a feasible design installs a verified solid"));
+            return Err(if self.best.is_some() {
+                Failure::Mass
+            } else {
+                error.expect("a feasible design installs a verified solid")
+            });
         }
         progress.total = self.total + 1;
         self.history.push(progress);

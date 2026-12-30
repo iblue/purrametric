@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn sample_weights_reproduce_the_cell_centres_for_odd_and_even_span_counts() {
-        for stride in [super::super::STRIDE, super::super::WIDE_STRIDE] {
+        for stride in [1, super::super::STRIDE, super::super::WIDE_STRIDE] {
             for cells in [1usize, 2, 5, 6, 62, 94, 178, 238] {
                 let spans = cells.div_ceil(stride);
                 for (i, sample) in Sample::axis(cells, stride).into_iter().enumerate() {

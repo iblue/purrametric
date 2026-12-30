@@ -350,7 +350,14 @@ impl Chart {
                 target: Stack::band([0.0, depth as f64], j, columns.bands, depth, stack.reach),
                 outer: [j == 0, j + 1 == columns.bands],
             });
-            let layer = self.layer(domain, &self.extended(h, extension), j + 1, extension, &mut positions)?;
+            let layer = self.layer(
+                domain,
+                &self.extended(h, extension),
+                j + 1,
+                columns.stride,
+                extension,
+                &mut positions,
+            )?;
             if columns.bands == 1
                 && domain.grid.uniform()
                 && let Some((sparse, controls)) = layer.reduced(&positions)
@@ -491,6 +498,7 @@ impl Chart {
         domain: &Domain,
         heights: &[[f64; 2]],
         padding: usize,
+        stride: usize,
         extension: Option<Extension>,
         positions: &mut Vec<Vec3>,
     ) -> Option<Layer> {
@@ -498,7 +506,6 @@ impl Chart {
         let f = self.frame;
         let nz = f.count[2];
         let [u, v, _] = f.axes;
-        let stride = extension.map_or(STRIDE, |e| e.stride);
         let x = self.rows(grid, u, padding, stride);
         let y = self.rows(grid, v, padding, stride);
         let width = x.len();
@@ -577,7 +584,7 @@ impl Chart {
         // one coarse support. Fit their moments only where the continuous
         // field and neighbouring sections admit a single interval.
         let combine = fit.compact || !domain.grid.uniform();
-        let columns = Columns::new(self, domain, fit.design, combine, fit.masks.is_some());
+        let mut columns = Columns::new(self, domain, fit.design, combine, fit.masks.is_some());
         let limit = if fit.compact && domain.grid.block {
             Some(fit.design.mass)
         } else {
@@ -586,18 +593,32 @@ impl Chart {
         if let Some(cap) = limit
             && let Some((corners, _)) = columns.raised(self, domain, |i, hi| self.corner_rise(i, hi))
             && let Some(mut candidate) = self.trim(fit, &corners)
+            && let Some(mass) = self.balance(fit, &corners, cap, &mut candidate)
         {
-            self.balance(fit, &corners, cap, &mut candidate);
-            if let Some(mass) = candidate.mass(domain) {
-                match compare_with_tolerance(mass, cap, MEASURE_ACCURACY * domain.mass) {
-                    Comparison::Less | Comparison::Within => return Some(candidate),
-                    Comparison::Greater => {}
-                }
+            match compare_with_tolerance(mass, cap, MEASURE_ACCURACY * domain.mass) {
+                Comparison::Less | Comparison::Within => return Some(candidate),
+                Comparison::Greater => {}
             }
         }
         let mut result = self.trim(fit, &columns)?;
-        if let Some(cap) = limit {
-            self.balance(fit, &columns, cap, &mut result);
+        // A sparse basis can close neighboring gaps while fitting the
+        // joints. Once retreat is exhausted, resolve the same observations
+        // at every column boundary before changing the load path.
+        let tolerance = MEASURE_ACCURACY * domain.mass;
+        if let Some(cap) = limit
+            && let Some(mass) = self.balance(fit, &columns, cap, &mut result)
+            && matches!(compare_with_tolerance(mass, cap, tolerance), Comparison::Greater)
+            && columns.bands > 1
+            && !combine
+            && Stack::fits(self.frame.count, columns.bands, 1, Stack::CAPACITY / 2)
+        {
+            columns.stride = 1;
+            if let Some(mut fine) = self.trim(fit, &columns)
+                && let Some(next) = self.balance(fit, &columns, cap, &mut fine)
+                && matches!(compare_with_tolerance(next, mass, tolerance), Comparison::Less)
+            {
+                return Some(fine);
+            }
         }
         Some(result)
     }
@@ -625,7 +646,7 @@ impl Chart {
     /// much of its section during smoothing. Try one additional layer
     /// over all such free ends together, retaining the level bed. The
     /// estimated cost and the measured solid must both fit the budget.
-    fn reinforce(&self, fit: &Fit<'_>, columns: &Columns, mass: f64, cap: f64, cell: f64) -> Option<Trim> {
+    fn reinforce(&self, fit: &Fit<'_>, columns: &Columns, mass: f64, cap: f64, cell: f64) -> Option<(Trim, f64)> {
         let domain = fit.domain;
         let ceiling = smaller_exact(cap, fit.design.mass, "replace only the mass lost in fitting");
         let tolerance = MEASURE_ACCURACY * domain.mass;
@@ -647,16 +668,17 @@ impl Chart {
         }
         match compare_with_tolerance(next, ceiling, tolerance) {
             Comparison::Greater => None,
-            Comparison::Less | Comparison::Within => Some(candidate),
+            Comparison::Less | Comparison::Within => Some((candidate, next)),
         }
     }
 
     /// One layer of motion removes approximately one cell per free end.
     /// On a graded or polar lattice start with the mean cell volume.
-    /// Update the rate from measured volumes after all Booleans.
-    fn balance(&self, fit: &Fit<'_>, columns: &Columns, cap: f64, best: &mut Trim) {
+    /// Update the rate from measured volumes after all Booleans. Return
+    /// the mass of the selected trim if its volume could be measured.
+    fn balance(&self, fit: &Fit<'_>, columns: &Columns, cap: f64, best: &mut Trim) -> Option<f64> {
         let domain = fit.domain;
-        let Some(mut mass) = best.mass(domain) else { return };
+        let mut mass = best.mass(domain)?;
         let grid = &domain.grid;
         let cell = if self.frame.periodic {
             domain.mass / grid.count() as f64
@@ -669,20 +691,20 @@ impl Chart {
                     .product::<f64>()
         };
         let tolerance = MEASURE_ACCURACY * domain.mass;
-        if let Some(raised) = self.reinforce(fit, columns, mass, cap, cell) {
+        if let Some((raised, next)) = self.reinforce(fit, columns, mass, cap, cell) {
             *best = raised;
-            return;
+            return Some(next);
         }
         let motion = columns.motion(self, domain);
         let mut rate = motion.iter().map(|[a, b]| a - b).sum::<f64>() * cell;
         let mut distance = 0.0;
         for _ in 0..RETREAT_PASSES {
             match compare_with_tolerance(mass, cap, tolerance) {
-                Comparison::Less | Comparison::Within => return,
+                Comparison::Less | Comparison::Within => break,
                 Comparison::Greater => {}
             }
             match compare_with_tolerance(rate, 0.0, tolerance) {
-                Comparison::Less | Comparison::Within => return,
+                Comparison::Less | Comparison::Within => break,
                 Comparison::Greater => {}
             }
             let target = smaller_exact(
@@ -691,15 +713,15 @@ impl Chart {
                 "half-cell retreat bound",
             );
             if equal_exact(&target, &distance, "saturation of the retreat parameter") {
-                return;
+                break;
             }
             let adjusted = columns.contracted(&motion, target);
             let Some(candidate) = self.trim(fit, &adjusted) else {
-                return;
+                break;
             };
-            let Some(next) = candidate.mass(domain) else { return };
+            let Some(next) = candidate.mass(domain) else { break };
             match compare_with_tolerance(next, mass, tolerance) {
-                Comparison::Greater | Comparison::Within => return,
+                Comparison::Greater | Comparison::Within => break,
                 Comparison::Less => {}
             }
             rate = (mass - next) / (target - distance);
@@ -707,6 +729,7 @@ impl Chart {
             mass = next;
             *best = candidate;
         }
+        Some(mass)
     }
 
     /// Place the fitted net in the source frame, trim it by the footprint

@@ -99,6 +99,53 @@ fn a_printed_cantilever_has_regular_sheets_a_flat_bed_and_two_exact_end_faces() 
 }
 
 #[test]
+fn a_bending_section_crossing_the_response_limit_is_sized_on_the_finished_body() {
+    let (mut world, mut study) = bar();
+    let source = block(&mut world, Vec3::ZERO, Vec3::new(20., 10., 5.));
+    let fixed = planar(&world, source, -Vec3::X);
+    let loaded = planar(&world, source, Vec3::X);
+    study.source = source;
+    study.material.strength = 30.;
+    study.fixed = vec![fixed];
+    study.retain = vec![Region::Faces(vec![fixed], 1.)];
+    study.shapes = vec![Shape::Extrude(Vec3::Z)];
+    study.limits = vec![
+        Limit::MassFraction(0.7),
+        Limit::StrengthFraction(1.0),
+        Limit::Displacement(25.4),
+    ];
+    for force in [5., 10.] {
+        study.loads = vec![(vec![loaded], Action::Force(Vec3::Y * force))];
+        let result = study.solve(&world, None).unwrap();
+        let best = result.report.best;
+        assert!(best.mass <= 0.7 * best.original_mass && best.stress <= 30. && best.displacement <= 25.4);
+        assert!(best.done);
+        assert_eq!(
+            study.restore(&world, &result.report.checkpoint).unwrap().report.best,
+            best
+        );
+    }
+}
+
+#[test]
+fn a_free_cantilever_keeps_its_openings_within_the_measured_mass() {
+    let (mut world, mut study) = bar();
+    let source = block(&mut world, Vec3::ZERO, Vec3::new(20., 10., 10.));
+    study.source = source;
+    study.material = print_material();
+    study.fixed = vec![planar(&world, source, -Vec3::X)];
+    study.loads = vec![(vec![planar(&world, source, Vec3::X)], Action::Force(-Vec3::Z * 100.))];
+    study.limits = vec![Limit::MassFraction(0.60)];
+    study.resolution = Resolution::Automatic(1);
+    let result = study.solve(&world, None).unwrap();
+    let best = result.report.best;
+    assert!(best.mass <= best.original_mass * 0.60);
+    assert!(result.report.thickness.is_some());
+    let (part, id) = verify(&world, &result);
+    assert!(part.body(id).faces().count() < 100);
+}
+
+#[test]
 fn one_cell_struts_and_slots_keep_their_separation_in_the_general_net() {
     let (world, study) = bar();
     let mut domain = Domain::new(&world, &study).unwrap();

@@ -67,7 +67,7 @@ In a swept section, each independent control moves material across the whole dep
 
 ## Searching for an allowable mass
 
-When a response limit is present, the solver reduces the allowance towards the mass of the mandatory regions. It stops that reduction at an active mechanical limit or when the load paths leave no room for removal. A sharp design is then fitted and analysed. Its mass comes from the resulting volume. Its displacement and stress come from integrating the actual Body, including the stock and material tools.
+With a response limit and a binding mass cap, the solver first establishes load paths at that cap. Without a binding cap it reduces the allowance towards the mass of the mandatory regions. A mechanical bound stops the reduction. Once the projection reaches full sharpness, an excessive response calls for a search over mass even if the material is still moving. Each trial fits a sharp design and analyses the resulting Body. Its mass comes from the resulting volume. Its displacement and stress come from integrating the actual Body, including the stock and material tools.
 
 | Trial outcome | Next action |
 |---|---|
@@ -76,8 +76,12 @@ When a response limit is present, the solver reduces the allowance towards the m
 | Stress or displacement exceeds a limit | Raise the lower bound. Refine the linear solve first if a value falls within one relative solver residual of its limit. |
 | No buildable surface or verified equilibrium for this trial | Keep the last feasible Body and try more material when a larger allowance is available. |
 | No distinct projection between bounds | Test the inclusive upper endpoint if needed. Start local removals from the best verified Body. |
+| The bracket closes without a feasible contour below the mass cap | Restart removal on the full admissible blank. Rank exposed material by elastic energy and update the order after each accepted change. |
+| A removal from the blank still exceeds the cap but meets every response bound | Keep a lighter proposal as the basis for the next removal. It cannot become a result until the mass also meets the cap. |
 | Removal improves measured mass and satisfies all limits | Keep it and grow the next step up to the exchange allowance. |
 | Removal fails to improve the result | Halve the step down to the lightest free group. Stop if no distinct lighter proposal remains. |
+
+For a stress or displacement bound, the verification mesh bisects every interval if all eight children per element fit in the direct analysis budget and the polar stiffness template budget. The splitting preserves the design grid, frame, supports and load resultants. It applies to each trial solid and to subsequent cage edits. Larger grids retain their existing verification spacing. The extra integration can cost up to eight times as many cells per trial before accounting for boundary samples and solver iterations. The verification mesh and the design mesh both enter the saved equilibrium identity.
 
 The bracket follows the same ordering of the spline field. A change in the topology of an opening can change stress discontinuously. The subsequent local search uses the energy distribution of the current incumbent. Rejected trials cannot replace it. The selected Body undergoes a final verification before its equilibrium is saved.
 
@@ -119,6 +123,7 @@ A column through the thickness can contain several intervals of material. The fi
 | Two bands in a single interval separate at the column centre | Evaluate the cubic basis there and move the two inner sheets towards half a layer of overlap. Limit the motion by the adjacent sheets. Leave exterior heights unchanged. |
 | A reflected stack at regular spacing has a central opening and all other joints close | Try a regular periodic strip around the opening. Build the outer envelope as a positive component and orient the strip inward. |
 | A second opening is resolved, the strip lacks clearance or the resulting trim fails validation | Fit the original pairs of sheets with the joint corrections. |
+| A regular stack remains overweight after its free endpoints have retreated | Sample every column boundary when the refined stack fits in half the preview budget. Keep it only if the resulting mass falls. Otherwise the coarser fit determines the next design correction. |
 
 The projected centre on a graded grid is located by inverting the monotone cubic coordinate on each axis. A centre beyond the regular portion uses the nearest regular end common to all bands. A preserved side wall interrupted by a stock cut uses a surviving sample for its Face label. The cut is reapplied to the finished sheet.
 
