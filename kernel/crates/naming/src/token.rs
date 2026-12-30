@@ -393,6 +393,11 @@ impl Token {
         Token::SubdFace,
     ];
 
+    /// The dense index in [`Self::ALL`]. Stored values begin at one.
+    fn index(self) -> usize {
+        usize::from(self.value()) - 1
+    }
+
     /// The stored value.
     pub fn value(self) -> u16 {
         self as u16
@@ -546,17 +551,17 @@ impl Token {
 /// kept by [`NameCounters::next`].
 ///
 /// # Cost
-/// [`TOKEN_SLOTS`] × 4 bytes inline, no heap.
+/// Four bytes inline for each entry of [`Token::ALL`], no heap.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NameCounters {
-    next: [u32; TOKEN_SLOTS],
+    next: [u32; Token::ALL.len()],
 }
 
 impl NameCounters {
     /// Counters that all start at [`FIRST_NUMBER`].
     pub fn new() -> NameCounters {
         NameCounters {
-            next: [FIRST_NUMBER; TOKEN_SLOTS],
+            next: [FIRST_NUMBER; Token::ALL.len()],
         }
     }
 
@@ -568,7 +573,7 @@ impl NameCounters {
     /// # Cost
     /// O(1).
     pub fn next(&mut self, kind: Token) -> u32 {
-        let slot = &mut self.next[usize::from(kind.value())];
+        let slot = &mut self.next[kind.index()];
         let number = *slot;
         *slot = number
             .checked_add(1)
@@ -582,7 +587,7 @@ impl NameCounters {
     /// # Cost
     /// O(1).
     pub fn peek(&self, kind: Token) -> u32 {
-        self.next[usize::from(kind.value())]
+        self.next[kind.index()]
     }
 
     /// Raises the counter of the kind to `next` if it is lower; a higher counter stays. Opening a file starts from
@@ -592,7 +597,7 @@ impl NameCounters {
     /// # Cost
     /// O(1).
     pub fn raise(&mut self, kind: Token, next: u32) {
-        let slot = &mut self.next[usize::from(kind.value())];
+        let slot = &mut self.next[kind.index()];
         *slot = (*slot).max(next);
     }
 }
@@ -778,6 +783,19 @@ mod tests {
         assert_eq!(counters.peek(Token::Line), FIRST_NUMBER + 1);
         assert_eq!(counters.peek(Token::Line), FIRST_NUMBER + 1);
         assert_eq!(counters.next(Token::Line), FIRST_NUMBER + 1);
+    }
+
+    #[test]
+    fn counters_have_one_slot_for_every_valid_token() {
+        let mut counters = NameCounters::new();
+        for (i, &token) in Token::ALL.iter().enumerate() {
+            assert_eq!(token.index(), i);
+            assert_eq!(counters.next(token), FIRST_NUMBER);
+            counters.raise(token, FIRST_NUMBER + u32::from(token.value()));
+        }
+        for token in Token::ALL {
+            assert_eq!(counters.peek(token), FIRST_NUMBER + u32::from(token.value()));
+        }
     }
 
     #[test]

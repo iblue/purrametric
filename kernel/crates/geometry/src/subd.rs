@@ -4,7 +4,7 @@
 pub mod sharpness;
 
 use crate::{NurbsSurface, Surface, SurfaceEval};
-use pm_numerics::{Range, Transform, Vec3};
+use pm_numerics::{Range, Transform, Vec3, equal_exact};
 use sharpness::Sharpness;
 use std::sync::Arc;
 
@@ -206,7 +206,11 @@ impl SubdChart {
         pair.sort_unstable();
         Arc::ptr_eq(&self.surface, &other.surface)
             && self.surface.smooth_pairs.binary_search(&pair).is_ok()
-            && self.placement() == other.placement()
+            && equal_exact(
+                &self.placement(),
+                &other.placement(),
+                "all charts of an instance receive the identical sequence of stored transforms",
+            )
             && (!self.surface.per_cage_face
                 || self.surface.patches[self.index].key.face == self.surface.patches[other.index].key.face)
     }

@@ -78,7 +78,7 @@ pub enum ReorderError {
 /// ([`Feature::driven`]).
 ///
 /// # Cost
-/// Clone O(1): a few counts of `Arc`s plus the counters, [`pm_naming::TOKEN_SLOTS`] × 4 bytes inline. A change of a
+/// Clone O(1): a few counts of `Arc`s plus the counters, four bytes inline per [`Token::ALL`] entry. A change of a
 /// shared clone copies the list of features (each a few pointers; a sketch is cloned in O(1)) or the list of states
 /// (O(bodies + sketches) per state).
 #[derive(Clone)]
