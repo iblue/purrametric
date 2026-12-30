@@ -211,6 +211,7 @@ impl Lattice<'_> {
         } else {
             domain.nodes.clone()
         };
+        let stock: Vec<_> = samples.iter().map(|s| s.stock.contains(&true)).collect();
         let targets: Vec<_> = samples
             .into_iter()
             .zip(&original)
@@ -218,6 +219,7 @@ impl Lattice<'_> {
             .collect();
         let fit = Fit::Contour {
             targets: &targets,
+            stock: &stock,
             paired,
         };
         let positions = net.fair(grid, &original, &material, &locked, fit)?;
@@ -277,5 +279,64 @@ impl Domain {
             grid: &self.grid,
             map: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_subd::VertexIndex;
+
+    use super::*;
+    use crate::{Resolution, structure::Structure, tests::bar};
+
+    #[test]
+    fn both_lattices_suppress_voxel_steps_on_an_inclined_sheet() {
+        // A rise of one cell every four columns. At the middle of the bar
+        // the intended plane bisects the step from layer 15 to layer 16.
+        // Eight samples per millimetre leave several rings on each side
+        // of the middle third even at twice the pitch.
+        const PITCH: f64 = 0.125;
+        const RUN: usize = 4;
+        let (world, mut study) = bar();
+        study.resolution = Resolution::Volume(PITCH * PITCH * PITCH);
+        let mut domain = Domain::new(&world, &study).unwrap();
+        let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+        let (rules, initial) = Rules::new(&mut domain, &system).unwrap();
+        let grid = &domain.grid;
+        assert_eq!(grid.n, [96, 32, 32]);
+        let material: Vec<_> = (0..grid.count())
+            .map(|i| {
+                let [x, _, z] = grid.coordinates(i);
+                !(2..94).contains(&x) || z < 4 + x / RUN
+            })
+            .collect();
+        let design = rules.restore(grid, &initial, &material).unwrap();
+        let (paired, map) = grid.paired().unwrap();
+        for lattice in [
+            Lattice { grid, map: None },
+            Lattice {
+                grid: &paired,
+                map: Some(&map),
+            },
+        ] {
+            let boundary = lattice.fit(&domain, &design, &domain.inside).unwrap();
+            let cage = &boundary.cage;
+            let layout = cage.compact_layout().unwrap();
+            let positions = cage.positions();
+            // Sample the limit sheet over eight periods away from the
+            // stock, the end plates and the underside of the bar.
+            let heights: Vec<_> = (0..positions.len())
+                .map(|i| layout.limit_position(VertexIndex::from_at(i), &positions))
+                .filter(|p| (4.0..8.0).contains(&p.x) && p.y.abs() < 0.6 && p.z > -1.0)
+                .map(|p| (p.z - (p.x - 6.0) / RUN as f64) / PITCH + 0.5)
+                .collect();
+            assert!(heights.len() >= 64);
+            let bias = heights.iter().sum::<f64>() / heights.len() as f64;
+            let variance = heights.iter().map(|h| (h - bias) * (h - bias)).sum::<f64>() / heights.len() as f64;
+            // Keep the offset below a sixteenth of a voxel and the RMS
+            // ripple around that offset below a fiftieth of a voxel.
+            assert!(bias.abs() < 1.0 / 16.0, "{bias}");
+            assert!(pm_numerics::sqrt(variance) < 1.0 / 50.0, "{variance}");
+        }
     }
 }

@@ -1,6 +1,8 @@
 //! Fairing of a control net with arbitrary topology. Each step reads the same
 //! old positions at every vertex, including all images under a shape constraint.
 
+mod diffusion;
+
 use std::collections::BTreeSet;
 
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify};
@@ -40,7 +42,11 @@ const CONTRACTION: f64 = super::CROSSING_MARGIN / 2.0;
 #[derive(Clone, Copy)]
 pub(super) enum Fit<'a> {
     Lattice,
-    Contour { targets: &'a [Vec3], paired: bool },
+    Contour {
+        targets: &'a [Vec3],
+        paired: bool,
+        stock: &'a [bool],
+    },
 }
 
 /// Two opposite sides of a single layer, paired across the material of a
@@ -110,6 +116,15 @@ struct Ring {
     ties: usize,
 }
 
+impl Ring {
+    /// Unnormalised umbrella stencil from the common positions of a pass.
+    fn sum(&self, positions: &[Vec3]) -> Vec3 {
+        self.adjacent
+            .iter()
+            .fold(Vec3::ZERO, |sum, &j| sum + (positions[j] - positions[self.at]))
+    }
+}
+
 impl Net {
     /// Collect all free adjacency once. In an extrusion the only contributors
     /// are neighbours in the same section, including on both end planes.
@@ -177,7 +192,7 @@ impl Net {
         let rings = self.rings(grid, nodes, locked, &ties)?;
         let (base, pairs) = match fit {
             Fit::Lattice => (nodes, pairs),
-            Fit::Contour { targets, paired } => (targets, if paired { PAIRED_PASSES } else { pairs }),
+            Fit::Contour { targets, paired, .. } => (targets, if paired { PAIRED_PASSES } else { pairs }),
         };
         let mut positions = base.to_vec();
         let mut next = positions.clone();
@@ -185,11 +200,7 @@ impl Net {
             for step in [RELAX, reverse] {
                 for ring in &rings {
                     let i = ring.at;
-                    let mut shift = ring
-                        .adjacent
-                        .iter()
-                        .fold(Vec3::ZERO, |sum, &j| sum + (positions[j] - positions[i]))
-                        * (step / ring.adjacent.len() as f64);
+                    let mut shift = ring.sum(&positions) * (step / ring.adjacent.len() as f64);
                     if ring.cap {
                         shift = shift.perpendicular_to(grid.frame.z());
                     }
@@ -231,7 +242,9 @@ impl Net {
                 }
             }
         }
-        if matches!(fit, Fit::Lattice) {
+        if let Fit::Contour { stock, .. } = fit {
+            self.diffuse(&rings, &mut positions, &mut next, &ties, stock);
+        } else {
             for ring in rings {
                 positions[ring.at] = grid.confine(positions[ring.at], ring.cap);
             }

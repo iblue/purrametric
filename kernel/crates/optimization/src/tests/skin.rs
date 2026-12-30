@@ -165,6 +165,9 @@ fn a_free_cantilever_keeps_its_openings_within_the_measured_mass() {
         .collect();
     assert_eq!(skin.len(), 1, "the connected skin of the cantilever");
     assert!(skin[0].charts().count() > 100);
+    let restored = study.restore(&world, &result.report.checkpoint).unwrap();
+    assert_eq!(restored.report.best, best);
+    assert_eq!(restored.report.cage.positions(), cage.positions());
     assert!(body.faces().count() < result.report.dimensions.into_iter().product::<usize>());
     let rebuilt = study.evaluate_cages(&world, cage.clone(), None).unwrap();
     assert_eq!(rebuilt.report.mass, best.mass);

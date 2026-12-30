@@ -106,9 +106,24 @@ Each exposed sample measures one coordinate of the four incident controls. Where
 
 A missing neighbour outside the stock gives a clearance measurement. The fit extends half a control span past the first missing sample or the grid boundary. A fitted box uses half a fine interval. Required sites keep at least one fine interval of clearance. At a turn where a stock wall reaches the bounding box, the paired fit doubles the stock displacement to cover the rounding at the rim. Controls on aligned fixture and load patches stay fixed during smoothing.
 
-Each fairing pass uses the same previous positions at every moving control. A forward and reverse Laplacian step suppress alternating steps. After each pair the fit moves one eighth of the net diffusion step towards the observations. Opposite sides of one-interval webs and slots share a correction for contraction beyond an eighth of their original control interval. Expansion is free. The limit conversion checks orientation before trimming. The result then passes the same mass and equilibrium checks as a constrained fit.
+Each fairing pass uses the same previous positions at every moving control. A forward and reverse Laplacian step suppress alternating steps. After each pair the fit moves one eighth of the net diffusion step towards the observations. Opposite sides of one-interval webs and slots share a correction for contraction beyond an eighth of their original control interval. Expansion is free. The resulting net fixes the connectivity, normals and movement bounds for surface diffusion.
 
-For N sample cells and B exposed sides, constructing the net needs O(N + B log B) time and O(N + B) storage. Each pair of smoothing passes takes O(B) time without further allocations. Each lattice can require one stock trim. Extraordinary Vertices can produce several limit patches per control polygon, so the finished Face count can exceed that of a swept profile.
+#### Removing steps on free sheets
+
+The final pass smooths changes in signed curvature. A constant curvature estimate gives zero motion, including on a uniformly sampled cylinder. Every moving control travels along its initial normal, computed from the sum of the incident polygon area vectors. The estimate is the normal component of the offset to the mean of its neighbours, divided by the mean squared Edge length. All controls sample the same positions before any move.
+
+| Condition | Effect on diffusion |
+| --- | --- |
+| Protected control, unresolved span or unresolved projected area | Hold the position and omit its exchange links. |
+| Exactly one endpoint has a stock clearance observation | Omit the link so clearance beyond the trim cannot drive an exchange with the inner sheet. |
+| Normals perpendicular within resolution or pointing more than a right angle apart | Omit the link across the turn. |
+| Other Edge between moving controls | Exchange the difference of the two curvature estimates, weighted by the squared cosine between normals, half the harmonic mean of the squared spans and the smaller projected area per neighbour. |
+
+The endpoints receive opposite contributions. Dividing each sum by the projected area at that control balances the area-weighted normal displacements before clipping. On a regular sheet a mode with normalized Laplacian eigenvalue λ retains a fraction 1 − λ²/8 per step. Over 96 steps a ripple with a period of six control Edges loses more than half its amplitude. A wave twice as long retains more than 90 percent.
+
+The total movement stays within one eighth of the shortest incident Edge. Across a one-interval tie each side can use at most half the clearance above half an interval. A tighter tie permits no further motion. Trimming and clipping can change volume. The limit conversion checks orientation before trimming, then the optimizer checks mass and equilibrium on the finished Body. Restoring a saved study checks the fit version. Explicit cage edits go straight to reconstruction and analysis.
+
+For N sample cells and B exposed sides, constructing the net needs O(N + B log B) time and O(N + B) storage. The diffusion stage reuses the position scratch buffer for normals. On a 64-bit target the stock flag and optional index take 17 bytes per lattice node in separate arrays. Two vectors reserve 96 bytes per moving control and 24 bytes per net Edge for the exchange links. Each smoothing pass takes O(B) time without further allocations. Each lattice can require one stock trim. Extraordinary Vertices can produce several limit patches per control polygon, so the finished Face count can exceed that of a swept profile.
 
 ### Constrained profiles and thickness
 

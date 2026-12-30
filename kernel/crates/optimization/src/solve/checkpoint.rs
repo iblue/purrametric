@@ -15,6 +15,9 @@ use pm_topology::World;
 /// The version of the discrete problem, evolution, surface and checkpoint encoding.
 /// A different version is a cache miss, independent of the version of the containing part.
 const VERSION: u8 = 7;
+/// The fit occupies the high bits of the problem tag. Zero denotes the
+/// constrained construction. The low bit records a verification grid.
+const CONTOUR_VERSION: u8 = 2;
 /// The small work history is bounded by the number of cycles and mass corrections.
 const SUPPORT_RELATIONS: [Support; 3] = [Support::Cone, Support::Direct, Support::Stack];
 const MOST_STEPS: usize = SUPPORT_RELATIONS.len()
@@ -59,7 +62,8 @@ impl Writer {
     /// clamped nodes and actual nodal load vector. No transient World IDs occur.
     fn problem(&mut self, problem: &Problem) {
         // The fit determines the cut elements even for identical material bits.
-        self.bits(&[problem.verification.is_some(), problem.contour]);
+        let fit = if problem.contour { CONTOUR_VERSION } else { 0 };
+        self.0.push((fit << 1) | u8::from(problem.verification.is_some()));
         if let Some(full) = &problem.verification {
             self.domain(problem, full);
         }
