@@ -79,10 +79,12 @@ function previews(page: Page) {
  */
 async function comesBack(page: Page): Promise<void> {
   await expect(async () => {
-    if ((await snapshot(page)).connection === 'unreachable') {
+    let state = await snapshot(page);
+    if (state.connection === 'unreachable') {
       await page.getByRole('button', { name: 'Try again', exact: true }).click({ timeout: CLICK_MS });
+      state = await snapshot(page);
     }
-    expect((await previews(page)).status).toBe('lost');
+    expect(state).toMatchObject({ connection: 'ready', preview: 'lost' });
   }).toPass();
 }
 
