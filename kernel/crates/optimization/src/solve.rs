@@ -191,6 +191,8 @@ struct Problem {
     study: Study,
     support: Support,
     masks: Masks,
+    /// The search fits one closed, crease-free net to its three-dimensional field.
+    contour: bool,
     domain: Domain,
     verification: Option<Domain>,
     rules: Rules,
@@ -437,7 +439,14 @@ impl Study {
         });
         let total = search.as_ref().map_or(1, |s| SEARCH_STEPS + s.budget.estimate());
         let masks = Masks::new(world, self, &domain.grid)?;
+        let contour = search.is_some()
+            && !domain.grid.polar()
+            && !domain.grid.extrude
+            && domain.grid.support.is_none()
+            && self.retain.is_empty()
+            && self.exclude.is_empty();
         let problem = Arc::new(Problem {
+            contour,
             source: world.clone(),
             study: self.clone(),
             support,
@@ -965,7 +974,12 @@ impl Problem {
     /// Rebuild, trim, check the print normals and measure the solid.
     fn reconstruct(&self, design: &Design) -> Result<Solid, Failure> {
         let domain = &self.domain;
-        let blank = design.blank(&domain.grid);
+        let grid = &domain.grid;
+        if self.contour && !design.field().is_empty() {
+            let (prepared, body, cage) = domain.contour(design, &self.rules, &self.masks)?;
+            return Solid::measure(domain, prepared, body, Arc::new(cage), None);
+        }
+        let blank = design.blank(grid);
         let mut prepared = self.masks.world.clone();
         let (body, cage, thickness) = if let Some((id, cage, tool)) =
             domain.trimmed(&blank, &mut prepared, Some((&self.masks, self.limits.mass)))

@@ -1,0 +1,281 @@
+//! Fit one closed Cartesian control net to the material field. All sides share
+//! vertices, including at a change of dominant direction or a branching web.
+//! The net runs past stock contacts so the source Faces trim the limit surface.
+
+use std::{array, borrow::Cow};
+
+use pm_analysis::AnalysisWorld;
+use pm_numerics::{Vec3, clamp_exact};
+use pm_subd::Cage;
+use pm_topology::{BodyId, World};
+
+use super::fairing::Fit;
+use super::{Boundary, CROSSING_MARGIN, Design, Domain, Grid, Net, Patch, SIDES};
+use crate::Failure;
+use crate::design::Rules;
+use crate::masks::Masks;
+
+/// The first missing sample along the outward grid direction.
+/// Only a cell inside every image of the stock carries a field value.
+#[derive(Clone, Copy)]
+enum Outside {
+    Air(usize),
+    Stock,
+    Bound,
+}
+
+/// A measurement constrains only the coordinate along its sample line.
+/// The sums are displacements from the control lattice. A stock contact
+/// records its axis even when its Face is oblique to that line.
+#[derive(Clone, Copy, Default)]
+struct Samples {
+    sums: [f64; 3],
+    count: [usize; 3],
+    stock: [bool; 3],
+    at_bound: bool,
+}
+
+impl Samples {
+    fn include(&mut self, axis: usize, delta: f64, outside: Outside) {
+        self.sums[axis] += delta;
+        self.count[axis] += 1;
+        self.stock[axis] |= !matches!(outside, Outside::Air(_));
+        self.at_bound |= matches!(outside, Outside::Bound);
+    }
+
+    /// The least-squares translation per coordinate is the mean observation.
+    /// At a stock rim on the box, extend the paired net by a second half
+    /// span on both sides to cover the rounding of the convex turn.
+    fn shift(self, extend_rim: bool) -> Vec3 {
+        let rim = extend_rim && self.at_bound && self.stock.into_iter().filter(|&b| b).count() > 1;
+        array::from_fn(|i| {
+            let mean = self.sums[i] / self.count[i].max(1) as f64;
+            if rim && self.stock[i] { 2.0 * mean } else { mean }
+        })
+        .into()
+    }
+}
+
+/// A Cartesian control lattice and the assignment of the fine samples.
+/// The identity assignment borrows the unmodified design grid.
+struct Lattice<'a> {
+    grid: &'a Grid,
+    map: Option<&'a [Vec<usize>; 3]>,
+}
+
+impl Lattice<'_> {
+    fn cell(&self, fine: &Grid, i: usize) -> usize {
+        if let Some(map) = self.map {
+            let p = fine.coordinates(i);
+            self.grid.index(array::from_fn(|a| map[a][p[a]]))
+        } else {
+            i
+        }
+    }
+
+    /// The identity fit keeps every design cell. With paired intervals,
+    /// even a strut one fine cell thick contributes to the union.
+    fn occupancy<'d>(&self, fine: &Grid, design: &'d Design) -> Result<Cow<'d, [bool]>, Failure> {
+        if self.map.is_none() {
+            return Ok(Cow::Borrowed(&design.material));
+        }
+        let mut material = vec![false; self.grid.count()];
+        for (i, &solid) in design.material.iter().enumerate() {
+            if solid {
+                material[self.cell(fine, i)] = true;
+            }
+        }
+        if self.erases_opening(fine, &design.material, &material) {
+            return Err(Failure::Surface);
+        }
+        Ok(Cow::Owned(material))
+    }
+
+    /// A void with a full stencil of air must still have air within one
+    /// fine interval. A thinner slot has a resolved interior when the
+    /// same gap separates its two walls at all four lateral neighbours.
+    /// Pairing can swallow at most two consecutive empty intervals.
+    fn erases_opening(&self, fine: &Grid, solid: &[bool], material: &[bool]) -> bool {
+        let covered = |i| material[self.cell(fine, i)];
+        for (i, &on) in solid.iter().enumerate() {
+            if on || !covered(i) {
+                continue;
+            }
+            let neighbors = fine.neighbors(i);
+            if neighbors.iter().all(|n| n.is_some_and(|j| !solid[j] && covered(j))) {
+                return true;
+            }
+            for axis in 0..fine.n.len() {
+                let low = 2 * axis;
+                if !neighbors[low].is_some_and(|j| solid[j]) {
+                    continue;
+                }
+                let gap = |at| {
+                    let sides = fine.neighbors(at);
+                    if solid[at] || !covered(at) || !solid[sides[low]?] {
+                        return None;
+                    }
+                    let next = sides[low + 1]?;
+                    if solid[next] {
+                        Some(1)
+                    } else if covered(next) && solid[fine.neighbors(next)[low + 1]?] {
+                        Some(2)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(width) = gap(i)
+                    && neighbors
+                        .iter()
+                        .enumerate()
+                        .all(|(s, n)| s / 2 == axis || n.and_then(gap) == Some(width))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Measure from the common fine cell side towards the air. Crossing
+    /// bounds reserve a quarter of each incident interval on graded grids.
+    /// At a stock boundary the target lies half a control span beyond the
+    /// box or the first missing sample. A fitted block has exact box
+    /// planes, so its clearance uses the fine pitch. Keep one full fine
+    /// interval at fixtures, where the endpoint cannot move in fairing.
+    fn distance(&self, domain: &Domain, design: &Design, i: usize, outside: Outside, width: f64) -> f64 {
+        if let Outside::Air(j) = outside {
+            let Some(t) = design.crossing(i, j) else { return 0.0 };
+            let spacing = domain.centers[i].dist(domain.centers[j]);
+            return clamp_exact(
+                t * spacing - width * 0.5,
+                -width * CROSSING_MARGIN,
+                (2.0 * spacing - width) * CROSSING_MARGIN,
+                "reserve half of each layer between opposite contour observations",
+            );
+        }
+        let half_span = if self.map.is_some() && !domain.grid.block {
+            1.0
+        } else {
+            0.5
+        };
+        let beyond = if matches!(outside, Outside::Stock) {
+            half_span + 0.5
+        } else if domain.required[i] {
+            1.0
+        } else {
+            half_span
+        };
+        width * beyond
+    }
+
+    /// Fit each exposed side from the fine samples facing it. All observations
+    /// at a shared corner contribute before the fairing starts.
+    fn fit(&self, domain: &Domain, design: &Design, inside: &[bool]) -> Result<Boundary, Failure> {
+        let fine = &domain.grid;
+        let grid = self.grid;
+        let material = self.occupancy(fine, design)?;
+        let mut net = Net::default();
+        for (i, s, _) in grid.exposed(&material) {
+            net.add(grid.polygon(i, s)?, Patch::Free, None)?;
+        }
+        let mut samples = vec![Samples::default(); grid.node_count()];
+        let mut locked = vec![false; samples.len()];
+        for (i, s, other) in fine.exposed(&design.material) {
+            let cell = self.cell(fine, i);
+            if grid.neighbors(cell)[s].is_some_and(|j| material[j]) {
+                continue;
+            }
+            let axis = s / 2;
+            let x = fine.coordinates(i)[axis];
+            let width = fine.at(axis, x + 1) - fine.at(axis, x);
+            let outside = match other {
+                Some(j) if inside[j] => Outside::Air(j),
+                Some(_) => Outside::Stock,
+                None => Outside::Bound,
+            };
+            let distance = self.distance(domain, design, i, outside, width);
+            let plane = fine.at(axis, x + s % 2);
+            let base = grid.at(axis, grid.coordinates(cell)[axis] + s % 2);
+            let delta = plane - base + if s.is_multiple_of(2) { -distance } else { distance };
+            let nodes = grid.nodes(cell);
+            let fixed = domain.protected.contains_key(&(i, s));
+            for id in SIDES[s].map(|j| nodes[j]) {
+                samples[id].include(axis, delta, outside);
+                locked[id] |= fixed;
+            }
+        }
+        let paired = self.map.is_some();
+        let original = if paired {
+            (0..grid.node_count()).map(|i| grid.position(i)).collect()
+        } else {
+            domain.nodes.clone()
+        };
+        let targets: Vec<_> = samples
+            .into_iter()
+            .zip(&original)
+            .map(|(s, &p)| p + grid.frame.global_vector(s.shift(paired && !fine.block)))
+            .collect();
+        let fit = Fit::Contour {
+            targets: &targets,
+            paired,
+        };
+        let positions = net.fair(grid, &original, &material, &locked, fit)?;
+        net.finish(grid, original, positions, &locked, false)
+    }
+}
+
+impl Domain {
+    /// Build and trim a free volume in a private World. A paired lattice can
+    /// pinch at a diagonal or produce a sliver at the trim. Retry the full
+    /// lattice from the same observations if any construction check fails.
+    ///
+    /// # Preconditions
+    /// The design and rules describe the same Cartesian volume without
+    /// manufacturing constraints or material tools.
+    ///
+    /// # Errors
+    /// Returns the full-resolution construction or trim error when neither fit closes.
+    ///
+    /// # Cost
+    /// Linear storage in the grid, a sorted boundary edge map and at most
+    /// two limit conversions and stock intersections.
+    pub(crate) fn contour(
+        &self,
+        design: &Design,
+        rules: &Rules,
+        masks: &Masks,
+    ) -> Result<(World, BodyId, Cage), Failure> {
+        // A sample outside any image of the stock lies beyond the common
+        // design space, even if it is inside the unreflected source.
+        let mut inside = vec![false; self.grid.count()];
+        for group in &rules.groups {
+            for &i in &group.cells {
+                inside[i] = true;
+            }
+        }
+        let build = |lattice: Lattice<'_>| {
+            let mut boundary = lattice.fit(self, design, &inside)?;
+            let mut world = masks.world.clone();
+            let skin = boundary.build_profile(self, &mut world)?;
+            let body = masks.finish(&mut world, skin, self, true, Some(&boundary.cage))?;
+            let faces: Vec<_> = world.body(body).faces().map(|f| f.id()).collect();
+            if !world.check_faces(&faces).is_empty() {
+                return Err(Failure::Surface);
+            }
+            Ok((world, body, boundary.cage))
+        };
+        if let Some((grid, map)) = self.grid.paired()
+            && let Ok(result) = build(Lattice {
+                grid: &grid,
+                map: Some(&map),
+            })
+        {
+            return Ok(result);
+        }
+        build(Lattice {
+            grid: &self.grid,
+            map: None,
+        })
+    }
+}

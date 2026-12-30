@@ -108,6 +108,26 @@ fn a_bending_section_crossing_the_response_limit_is_sized_on_the_finished_body()
     }
 }
 
+fn verify_free_skin(world: &World, study: &Study, result: &Solution) -> (World, BodyId) {
+    use pm_face_algorithms::FaceAlgorithmsFaceRef;
+    let cage = &result.report.cage;
+    assert!(result.report.thickness.is_none());
+    assert!(cage.edges().all(|(_, e)| e.sharpness() == pm_subd::Sharpness::Smooth));
+    assert!(cage.vertices().all(|(_, v)| !v.is_corner()));
+    let (part, id) = verify(world, result);
+    let original = world.body(study.source);
+    let body = part.body(id);
+    for edge in body.edges().filter(|e| !e.is_smooth()) {
+        assert!(
+            edge.faces().any(|f| matches!(f.surface(), Surface::Plane(_))
+                && original.faces().any(|stock| f.shares_surface(stock).unwrap())),
+            "{:?}",
+            edge.id()
+        );
+    }
+    (part, id)
+}
+
 #[test]
 fn a_free_cantilever_keeps_its_openings_within_the_measured_mass() {
     let (mut world, mut study) = bar();
@@ -121,9 +141,46 @@ fn a_free_cantilever_keeps_its_openings_within_the_measured_mass() {
     let result = study.solve(&world, None).unwrap();
     let best = result.report.best;
     assert!(best.mass <= best.original_mass * 0.60);
-    assert!(result.report.thickness.is_some());
-    let (part, id) = verify(&world, &result);
-    assert!(part.body(id).faces().count() < 100);
+    assert!(best.mass > best.original_mass * 0.59);
+    let (part, id) = verify_free_skin(&world, &study, &result);
+    let cage = &result.report.cage;
+    assert!(cage.vertex_count() + cage.face_count() <= cage.edge_count());
+    assert!(part.body(id).faces().count() < result.report.dimensions.into_iter().product::<usize>());
+    let rebuilt = study.evaluate_cages(&world, cage.clone(), None).unwrap();
+    assert_eq!(rebuilt.report.mass, best.mass);
+    assert_eq!(rebuilt.report.best.stress, best.stress);
+}
+
+#[test]
+fn the_volume_fit_keeps_resolved_slots_between_paired_intervals() {
+    use pm_face_algorithms::{Containment3, prelude::*};
+
+    let (world, mut study) = bar();
+    study.resolution = Resolution::Volume(0.125);
+    let mut domain = Domain::new(&world, &study).unwrap();
+    let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+    let (rules, initial) = Rules::new(&mut domain, &system).unwrap();
+    let grid = &domain.grid;
+    assert_eq!(grid.n, [24, 8, 8]);
+    let masks = crate::masks::Masks::new(&world, &study, grid).unwrap();
+    // In the first two cases both pairs meeting the slot contain
+    // material. The third slot occupies a whole pair.
+    for slot in [2..3, 2..4, 3..5] {
+        let material: Vec<_> = (0..grid.count())
+            .map(|i| {
+                let [x, y, _] = grid.coordinates(i);
+                !(4..20).contains(&x) || !slot.contains(&y)
+            })
+            .collect();
+        let design = rules.restore(grid, &initial, &material).unwrap();
+        let (built, id, cage) = domain.contour(&design, &rules, &masks).unwrap();
+        assert_eq!(cage.vertex_count() + cage.face_count(), cage.edge_count());
+        let y = (grid.at(1, slot.start) + grid.at(1, slot.end)) * 0.5;
+        let gap = grid
+            .frame
+            .global(Vec3::new((grid.at(0, 0) + grid.at(0, grid.n[0])) * 0.5, y, 0.0));
+        assert!(matches!(built.body(id).classify(gap, None), Containment3::Outside));
+    }
 }
 
 #[test]
@@ -422,35 +479,39 @@ fn the_printed_plate_connects_each_layer_to_the_loaded_flange() {
     }
 }
 
-#[test]
-fn an_extrusion_across_a_bent_arm_converges_with_a_thin_web() {
+/// The bent stock profile in the YZ plane, in millimetres.
+const ARM: [(f64, f64); 7] = [
+    (49.00830258302583, -3.7822864152408617),
+    (-9.801660516605166, 69.32656967332002),
+    (-122.57841328413285, 67.48155122313553),
+    (-122.57841328413285, 114.76014900911339),
+    (11.89790975689509, 116.96017065395638),
+    (101.59132841328415, 35.42435565117981),
+    (101.59132841328415, -8.85608715324824),
+];
+
+fn bent_arm(offset: f64) -> (World, Study) {
     let (mut world, mut study) = bar();
-    let corners = [
-        (49.00830258302583, -3.7822864152408617),
-        (-9.801660516605166, 69.32656967332002),
-        (-122.57841328413285, 67.48155122313553),
-        (-122.57841328413285, 114.76014900911339),
-        (11.89790975689509, 116.96017065395638),
-        (101.59132841328415, 35.42435565117981),
-        (101.59132841328415, -8.85608715324824),
-    ]
-    .into_iter()
-    .rev()
-    .map(|(y, z)| Vec3::new(0.0, y, z))
-    .collect();
+    let corners = ARM.into_iter().rev().map(|(y, z)| Vec3::new(offset, y, z)).collect();
     let source = polygon(
         &mut world,
         corners,
-        Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap(),
+        Frame::new(Vec3::X * offset, Vec3::X, Vec3::Y).unwrap(),
         30.0,
     );
     study.source = source;
     study.fixed = vec![planar(&world, source, Vec3::Y)];
     study.loads = vec![(vec![planar(&world, source, -Vec3::Y)], Action::Force(-Vec3::Z * 100.0))];
-    study.shapes = vec![Shape::Extrude(Vec3::Z)];
-    study.resolution = Resolution::Automatic(4);
     study.limits = vec![Limit::MassFraction(0.30)];
     study.material = aluminium();
+    (world, study)
+}
+
+#[test]
+fn an_extrusion_across_a_bent_arm_converges_with_a_thin_web() {
+    let (world, mut study) = bent_arm(0.);
+    study.shapes = vec![Shape::Extrude(Vec3::Z)];
+    study.resolution = Resolution::Automatic(4);
     let solution = study.start(&world).unwrap().finish().unwrap();
     let report = &solution.report;
     assert!(report.mass <= report.best.original_mass * 0.30);
@@ -518,4 +579,37 @@ fn periodic_web_keeps_both_complete_annular_contacts() {
     assert!(solution.report.best.stress < 16.);
     assert!(solution.report.best.displacement < 0.014);
     assert!(solution.report.best.mass <= solution.report.best.original_mass * 0.3);
+}
+
+#[test]
+fn the_mirrored_arm_has_one_smooth_web_and_an_unbroken_stock_rim() {
+    use pm_face_algorithms::{Containment, FaceAlgorithmsFaceRef};
+
+    let (world, mut study) = bent_arm(-15.);
+    study.shapes = vec![Shape::Mirror(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap())];
+    study.resolution = Resolution::Volume(10.);
+    let solution = study.solve(&world, None).unwrap();
+    let best = solution.report.best;
+    assert!(best.mass <= best.original_mass * 0.30);
+    assert!(best.stress < 8.0 && best.compliance < 4.5, "{best:?}");
+    let (built, id) = verify_free_skin(&world, &study, &solution);
+
+    // Follow the sloping stock plane through both sampled transitions.
+    // The same trimmed Face must reach both side walls throughout the strip.
+    let (start, end) = (ARM[4], ARM[5]);
+    let slope = (end.1 - start.1) / (end.0 - start.0);
+    let covers = |face: pm_topology::FaceRef<'_>| {
+        let Surface::Plane(plane) = face.surface() else {
+            return false;
+        };
+        (70..=83).all(|y| {
+            let y = f64::from(y);
+            let z = start.1 + (y - start.0) * slope;
+            [-14.99, 0.0, 14.99].into_iter().all(|x| {
+                let p = plane.frame().local(Vec3::new(x, y, z));
+                p.z.abs() < pm_numerics::LINEAR_RESOLUTION && matches!(face.classify(p.xy()), Containment::Inside)
+            })
+        })
+    };
+    assert!(built.body(id).faces().any(covers));
 }

@@ -58,7 +58,8 @@ impl Writer {
     /// The fitted grid, constitutive parameters, allowable cells, groups, constraints,
     /// clamped nodes and actual nodal load vector. No transient World IDs occur.
     fn problem(&mut self, problem: &Problem) {
-        self.0.push(u8::from(problem.verification.is_some()));
+        // The fit determines the cut elements even for identical material bits.
+        self.bits(&[problem.verification.is_some(), problem.contour]);
         if let Some(full) = &problem.verification {
             self.domain(problem, full);
         }

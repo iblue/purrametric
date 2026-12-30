@@ -3,9 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify};
 
-use super::{Design, Domain, Net, Patch};
+use super::{Grid, Net, Patch};
 use crate::Failure;
 use crate::grid::SIDES;
 
@@ -25,25 +25,60 @@ const SHEET_PAIRS: usize = 48;
 /// down to the three pairs needed to remove alternating grid ripples.
 const FULL_WIDTH: usize = 16;
 
+/// At twice the pitch, half the passes give twice the fine-grid
+/// variance, covering the uncertainty within each pair of samples.
+const PAIRED_PASSES: usize = SHEET_PAIRS / 2;
+/// At each pair of passes spend one eighth of the net diffusion step
+/// pulling the fit back towards its observations.
+const DATA_WEIGHT: f64 = NET_STEP / 8.0;
+/// Allow the two sides together to lose half of one crossing margin
+/// before opposing the contraction of a fitted layer.
+const CONTRACTION: f64 = super::CROSSING_MARGIN / 2.0;
+
+/// The reference positions for the fairing. Observations use the same
+/// node numbering as the control lattice, including its fixed corners.
+#[derive(Clone, Copy)]
+pub(super) enum Fit<'a> {
+    Lattice,
+    Contour { targets: &'a [Vec3], paired: bool },
+}
+
 /// Two opposite sides of a single layer, paired across the material of a
 /// thin web or the air of a narrow slot. The direction is unit length.
 struct Tie {
     ends: [usize; 2],
     direction: Vec3,
+    width: f64,
 }
 
-impl Domain {
+impl Tie {
+    /// A lattice tie restores the original separation. A contour tie
+    /// permits expansion and corrects only a resolved loss past its allowance.
+    fn correction(&self, change: Vec3, fit: Fit<'_>) -> Vec3 {
+        let shift = change.dot(self.direction);
+        let excess = match fit {
+            Fit::Lattice => shift,
+            Fit::Contour { .. } => {
+                let residual = shift + self.width * CONTRACTION;
+                match classify(residual, LINEAR_RESOLUTION) {
+                    Comparison::Less => residual,
+                    Comparison::Within | Comparison::Greater => 0.0,
+                }
+            }
+        };
+        self.direction * (0.5 * excess)
+    }
+}
+
+impl Grid {
     /// Each pair of corners is represented once, even on a periodic seam.
     /// Coincident corners of a wedge have no separation to preserve.
-    fn ties(&self, design: &Design) -> Vec<Tie> {
+    fn ties(&self, nodes: &[Vec3], material: &[bool]) -> Vec<Tie> {
         let mut pairs = BTreeSet::new();
-        for (i, &solid) in design.material.iter().enumerate() {
-            for (axis, pair) in self.grid.neighbors(i).as_chunks::<2>().0.iter().enumerate() {
-                if pair
-                    .iter()
-                    .all(|other| other.is_some_and(|j| design.material[j]) != solid)
-                {
-                    let nodes = self.grid.nodes(i);
+        for (i, &solid) in material.iter().enumerate() {
+            for (axis, pair) in self.neighbors(i).as_chunks::<2>().0.iter().enumerate() {
+                if pair.iter().all(|other| other.is_some_and(|j| material[j]) != solid) {
+                    let nodes = self.nodes(i);
                     for v in SIDES[2 * axis] {
                         let a = nodes[v];
                         let b = nodes[v | (1 << axis)];
@@ -55,10 +90,11 @@ impl Domain {
         pairs
             .into_iter()
             .filter_map(|[a, b]| {
-                let direction = (self.nodes[b] - self.nodes[a]).normalized()?;
+                let direction = (nodes[b] - nodes[a]).normalized()?;
                 Some(Tie {
                     ends: [a, b],
                     direction,
+                    width: nodes[b].dist(nodes[a]),
                 })
             })
             .collect()
@@ -77,11 +113,10 @@ struct Ring {
 impl Net {
     /// Collect all free adjacency once. In an extrusion the only contributors
     /// are neighbours in the same section, including on both end planes.
-    fn rings(&self, domain: &Domain, locked: &[bool], ties: &[Tie]) -> Result<Vec<Ring>, Failure> {
-        let grid = &domain.grid;
-        let mut links = vec![Vec::new(); domain.nodes.len()];
-        let mut cap = vec![false; domain.nodes.len()];
-        let mut degree = vec![0usize; domain.nodes.len()];
+    fn rings(&self, grid: &Grid, nodes: &[Vec3], locked: &[bool], ties: &[Tie]) -> Result<Vec<Ring>, Failure> {
+        let mut links = vec![Vec::new(); nodes.len()];
+        let mut cap = vec![false; nodes.len()];
+        let mut degree = vec![0usize; nodes.len()];
         for tie in ties {
             for i in tie.ends {
                 degree[i] += 1;
@@ -96,7 +131,7 @@ impl Net {
             if seam.first == Patch::Cap && other == Patch::Cap {
                 continue;
             }
-            let edge = domain.nodes[a] - domain.nodes[b];
+            let edge = nodes[a] - nodes[b];
             if grid.extrude
                 && edge
                     .normalized()
@@ -124,17 +159,27 @@ impl Net {
     /// across each one-cell layer. The two sides share the correction equally.
     /// At a junction each vertex takes the mean of its incident corrections.
     /// Work per pair is linear in the boundary size, with no allocations.
-    pub(super) fn fair(&self, domain: &Domain, design: &Design, locked: &[bool]) -> Result<Vec<Vec3>, Failure> {
-        let grid = &domain.grid;
+    pub(super) fn fair(
+        &self,
+        grid: &Grid,
+        nodes: &[Vec3],
+        material: &[bool],
+        locked: &[bool],
+        fit: Fit<'_>,
+    ) -> Result<Vec<Vec3>, Failure> {
         let (pairs, reverse, ties) = if grid.extrude {
             (SECTION_PAIRS, -RELAX, Vec::new())
         } else {
             let width = grid.n.into_iter().fold(FULL_WIDTH, usize::min);
             let scaled = SHEET_PAIRS * width * width / (FULL_WIDTH * FULL_WIDTH);
-            (scaled.max(SECTION_PAIRS), NET_STEP - RELAX, domain.ties(design))
+            (scaled.max(SECTION_PAIRS), NET_STEP - RELAX, grid.ties(nodes, material))
         };
-        let rings = self.rings(domain, locked, &ties)?;
-        let mut positions = domain.nodes.clone();
+        let rings = self.rings(grid, nodes, locked, &ties)?;
+        let (base, pairs) = match fit {
+            Fit::Lattice => (nodes, pairs),
+            Fit::Contour { targets, paired } => (targets, if paired { PAIRED_PASSES } else { pairs }),
+        };
+        let mut positions = base.to_vec();
         let mut next = positions.clone();
         for _ in 0..pairs {
             for step in [RELAX, reverse] {
@@ -152,6 +197,12 @@ impl Net {
                 }
                 std::mem::swap(&mut positions, &mut next);
             }
+            if let Fit::Contour { targets, .. } = fit {
+                for ring in &rings {
+                    let i = ring.at;
+                    positions[i] = positions[i] + (targets[i] - positions[i]) * DATA_WEIGHT;
+                }
+            }
             if !ties.is_empty() {
                 // Accumulate in the spare buffer. Entries outside the moving
                 // rings stay at their original positions in both buffers.
@@ -162,8 +213,8 @@ impl Net {
                 }
                 for tie in &ties {
                     let [a, b] = tie.ends;
-                    let relative = (positions[b] - domain.nodes[b]) - (positions[a] - domain.nodes[a]);
-                    let correction = tie.direction * (0.5 * relative.dot(tie.direction));
+                    let relative = (positions[b] - base[b]) - (positions[a] - base[a]);
+                    let correction = tie.correction(relative, fit);
                     next[a] = next[a] + correction;
                     next[b] = next[b] - correction;
                 }
@@ -175,13 +226,15 @@ impl Net {
                 }
                 for tie in &ties {
                     for i in tie.ends {
-                        next[i] = domain.nodes[i];
+                        next[i] = base[i];
                     }
                 }
             }
         }
-        for ring in rings {
-            positions[ring.at] = grid.confine(positions[ring.at], ring.cap);
+        if matches!(fit, Fit::Lattice) {
+            for ring in rings {
+                positions[ring.at] = grid.confine(positions[ring.at], ring.cap);
+            }
         }
         Ok(positions)
     }

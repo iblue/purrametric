@@ -10,11 +10,8 @@ use pm_topology::FaceId;
 
 use super::chart::Projection;
 use super::fit::Run;
-use super::{Boundary, Design, Domain, Grid, Net, Patch, SIDES};
+use super::{Boundary, CROSSING_MARGIN, Design, Domain, Grid, Net, Patch, SIDES};
 
-/// Reserve half the width of a single cell between opposite fitted
-/// crossings, a quarter from either centre towards its exposed side.
-const CROSSING_MARGIN: f64 = 0.25;
 /// Moving one quarter of the shortest altitude leaves half the separation
 /// between opposing collar rows of the two incident caps.
 const COLLAR_INSET: f64 = 0.25;

@@ -87,7 +87,32 @@ The bracket follows the same ordering of the spline field. A change in the topol
 
 ## Result and verification
 
-The feature stores subdivision control geometry. A section can use a swept cage. A varying thickness can use a second editable control net intersected with the profile. A general solid uses a surface cage. Sharp boundaries and retained analytical Faces participate in the boundary representation. A local turn at a rim can have disjoint layer samples in neighboring columns. A short free gap can lie within the support of the cubic basis. A transverse row that carries the full interval establishes a solid return around the rim. A row that carries both tips across the same two columns with an empty layer between them identifies two separate walls. A separate pair of sheets can follow each resolved internal split. The fit checks the actual intersections, including mask cuts. The solver can move free sheet endpoints inward by up to half a layer to correct excess mass before removing more cells. A graded grid starts with the mean cell volume and corrects that estimate using the measured mass after all trimming. Protected columns keep their heights. A print can retain its entire base while moving the opposite end within a free top layer.
+The feature stores editable subdivision control geometry. The search grid describes material samples. A control point can extend outside the design space because the final trim applies to the limit surface. Rebuilding an edited cage applies the same stock and material cuts before measuring the result.
+
+### Free volumes
+
+An optimized Cartesian volume with only loads, fixtures and optional mirror constraints has one closed control cage. Its Edges are smooth even where a web branches, turns inside a hole or crosses a mirror plane. The cage has no corner tags. Intersection with the original stock and its symmetry images supplies the sharp rims of the finished Body.
+
+| Design or construction | Fit |
+| --- | --- |
+| Uniform free volume with room for a full cubic support at twice the pitch along every axis | Group interior intervals in pairs and fit the shared corners from the original observations. |
+| A paired net loses a resolved opening, pinches, fails the limit conversion or fails the stock trim or Face checks | Retry with one interval per sample on all axes. |
+| Graded or smaller free volume | Use the original intervals directly. |
+| Full blank, swept section, print, polar grid or explicit required or excluded material regions | Use the corresponding constrained construction below. |
+
+Pairing is symmetric about each midplane. A group is occupied if it contains any material so a thin strut still contributes. A void sample surrounded by six empty neighbours must keep at least one empty interval in that neighbourhood. A straight slot one or two samples wide also stays open when the same separation occurs at its four lateral neighbours. Pairing can suppress smaller interruptions. Both lattices use the same sample values. A failed full-resolution fit returns a construction error.
+
+Each exposed sample measures one coordinate of the four incident controls. Where the field brackets the interface, linear interpolation locates the crossing between the two sample centres. The crossing can move into either interval by at most a quarter of its width. After a discrete exchange without a bracket, the common side supplies the measurement. Each shared control takes the mean along each measured axis independently.
+
+A missing neighbour outside the stock gives a clearance measurement. The fit extends half a control span past the first missing sample or the grid boundary. A fitted box uses half a fine interval. Required sites keep at least one fine interval of clearance. At a turn where a stock wall reaches the bounding box, the paired fit doubles the stock displacement to cover the rounding at the rim. Controls on aligned fixture and load patches stay fixed during smoothing.
+
+Each fairing pass uses the same previous positions at every moving control. A forward and reverse Laplacian step suppress alternating steps. After each pair the fit moves one eighth of the net diffusion step towards the observations. Opposite sides of one-interval webs and slots share a correction for contraction beyond an eighth of their original control interval. Expansion is free. The limit conversion checks orientation before trimming. The result then passes the same mass and equilibrium checks as a constrained fit.
+
+For N sample cells and B exposed sides, constructing the net needs O(N + B log B) time and O(N + B) storage. Each pair of smoothing passes takes O(B) time without further allocations. Each lattice can require one stock trim. Extraordinary Vertices can produce several limit patches per control polygon, so the finished Face count can exceed that of a swept profile.
+
+### Constrained profiles and thickness
+
+A section can use a swept cage. A varying thickness can use a second editable control net intersected with the profile. A general solid uses a surface cage. Sharp boundaries and retained analytical Faces participate in the boundary representation. A local turn at a rim can have disjoint layer samples in neighboring columns. A short free gap can lie within the support of the cubic basis. A transverse row that carries the full interval establishes a solid return around the rim. A row that carries both tips across the same two columns with an empty layer between them identifies two separate walls. A separate pair of sheets can follow each resolved internal split. The fit checks the actual intersections, including mask cuts. The solver can move free sheet endpoints inward by up to half a layer to correct excess mass before removing more cells. A graded grid starts with the mean cell volume and corrects that estimate using the measured mass after all trimming. Protected columns keep their heights. A print can retain its entire base while moving the opposite end within a free top layer.
 
 For a kept cylindrical bore with two complete circular ends and transverse openings, the kernel can build the annular wall between the ends and recut the crossing holes with the source. This preserves the circular wall around the openings. The construction is restricted to studies without competing exclusions. Other Face tools follow the trimmed Face.
 

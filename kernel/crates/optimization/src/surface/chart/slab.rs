@@ -807,13 +807,6 @@ impl Chart {
     }
 }
 
-impl Boundary {
-    fn build_profile(&mut self, domain: &Domain, world: &mut World) -> Result<BodyId, Failure> {
-        let limit = self.limit()?;
-        self.build(world, domain.source, &limit, domain.grid.support.map(|s| s.bed))
-    }
-}
-
 impl Domain {
     /// Returns the clipped Body and both editable cages. A chart follows the
     /// build direction and places any mirror perpendicular to the layers'

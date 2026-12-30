@@ -176,6 +176,37 @@ impl Grid {
         Ok(())
     }
 
+    /// Pair interior intervals across a uniform Cartesian grid. The map on each axis
+    /// identifies the containing interval for every fine cell. A complete cubic
+    /// support must fit along each axis even at twice the pitch.
+    pub(crate) fn paired(&self) -> Option<(Self, [Vec<usize>; 3])> {
+        const PAIR: usize = 2;
+        const CUBIC_SUPPORT: usize = 4;
+        if self.polar() || !self.uniform() || self.n.into_iter().any(|n| n < PAIR * CUBIC_SUPPORT) {
+            return None;
+        }
+        let axes = array::from_fn(|axis| {
+            let n = self.n[axis];
+            // Keep the outside intervals single unless both halves of
+            // an odd axis pair exactly up to the single central interval.
+            let keep_ends = n.is_multiple_of(2) || !(n / 2).is_multiple_of(PAIR);
+            let ends = [0, n - 1];
+            let fixed = if keep_ends { &ends[..] } else { &[] };
+            self.group_intervals(axis, PAIR, fixed.iter().copied())
+        });
+        let map = axes.each_ref().map(|p| {
+            p.widths
+                .iter()
+                .enumerate()
+                .flat_map(|(i, &w)| std::iter::repeat_n(i, w / TICKS))
+                .collect()
+        });
+        let mut paired = self.clone();
+        let n = axes.each_ref().map(|p| p.widths.len());
+        paired.install(axes, n);
+        Some((paired, map))
+    }
+
     fn graded_axis(&self, axis: usize, step: usize, boxes: &[Box3]) -> Partition {
         let n = self.n[axis];
         let mut fixed = vec![false; n];
@@ -194,12 +225,16 @@ impl Grid {
                 }
             }
         }
+        self.group_intervals(axis, step, (0..n).filter(|&i| fixed[i]))
+    }
+
+    /// Grow symmetric groups in the gaps between successive fixed intervals.
+    /// The sentinel closes the last gap even if the last interval can grow.
+    fn group_intervals(&self, axis: usize, step: usize, fixed: impl Iterator<Item = usize>) -> Partition {
+        let n = self.n[axis];
         let mut widths = Vec::new();
         let mut start = 0;
-        for (i, &hold) in fixed.iter().enumerate() {
-            if !hold {
-                continue;
-            }
+        for i in fixed.chain([n]) {
             let mut gap = i - start;
             let left = widths.len();
             let mut width = 2;
@@ -222,7 +257,9 @@ impl Grid {
             for j in (left..right).rev() {
                 widths.push(widths[j]);
             }
-            widths.push(1);
+            if i < n {
+                widths.push(1);
+            }
             start = i + 1;
         }
         let mut coordinates = vec![self.at(axis, 0)];
@@ -259,6 +296,29 @@ mod tests {
     use super::*;
     use crate::{Resolution, tests::bar};
     use pm_numerics::Vec3;
+
+    #[test]
+    fn pairing_preserves_reflections_and_every_original_interval() {
+        let (world, study) = bar();
+        let mut fine = Grid::new(world.body(study.source), study.resolution, &[]).unwrap();
+        assert!(fine.paired().is_none());
+        for n in 8..=15 {
+            fine.n = [n; 3];
+            let (paired, map) = fine.paired().unwrap();
+            assert!(paired.paired().is_none());
+            for (a, cells) in map.iter().enumerate() {
+                assert_eq!(cells.len(), n);
+                for (i, &j) in cells.iter().enumerate() {
+                    assert_eq!(j + cells[n - 1 - i] + 1, paired.n[a]);
+                    assert!(paired.at(a, j) <= fine.at(a, i));
+                    assert!(fine.at(a, i + 1) <= paired.at(a, j + 1));
+                }
+                for j in 0..paired.n[a] {
+                    assert!((1..=2).contains(&cells.iter().filter(|&&c| c == j).count()));
+                }
+            }
+        }
+    }
 
     #[test]
     fn grading_and_local_bisection_share_templates_only_for_equal_bricks() {

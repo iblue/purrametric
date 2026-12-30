@@ -1,12 +1,12 @@
 //! The boundary of an admissible design as a shared subdivision control net.
-//! Adjacent sides use the same vertex. Protected interfaces and the end planes of an extrusion
-//! have sharp rims. Fairing ignores interior edges of the two flat caps of an extrusion.
+//! Free volume cages are smooth across every edge and extend beyond stock contacts.
+//! Constrained profiles can carry sharp rims at interfaces and extrusion ends.
 
 use std::collections::BTreeMap;
 
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_subd::{Cage, CageBuilder, CageVertexId, Complex, FACE_SIDES_MAX, Sharpness, SubdError, VALENCE_MAX};
-use pm_topology::FaceId;
+use pm_topology::{BodyId, FaceId, World};
 
 use crate::Failure;
 use crate::design::Design;
@@ -14,10 +14,15 @@ use crate::domain::Domain;
 use crate::grid::{Grid, SIDES};
 
 mod chart;
+mod contour;
 mod fairing;
 mod fit;
 mod preview;
 mod section;
+
+/// Reserve half the width of a single cell between opposite fitted
+/// crossings, a quarter from either centre towards its exposed side.
+const CROSSING_MARGIN: f64 = 0.25;
 
 /// Surface continuity across a side. Different protected patches meet at a crease.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,6 +129,12 @@ pub(crate) struct Boundary {
 const BISECTIONS: usize = 3;
 
 impl Boundary {
+    /// Convert a closed profile, including any analytic contacts and the print bed.
+    fn build_profile(&mut self, domain: &Domain, world: &mut World) -> Result<BodyId, Failure> {
+        let limit = self.limit()?;
+        self.build(world, domain.source, &limit, domain.grid.support.map(|s| s.bed))
+    }
+
     /// A native cage from the editor has no displacement to reduce. Its
     /// control positions and connectivity are part of the feature definition.
     fn edited(cage: &Cage) -> Self {
@@ -181,6 +192,20 @@ impl Boundary {
 }
 
 impl Grid {
+    /// Each occupied cell side next to air or outside the lattice, in cell and side order.
+    fn exposed<'a>(&'a self, material: &'a [bool]) -> impl Iterator<Item = (usize, usize, Option<usize>)> + 'a {
+        material
+            .iter()
+            .enumerate()
+            .filter(|&(_, &on)| on)
+            .flat_map(move |(i, _)| {
+                self.neighbors(i)
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(move |(s, other)| other.is_none_or(|j| !material[j]).then_some((i, s, other)))
+            })
+    }
+
     /// Corners on the exposed side of one cell. Wedges on the axis are grouped into
     /// larger coplanar polygons so that no pole needs one edge per angular interval.
     /// The group boundaries recur at identical angular offsets in every sector.
@@ -409,37 +434,28 @@ impl Domain {
         // meet in the original twelve creases.
         let full = grid.block && design.material.iter().all(|&b| b);
         let mut locked = vec![false; self.nodes.len()];
-        for (i, &present) in design.material.iter().enumerate() {
-            if !present {
+        for (i, s, other) in grid.exposed(&design.material) {
+            if grid.pole && s == 0 && grid.coordinates(i)[0] == 0 {
                 continue;
             }
-
-            for (s, other) in grid.neighbors(i).into_iter().enumerate() {
-                if other.is_some_and(|j| design.material[j]) {
-                    continue;
-                }
-                if grid.pole && s == 0 && grid.coordinates(i)[0] == 0 {
-                    continue;
-                }
-                let corners = grid.polygon(i, s)?;
-                if corners.is_empty() {
-                    continue;
-                }
-                if self.protected.contains_key(&(i, s)) {
-                    for &n in &corners {
-                        locked[n] = true;
-                    }
-                }
-                net.add(
-                    corners,
-                    if full {
-                        Patch::Wall(s)
-                    } else {
-                        self.patch(i, s, other.is_none())
-                    },
-                    self.interfaces.get(&(i, s)).copied(),
-                )?;
+            let corners = grid.polygon(i, s)?;
+            if corners.is_empty() {
+                continue;
             }
+            if self.protected.contains_key(&(i, s)) {
+                for &n in &corners {
+                    locked[n] = true;
+                }
+            }
+            net.add(
+                corners,
+                if full {
+                    Patch::Wall(s)
+                } else {
+                    self.patch(i, s, other.is_none())
+                },
+                self.interfaces.get(&(i, s)).copied(),
+            )?;
         }
         if full {
             locked.fill(true);
@@ -455,7 +471,7 @@ impl Domain {
                 }
             }
         }
-        let positions = net.fair(self, design, &locked)?;
+        let positions = net.fair(grid, &self.nodes, &design.material, &locked, fairing::Fit::Lattice)?;
         net.finish(grid, self.nodes.clone(), positions, &locked, grid.extrude)
     }
 }
