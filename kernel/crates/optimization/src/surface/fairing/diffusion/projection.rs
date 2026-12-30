@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pm_geometry::Frame;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, equal_exact, solve_small, sqrt};
-use pm_subd::{FanShape, LimitWeights, VertexKind};
+use pm_subd::{FanShape, LimitWeights, RefinePoint, VertexKind};
 
 use super::{Control, Net};
 use crate::grid::SIDES;
@@ -27,6 +27,10 @@ const HALF_STEP: f64 = 0.5;
 /// On a regular sheet without clipping, two corrections square the
 /// remaining fraction of each error mode and remove a constant offset.
 const CORRECTIONS: usize = 2;
+/// On a regular sheet a limit stencil has variance one third of an
+/// interval squared along each axis. Six applications give the boundary
+/// transition a variance of two and reach across the cubic support.
+const TRANSITION: usize = 6;
 
 /// A limit stencil and accumulated target for a free control. Each incident quad supplies one
 /// opposite node. Smooth stencils are symmetric within each ring of nodes.
@@ -54,13 +58,33 @@ impl Sample {
     }
 
     /// The diagonal nodes must have been collected from every incident quad.
-    fn limit(&self, control: &Control<'_>, positions: &[Vec3]) -> Vec3 {
+    fn limit<'a, P: RefinePoint + 'a>(&self, control: &Control<'_>, value: impl Fn(usize) -> &'a P + Copy) -> P {
         let ring = control.ring;
         self.weights.combine(
-            &positions[ring.at],
-            ring.adjacent.iter().map(|&i| &positions[i]),
-            self.opposite[..self.count].iter().map(|&i| &positions[i]),
+            value(ring.at),
+            ring.adjacent.iter().copied().map(value),
+            self.opposite[..self.count].iter().copied().map(value),
         )
+    }
+
+    /// Extend zero mobility at the pinned rim into the sheet. Use the
+    /// limit stencils on the same closed fan, including its diagonals.
+    fn mobility(samples: &[Self], controls: &[Control<'_>], index: &[Option<usize>]) -> Vec<f64> {
+        let mut current = vec![1.0; controls.len()];
+        let mut next = vec![0.0; controls.len()];
+        for _ in 0..TRANSITION {
+            let at = |i: usize| index[i].map_or(&0.0, |j| &current[j]);
+            for ((m, sample), control) in next.iter_mut().zip(samples).zip(controls) {
+                *m = sample.limit(control, at);
+            }
+            std::mem::swap(&mut current, &mut next);
+        }
+        // The fourth power has zero slope, curvature and third derivative at the fixed side.
+        for value in &mut current {
+            let m = pm_numerics::clamp_exact(*value, 0.0, 1.0, "convex stencil on the unit interval");
+            *value = m * m * m * m;
+        }
+        current
     }
 
     /// The blended target is a normal displacement of the limit point.
@@ -70,7 +94,7 @@ impl Sample {
             return control.origin;
         }
         let current = positions[control.ring.at] - control.origin;
-        let error = self.point - self.limit(control, positions);
+        let error = self.point - self.limit(control, |i| &positions[i]);
         control.displaced(self.sum / self.weight + (error + current).dot(control.normal))
     }
 }
@@ -196,7 +220,7 @@ impl Net {
             }
         }
         for (sample, control) in samples.iter_mut().zip(controls) {
-            sample.point = sample.limit(control, positions);
+            sample.point = sample.limit(control, |i| &positions[i]);
         }
 
         let reach = WIDTH * sqrt(VARIANCE_RATIO) * pitch;
@@ -233,6 +257,8 @@ impl Net {
             fit.distribute(&rows, &mut samples, control.projected(), pitch, reach);
         }
 
+        drop(rows);
+        drop(seen);
         for _ in 0..CORRECTIONS {
             for (sample, control) in samples.iter().zip(controls) {
                 next[control.ring.at] = sample.correct(control, positions);
@@ -242,12 +268,66 @@ impl Net {
                 positions[i] = next[i];
             }
         }
+
+        // Taper the full bounded displacement into the fixed rim.
+        for (c, m) in controls.iter().zip(Sample::mobility(&samples, controls, index)) {
+            let i = c.ring.at;
+            positions[i] = c.origin + (positions[i] - c.origin) * m;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_projection_fades_into_a_fixed_rim_and_keeps_full_strength_in_the_interior() {
+        use crate::surface::fairing::Ring;
+
+        // A regular square with a fixed outer row. The centre lies just
+        // beyond the support of the iterated limit stencil.
+        const SIDE: usize = 2 * TRANSITION + 3;
+        let points: Vec<_> = (0..SIDE * SIDE)
+            .map(|i| Vec3::new((i % SIDE) as f64, (i / SIDE) as f64, 0.0))
+            .collect();
+        let mut index = vec![None; points.len()];
+        let mut rings = Vec::new();
+        for y in 1..SIDE - 1 {
+            for x in 1..SIDE - 1 {
+                let at = y * SIDE + x;
+                index[at] = Some(rings.len());
+                rings.push(Ring {
+                    at,
+                    adjacent: vec![at - 1, at + SIDE, at + 1, at - SIDE],
+                    cap: false,
+                    ties: 0,
+                });
+            }
+        }
+        let controls: Vec<_> = rings
+            .iter()
+            .map(|r| Control::new(r, &points, Vec3::Z).unwrap())
+            .collect();
+        let samples: Vec<_> = controls
+            .iter()
+            .map(|c| {
+                let mut s = Sample::new(c);
+                let i = c.ring.at;
+                s.opposite[..4].copy_from_slice(&[i + SIDE - 1, i + SIDE + 1, i - SIDE + 1, i - SIDE - 1]);
+                s.count = 4;
+                s
+            })
+            .collect();
+        let values = Sample::mobility(&samples, &controls, &index);
+        let centre = SIDE / 2;
+        let strength = |x: usize| values[index[centre * SIDE + x].unwrap()];
+        assert!(strength(1) > 0.0 && strength(1) < 1.0 / 8.0);
+        for x in 1..centre {
+            assert!(strength(x) < strength(x + 1));
+        }
+        assert!((1.0 - strength(centre)).abs() < pm_numerics::MEASURE_ACCURACY);
+    }
 
     #[test]
     fn only_a_resolved_part_of_the_same_side_can_extend_a_patch() {
