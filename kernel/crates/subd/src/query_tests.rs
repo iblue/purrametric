@@ -177,7 +177,7 @@ fn the_places_of_a_face_of_four_sides_run_from_corner_to_corner() {
         for (s, t, corner) in [(0.0, 0.0, 0), (1.0, 0.0, 1), (1.0, 1.0, 2), (0.0, 1.0, 3)] {
             let place = layout.locate_in_face(face, s, t);
             let surface = &complex.faces()[place.face].surface;
-            let got = pm_geometry::SurfaceEval::eval(surface, place.u, place.v);
+            let got = pm_geometry::SurfaceEval::eval(surface.as_ref(), place.u, place.v);
             let expected = layout.limit_point(&complex, corners[corner]);
             assert!(
                 got.dist(expected) < 1e-9,

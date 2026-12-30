@@ -43,6 +43,7 @@ mod copy;
 mod handles;
 mod ids;
 mod merge;
+mod model_face;
 mod objects;
 mod remove;
 mod spec;
@@ -59,6 +60,7 @@ pub use handles::{
     PatchCover, ShellRef, VertexMut, VertexRef,
 };
 pub use ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
+pub use model_face::ModelFace;
 pub use objects::{
     BlendCall, BlendEdge, BlendKind, BlendSide, Body, BodyKind, Closedness, CornerStyle, Direction, Edge, Face, Facing,
     Lane, Loop, MixedOrder, OverflowPolicy, Shell, TangentEnds, Vertex,

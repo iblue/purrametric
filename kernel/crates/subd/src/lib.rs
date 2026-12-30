@@ -114,7 +114,7 @@ mod objective;
 mod ops;
 mod query;
 mod refine;
-mod sharpness;
+use pm_geometry::subd::sharpness;
 mod sites;
 mod source;
 mod stencil;

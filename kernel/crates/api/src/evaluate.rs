@@ -76,6 +76,7 @@ pub(crate) fn surface_kind(surface: &Surface) -> SurfaceKind {
         Surface::Sphere(_) => SurfaceKind::Sphere,
         Surface::Torus(_) => SurfaceKind::Torus,
         Surface::Nurbs(_) => SurfaceKind::Nurbs,
+        Surface::Subd(_) => SurfaceKind::Subd,
         Surface::Extrusion(_) => SurfaceKind::Extrusion,
         Surface::Blend(_) => SurfaceKind::Blend,
         Surface::Sweep(_) => SurfaceKind::Sweep,
@@ -121,7 +122,7 @@ pub fn measure_view(state: &State, objects: &[NameId], names: &mut NameTable) ->
         items.push(match *element {
             Element::Face(f) => {
                 let face = world.face(f);
-                let area = face.area().map_err(|_| Refusal::Inspect {
+                let area = face.model_face().area().map_err(|_| Refusal::Inspect {
                     object: name.clone(),
                     error: InspectError::Area,
                 })?;
@@ -260,10 +261,19 @@ pub fn smooth_neighbours_view(
             }
         })
         .collect::<Result<Vec<FaceId>, Refusal>>()?;
+    let faces: Vec<_> = state
+        .world()
+        .model_faces_of(faces)
+        .flat_map(|face| face.charts().map(|chart| chart.id()).collect::<Vec<_>>())
+        .collect();
     let neighbours = SurfacePlacement::smooth_neighbours(state, &faces);
     let world = state.world();
-    let mut named =
-        |faces: &[FaceId]| -> Vec<NameId> { faces.iter().map(|&f| names.id(world.face(f).name())).collect() };
+    let mut named = |faces: &[FaceId]| -> Vec<NameId> {
+        world
+            .model_faces_of(faces.iter().copied())
+            .map(|face| names.id(&face.name()))
+            .collect()
+    };
     let adjacent = named(&neighbours.adjacent);
     Ok((adjacent, named(&neighbours.reachable)))
 }
@@ -434,7 +444,9 @@ pub fn continuity_view(
                     Some(Located::Edge(e)) => {
                         chosen.insert(e);
                     }
-                    Some(Located::Face(f)) => chosen.extend(world.face(f).edges().map(|e| e.id())),
+                    Some(Located::Face(f)) => {
+                        chosen.extend(world.face(f).model_face().boundary().map(|l| l.edge().id()))
+                    }
                     _ => {
                         return Err(Refusal::BadRequest(format!(
                             "{} is no edge or face of the state shown",
@@ -515,7 +527,10 @@ fn edge_continuity_view(
     };
     EdgeContinuityView {
         edge: names.id(name),
-        faces: measured.faces.iter().map(|&f| names.id(world.face(f).name())).collect(),
+        faces: world
+            .model_faces_of(measured.faces.iter().copied())
+            .map(|face| names.id(&face.name()))
+            .collect(),
         beside: measured.beside.map(|e| {
             let name = world.edge(e).name();
             names.id(name.expect("the edges of a state after a feature are named"))
@@ -622,13 +637,18 @@ pub fn comb_views(
             (Some(_), _) => Vec::new(),
             (None, Some(Located::Edge(e))) => world.edge(e).comb(density),
             (None, Some(Located::Face(f))) => {
-                world
-                    .face(f)
-                    .isoline_combs(axes, lines, density)
-                    .map_err(|_| Refusal::Inspect {
-                        object: name.clone(),
-                        error: InspectError::Crossings,
-                    })?
+                let mut runs = Vec::new();
+                for chart in world.face(f).model_face().charts() {
+                    runs.extend(
+                        chart
+                            .isoline_combs(axes, lines, density)
+                            .map_err(|_| Refusal::Inspect {
+                                object: name.clone(),
+                                error: InspectError::Crossings,
+                            })?,
+                    );
+                }
+                runs
             }
             (None, Some(Located::SketchEntity(i, entity))) => {
                 let entry = state.sketch_at(i);
@@ -671,63 +691,79 @@ fn entity_comb(sketch: &Sketch, place: SketchPlace<'_>, entity: EntityId, densit
         .collect()
 }
 
-/// The faces of `state` a map of the displayed meshes covers, each with its mesh of `held`, in the order of the state:
-/// those of `faces`, all of them where it is empty.
-///
-/// # Errors
-/// [`Refusal::WrongState`] with `ViewHeld` if the UI holds no meshes of this state (`held` is none);
-/// [`Refusal::BadRequest`] for a number the session never gave or a name that is no face of `state`.
+/// The charts in the triangle order of the model meshes. Each range belongs to
+/// exactly one model Face and the ranges partition the chart list.
+struct MeshedFaces<'a> {
+    charts: Vec<Meshed<'a>>,
+    regions: Vec<(Name, std::ops::Range<usize>)>,
+}
+
+/// The shown meshes of the requested Faces, or all Faces for an empty selection.
+/// Rejects missing meshes or names outside the state.
 fn meshed_faces<'a>(
     state: &'a State,
     held: Option<&'a Tessellation>,
     faces: &[NameId],
     names: &NameTable,
-) -> Result<Vec<Meshed<'a>>, Refusal> {
+    body: Option<pm_topology::BodyId>,
+) -> Result<MeshedFaces<'a>, Refusal> {
     let tessellation = held.ok_or(Refusal::WrongState("ViewHeld"))?;
     let world = state.world();
     let mut chosen = BTreeSet::new();
     for &id in faces {
         let name = known(id, names)?;
-        match state.locate(&name) {
-            Some(Located::Face(f)) => {
-                chosen.insert(f);
+        let Some(Located::Face(f)) = state.locate(&name) else {
+            return Err(Refusal::BadRequest(format!(
+                "{} is no face of the state shown",
+                name.to_text()
+            )));
+        };
+        chosen.insert(f);
+    }
+    let mut result = MeshedFaces {
+        charts: Vec::new(),
+        regions: Vec::new(),
+    };
+    for &b in state.bodies().iter().filter(|&&b| body.is_none_or(|id| id == b)) {
+        for region in world.body(b).model_faces() {
+            if !chosen.is_empty() && !region.charts().any(|chart| chosen.contains(&chart.id())) {
+                continue;
             }
-            _ => {
-                return Err(Refusal::BadRequest(format!(
-                    "{} is no face of the state shown",
-                    name.to_text()
-                )));
-            }
+            let start = result.charts.len();
+            result.charts.extend(region.charts().map(|chart| {
+                let mesh = tessellation
+                    .face(chart.id())
+                    .expect("the tessellation covers every chart");
+                (chart, mesh.as_ref())
+            }));
+            result.regions.push((region.name(), start..result.charts.len()));
         }
     }
-    Ok(state
-        .bodies()
-        .iter()
-        .flat_map(|&b| world.body(b).faces())
-        .filter(|face| faces.is_empty() || chosen.contains(&face.id()))
-        .map(|face| {
-            let mesh = tessellation
-                .face(face.id())
-                .expect("the tessellation the UI holds has a mesh of every face of its world");
-            (face, &**mesh)
-        })
-        .collect())
+    Ok(result)
 }
 
-/// The values of a map over `faces`, one lattice per face, with their numbers in the envelope.
+/// Concatenates lattice samples in the triangle order of each model Face.
 fn face_values<const N: usize>(
-    faces: &[Meshed<'_>],
+    faces: &MeshedFaces<'_>,
     lattices: &[ValueLattice<N>],
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> Vec<FaceValuesView> {
     faces
+        .regions
         .iter()
-        .zip(lattices)
-        .map(|((face, _), lattice)| FaceValuesView {
-            face: names.id(face.name()),
-            levels: writer.push_u8(&lattice.levels),
-            values: writer.push_f32(&single(lattice.values.as_flattened())),
+        .map(|(name, range)| {
+            let parts = &lattices[range.clone()];
+            let levels: Vec<_> = parts.iter().flat_map(|p| p.levels.iter().copied()).collect();
+            let values: Vec<_> = parts
+                .iter()
+                .flat_map(|p| p.values.as_flattened().iter().copied())
+                .collect();
+            FaceValuesView {
+                face: names.id(name),
+                levels: writer.push_u8(&levels),
+                values: writer.push_f32(&single(&values)),
+            }
         })
         .collect()
 }
@@ -770,8 +806,8 @@ pub fn curvature_map_view(
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> Result<CurvatureMapView, Refusal> {
-    let faces = meshed_faces(state, held, faces, names)?;
-    let map = CurvatureMap::of(&faces, scale.map(curvature_scale).transpose()?);
+    let faces = meshed_faces(state, held, faces, names, None)?;
+    let map = CurvatureMap::of(&faces.charts, scale.map(curvature_scale).transpose()?);
     Ok(CurvatureMapView {
         faces: face_values(&faces, &map.faces, names, writer),
         ranges: CurvatureRangesView {
@@ -799,10 +835,9 @@ pub(crate) fn optimization_map_view(
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> Result<Vec<FaceValuesView>, Refusal> {
-    let mut faces = meshed_faces(state, held, &[], names)?;
-    faces.retain(|(f, _)| f.body().id() == report.body);
+    let faces = meshed_faces(state, held, &[], names, Some(report.body))?;
     let fields = &report.solution.fields;
-    let lattices = ValueLattice::of_field(&faces, fields.pitch / 2.0, |p| {
+    let lattices = ValueLattice::of_field(&faces.charts, fields.pitch / 2.0, |p| {
         let sample = fields.at(p);
         [sample.stress, sample.displacement]
     });
@@ -824,8 +859,8 @@ pub fn normal_map_view(
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> Result<NormalMapView, Refusal> {
-    let faces = meshed_faces(state, held, faces, names)?;
-    let map = NormalMap::of(&faces);
+    let faces = meshed_faces(state, held, faces, names, None)?;
+    let map = NormalMap::of(&faces.charts);
     Ok(NormalMapView {
         faces: face_values(&faces, &map.faces, names, writer),
     })
@@ -856,7 +891,13 @@ pub fn curvature_at_view(
         return Err(Refusal::BadRequest(format!("a point is finite, got {point:?}")));
     }
     let face = state.world().face(f);
-    let (foot, curvature) = face.curvature_near(Vec3::from(point)).ok_or(Refusal::Inspect {
+    let point = Vec3::from(point);
+    let at = if name.subd_seed().is_some() {
+        face.model_face().curvature_near(point)
+    } else {
+        face.curvature_near(point)
+    };
+    let (foot, curvature) = at.ok_or(Refusal::Inspect {
         object: name.clone(),
         error: InspectError::Curvature,
     })?;

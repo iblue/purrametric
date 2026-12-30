@@ -254,3 +254,31 @@ fn an_object_that_is_no_face_edge_or_vertex_is_refused() {
     let refused = ui.refused(xray_of(ViewKind::Preview, lid));
     assert!(matches!(refused, RequestError::WrongState { .. }), "{refused:?}");
 }
+
+#[test]
+fn xray_describes_the_cage_and_counts_all_domains_of_a_closed_subdivision_face() {
+    use super::subd_session::{Cage3, box_op, finish};
+
+    let mut cage = Cage3::open();
+    cage.edit(vec![box_op([1; 3])]);
+    let (_, views) = finish(&mut cage.ui);
+    let mesh = &views[0].faces[0];
+    let detail = xray(&mut cage.ui, mesh.face, false);
+    assert!(matches!(
+        detail.detail,
+        XrayDetail::Face {
+            surface: XraySurface::Subd {
+                vertices: 8,
+                polygons: 6,
+                charts: 24
+            },
+            cover: None,
+            ..
+        }
+    ));
+    assert!(loops(&detail).is_empty());
+    assert!(matches!(
+        detail.mesh.unwrap().size,
+        XrayMeshSize::Face { boundary: 0, .. }
+    ));
+}

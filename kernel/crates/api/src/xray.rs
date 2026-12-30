@@ -85,31 +85,49 @@ pub fn xray_view(
             None,
         ),
     };
-    let object_mesh =
-        ObjectMesh::of(world, shown, TraceObject { kind, index }).expect("a face, an edge and a vertex have a mesh");
-    let size = match &object_mesh.shape {
-        MeshShape::Face(mesh) => Some(XrayMeshSize::Face {
-            points: count(mesh.points.len()),
-            boundary: count(boundary_points(mesh)),
-            triangles: count(mesh.triangles.len() / 3),
-            complete: mesh.complete,
-        }),
-        MeshShape::Edge { samples, .. } => Some(XrayMeshSize::Edge {
-            samples: count(samples.len()),
-        }),
-        MeshShape::Vertex(_) => None,
+    let indices: Vec<_> = match element {
+        Element::Face(id) => world
+            .face(id)
+            .model_face()
+            .charts()
+            .map(|chart| chart.id().index())
+            .collect(),
+        _ => vec![index],
     };
-    let mesh_view = size.map(|size| XrayMeshView {
-        chord: object_mesh.quality.chord(),
-        angle: object_mesh.quality.angle(),
-        held: object_mesh.held,
-        size,
-    });
-    let shapes = if mesh {
-        object_mesh.drawn(writer).shapes
-    } else {
-        Vec::new()
-    };
+    let mut shapes = Vec::new();
+    let mut mesh_view = None;
+    let (mut points, mut boundary, mut triangles, mut complete) = (0, 0, 0, true);
+    for index in indices {
+        let object_mesh =
+            ObjectMesh::of(world, shown, TraceObject { kind, index }).expect("a Face, Edge or Vertex has a mesh");
+        let size = match &object_mesh.shape {
+            MeshShape::Face(chart) => {
+                points += chart.points.len();
+                boundary += boundary_points(chart, |edge| !world.edge(edge).is_chart_joint());
+                triangles += chart.triangles.len() / 3;
+                complete &= chart.complete;
+                Some(XrayMeshSize::Face {
+                    points: count(points),
+                    boundary: count(boundary),
+                    triangles: count(triangles),
+                    complete,
+                })
+            }
+            MeshShape::Edge { samples, .. } => Some(XrayMeshSize::Edge {
+                samples: count(samples.len()),
+            }),
+            MeshShape::Vertex(_) => None,
+        };
+        mesh_view = size.map(|size| XrayMeshView {
+            chord: object_mesh.quality.chord(),
+            angle: object_mesh.quality.angle(),
+            held: object_mesh.held,
+            size,
+        });
+        if mesh {
+            shapes.extend(object_mesh.drawn(writer).shapes);
+        }
+    }
     Ok(XrayView {
         object,
         detail,
@@ -129,14 +147,16 @@ fn count(n: usize) -> u32 {
 
 /// What is known about a face.
 fn face_detail(face: FaceRef<'_>, names: &mut NameTable) -> XrayDetail {
-    let loops = face
+    let region = face.model_face();
+    let loops = region
         .loops()
+        .into_iter()
         .map(|lp| XrayLoop {
             edges: lp
-                .lanes()
+                .into_iter()
                 .map(|lane| XrayLoopEdge {
                     edge: names.id(lane.edge().name().expect(NAMED)),
-                    neighbour: lane.partner().map(|p| names.id(p.face().name())),
+                    neighbour: lane.partner().map(|p| names.id(&p.face().model_face().name())),
                     joint: joint(lane.edge()),
                 })
                 .collect(),
@@ -144,7 +164,12 @@ fn face_detail(face: FaceRef<'_>, names: &mut NameTable) -> XrayDetail {
         .collect();
     XrayDetail::Face {
         surface: xray_surface(face.surface()),
-        cover: face.patch_cover().map(|cover| match cover {
+        cover: if matches!(face.surface(), Surface::Subd(_)) {
+            None
+        } else {
+            face.patch_cover()
+        }
+        .map(|cover| match cover {
             PatchCover::Whole => PatchCoverView::Whole,
             PatchCover::Trimmed => PatchCoverView::Trimmed,
             PatchCover::Beyond => PatchCoverView::Beyond,
@@ -153,7 +178,7 @@ fn face_detail(face: FaceRef<'_>, names: &mut NameTable) -> XrayDetail {
         body: names.id(face.body().name()),
         solid: face.body().kind() == BodyKind::Solid,
         loops,
-        tolerance: face.largest_edge_tolerance(),
+        tolerance: pm_numerics::largest_tolerance(region.charts().map(FaceRef::largest_edge_tolerance)),
     }
 }
 
@@ -166,7 +191,7 @@ fn edge_detail(edge: EdgeRef<'_>, names: &mut NameTable) -> XrayDetail {
         length: edge.curve().length(edge.t0(), edge.t1()).ok(),
         tolerance: tolerance(edge.tol(), edge.tolerance()),
         joint: joint(edge),
-        faces: edge.faces().map(|f| names.id(f.name())).collect(),
+        faces: edge.faces().map(|f| names.id(&f.model_face().name())).collect(),
         vertices: vertex_names.into_iter().map(|name| names.id(name)).collect(),
     }
 }
@@ -176,8 +201,16 @@ fn vertex_detail(vertex: VertexRef<'_>, names: &mut NameTable) -> XrayDetail {
     XrayDetail::Vertex {
         point: vertex.point().into(),
         tolerance: tolerance(vertex.tol(), vertex.tolerance()),
-        edges: vertex.edges().map(|e| names.id(e.name().expect(NAMED))).collect(),
-        faces: vertex.faces().map(|f| names.id(f.name())).collect(),
+        edges: vertex
+            .edges()
+            .filter(|e| !e.is_chart_joint())
+            .map(|e| names.id(e.name().expect(NAMED)))
+            .collect(),
+        faces: vertex
+            .world()
+            .model_faces_of(vertex.faces().map(|f| f.id()))
+            .map(|region| names.id(&region.name()))
+            .collect(),
     }
 }
 
@@ -231,6 +264,11 @@ fn xray_surface(surface: &Surface) -> XraySurface {
             axis: torus.frame().z().into(),
             major: torus.major(),
             minor: torus.minor(),
+        },
+        Surface::Subd(chart) => XraySurface::Subd {
+            vertices: count(chart.surface().positions.len()),
+            polygons: count(chart.surface().cage.face_numbers.len()),
+            charts: count(chart.surface().patches.len()),
         },
         Surface::Nurbs(nurbs) => XraySurface::Nurbs {
             u: direction(nurbs.u_knots(), nurbs.closes(ParameterAxis::U)),

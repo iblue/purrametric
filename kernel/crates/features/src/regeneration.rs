@@ -366,12 +366,13 @@ impl<'a> Regeneration<'a> {
     /// [`FeatureError::Reference`] for a reference that does not resolve.
     pub(crate) fn resolve_faces(&mut self, indices: Range<usize>) -> Result<Vec<FaceId>, FeatureError> {
         let mut faces: Vec<FaceId> = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         for index in indices {
             for hit in self.resolve(index, EntityKind::Face, Need::Many)?.hits {
                 let Located::Face(face) = hit else {
                     panic!("a reference to a face resolves to faces");
                 };
-                if !faces.contains(&face) {
+                if seen.insert(face) {
                     faces.push(face);
                 }
             }

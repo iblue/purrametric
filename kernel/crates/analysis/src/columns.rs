@@ -68,6 +68,7 @@ fn area_degree_along_v(surface: &Surface) -> Option<usize> {
         Surface::Sphere(_)
         | Surface::Torus(_)
         | Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Blend(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)

@@ -586,6 +586,7 @@ fn line_about_axis(
         | Surface::Sphere(_)
         | Surface::Torus(_)
         | Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Extrusion(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
@@ -1886,6 +1887,7 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         | Surface::Cylinder(_)
         | Surface::Torus(_)
         | Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Extrusion(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
@@ -2088,9 +2090,12 @@ impl<'s> Inverse<'s> {
         let reference = near.unwrap_or(Vec2::ZERO);
         let uv = match (surface, near) {
             // Newton has no direction along a pole to go by: no search for a foot starts there.
-            (Surface::Nurbs(_), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => self.foot_in_defined(p),
+            (Surface::Nurbs(_) | Surface::Subd(_), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
+                self.foot_in_defined(p)
+            }
             (
                 Surface::Nurbs(_)
+                | Surface::Subd(_)
                 | Surface::Loft(_)
                 | Surface::GuidedLoft(_)
                 | Surface::Blend(_)
@@ -2108,6 +2113,7 @@ impl<'s> Inverse<'s> {
             }
             (
                 Surface::Nurbs(_)
+                | Surface::Subd(_)
                 | Surface::Loft(_)
                 | Surface::GuidedLoft(_)
                 | Surface::Blend(_)
@@ -2140,7 +2146,7 @@ impl<'s> Inverse<'s> {
         } else {
             curve.derivative(t)
         };
-        if matches!(surface, Surface::Nurbs(_)) {
+        if matches!(surface, Surface::Nurbs(_) | Surface::Subd(_)) {
             return nurbs_pole_limit(self, curve, (p, t), (t0, t1)).unwrap_or(uv);
         }
         match pole_azimuth(surface, p, inward) {
@@ -2157,6 +2163,7 @@ fn follows_feet(surface: &Surface) -> bool {
     matches!(
         surface,
         Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
             | Surface::Blend(_)

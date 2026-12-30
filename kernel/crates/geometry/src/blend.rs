@@ -3632,6 +3632,7 @@ impl Surface {
             (Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_), Symmetry::Translation(_))
             | (
                 Surface::Nurbs(_)
+                | Surface::Subd(_)
                 | Surface::Extrusion(_)
                 | Surface::Blend(_)
                 | Surface::Sweep(_)

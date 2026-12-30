@@ -26,6 +26,7 @@ mod face_maps;
 mod inquiry;
 mod mass;
 mod mesh;
+mod model_face;
 mod nearest;
 mod surface_curvature;
 mod tessellate;
@@ -44,6 +45,7 @@ pub use face_maps::{CURVATURE_MAP_TOLERANCE, CurvatureMap, CurvatureScale, NORMA
 pub use inquiry::{PairMeasure, Shape};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
 pub use mesh::{BoundaryMesh, FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
+pub use model_face::AnalysisModelFace;
 pub use nearest::NearestPoint;
 pub use surface_curvature::{
     CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP,
@@ -1238,7 +1240,8 @@ impl AnalysisWorld for World {
 /// The extensions of this layer, to import with `use pm_analysis::prelude::*`.
 pub mod prelude {
     pub use crate::{
-        AnalysisBodyRef, AnalysisEdgeRef, AnalysisFaceRef, AnalysisLaneRef, AnalysisVertexRef, AnalysisWorld,
+        AnalysisBodyRef, AnalysisEdgeRef, AnalysisFaceRef, AnalysisLaneRef, AnalysisModelFace, AnalysisVertexRef,
+        AnalysisWorld,
     };
 }
 

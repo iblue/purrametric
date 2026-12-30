@@ -151,10 +151,12 @@ impl Printing {
                     on_bed || self.inclined(n.dot(down))
                 }
                 Surface::Cylinder(c) => self.inclined(c.frame().z().cross(z).length()),
-                Surface::Nurbs(n) => n
-                    .u_knots()
-                    .intervals()
-                    .all(|(_, u, _)| n.patch_row(u).all(|patch| self.accepts_patch(&patch, down, 0))),
+                Surface::Nurbs(_) | Surface::Subd(_) => {
+                    let n = face.surface().spline_net().expect("a spline chart has a control net");
+                    n.u_knots()
+                        .intervals()
+                        .all(|(_, u, _)| n.patch_row(u).all(|patch| self.accepts_patch(&patch, down, 0)))
+                }
                 surface => self.inclined(surface.normal_cone(face.uv_box()).dot_bound()(down)),
             };
             if !safe {

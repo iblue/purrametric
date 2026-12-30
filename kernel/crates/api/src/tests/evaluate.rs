@@ -724,3 +724,47 @@ fn a_construction_curve_is_combed_along_its_pieces() {
     let peak = combs[0].peak.expect("the helix bends");
     assert!((peak.curvature - r / (r * r + c * c)).abs() < 1e-6, "{peak:?}");
 }
+
+#[test]
+fn subdivision_is_picked_measured_and_mapped_as_one_face() {
+    use super::subd_session::{Cage3, box_op, finish};
+
+    let mut cage = Cage3::open();
+    cage.edit(vec![box_op([3; 3])]);
+    let (_, views) = finish(&mut cage.ui);
+    let view = &views[0];
+    assert_eq!(view.faces.len(), 1);
+    let mesh = &view.faces[0];
+    assert_eq!(view.bodies[0].faces, [mesh.face]);
+    assert!(mesh.edges.is_empty() && mesh.vertices.is_empty());
+    let measured = measure(&mut cage.ui, ViewKind::Main, vec![mesh.face]);
+    let MeasureItemView::Face { surface, area, .. } = &measured.items[0] else {
+        panic!("a Face")
+    };
+    assert_eq!(*surface, SurfaceKind::Subd);
+    assert!(*area > 60.0 && *area < 96.0, "{area}");
+    let (reply, header, _) = cage.ui.send_raw(RequestBody::NormalMap {
+        view: ViewKind::Main,
+        faces: vec![mesh.face],
+    });
+    let ReplyResult::Ok {
+        body: ReplyBody::NormalMap { map },
+    } = reply.result
+    else {
+        panic!("a map")
+    };
+    assert_eq!(map.faces.len(), 1);
+    assert_eq!(map.faces[0].face, mesh.face);
+    let levels = &header["result"]["body"]["map"]["faces"][0]["levels"];
+    assert_eq!(header_len(levels), triangles(view)[&mesh.face]);
+    let (shown, views) = part(cage.ui.send(RequestBody::Edit {
+        edit: FeatureEdit::SetAppearance {
+            target: AppearanceTarget::Faces { faces: vec![mesh.face] },
+            look: Some(look("chrome")),
+        },
+        quality: None,
+    }));
+    assert_eq!(shown.appearance.faces[0].faces, vec![mesh.face]);
+    assert_eq!(materials(&views[0]), [(mesh.face, "chrome".to_string())]);
+    assert!(views[0].faces.is_empty());
+}

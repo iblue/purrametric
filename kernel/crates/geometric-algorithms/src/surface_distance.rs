@@ -52,7 +52,7 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Cone(s) => project_analytic(s, point, uv),
         Surface::Sphere(s) => project_analytic(s, point, uv),
         Surface::Torus(s) => project_analytic(s, point, uv),
-        Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+        Surface::Nurbs(_) | Surface::Subd(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
             project_general(surface, point, uv)
         }
         Surface::Sweep(sweep) => project_sweep(surface, sweep, point, uv),
@@ -76,7 +76,7 @@ pub(crate) fn project_within(surface: &Surface, point: Vec3, uv: Box2, reach: f6
     assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
     assert!(!reach.is_nan(), "a reach to project within is a number");
     match surface {
-        Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+        Surface::Nurbs(_) | Surface::Subd(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
             Trace::count(Counter::Projections, 1);
             project_general_within(surface, point, uv, reach)
         }
@@ -109,7 +109,7 @@ fn within_reach(distance: f64, reach: f64) -> bool {
 fn projects_generally(surface: &Surface) -> bool {
     matches!(
         surface,
-        Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_)
+        Surface::Nurbs(_) | Surface::Subd(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_)
     )
 }
 
@@ -1255,9 +1255,12 @@ impl<'s> OntoSurface<'s> {
     pub(crate) fn new(surface: &'s Surface, uv: Box2) -> OntoSurface<'s> {
         assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
         let general = match surface {
-            Surface::Nurbs(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
-                Some(General::new(surface, uv))
-            }
+            Surface::Nurbs(_)
+            | Surface::Subd(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_) => Some(General::new(surface, uv)),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)

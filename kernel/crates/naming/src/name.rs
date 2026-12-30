@@ -191,6 +191,21 @@ impl Name {
         Name::from_body(NameBody::Created { creator, role, sources })
     }
 
+    /// The chart naming a connected subdivision Face, or `None` for any other name.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn subd_seed(&self) -> Option<&Name> {
+        match self.body() {
+            NameBody::Created {
+                creator,
+                role: Token::SubdFace,
+                sources,
+            } if sources.is_empty() => Some(creator),
+            _ => None,
+        }
+    }
+
     /// The instance `index` of the pattern `pattern`, a feature or an object of a sketch: `<pattern> / Instance i /
     /// Instance j`, both counted from 1, the second 1 where there is one direction. What the pattern repeats there is
     /// named `Copy` of its original in this instance ([`Name::created`]).

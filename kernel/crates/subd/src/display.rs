@@ -278,7 +278,7 @@ impl Layout {
     pub fn update_mesh(&self, before: &SurfaceMesh, complex_before: &Complex, after: &Complex) -> SurfaceMesh {
         let faces = (0..self.patches.len())
             .map(|patch| {
-                if Arc::ptr_eq(&complex_before.faces[patch], &after.faces[patch]) {
+                if Arc::ptr_eq(&complex_before.faces()[patch], &after.faces()[patch]) {
                     Arc::clone(&before.faces[patch])
                 } else {
                     Arc::new(self.face_mesh(patch, after, before.density))
@@ -301,7 +301,7 @@ impl Layout {
     /// The mesh of the face of patch `patch`.
     fn face_mesh(&self, patch: usize, complex: &Complex, density: u32) -> FaceMesh {
         let data = &self.patches[patch];
-        let face: &ComplexFace = &complex.faces[patch];
+        let face: &ComplexFace = &complex.faces()[patch];
         let q = Layout::segments(data.level, density);
         let (m, n, faces): (usize, usize, &[u32]) = match &data.geometry {
             Geometry::Rectangle { size, faces, .. } => (size[0], size[1], faces),
@@ -334,7 +334,7 @@ impl Layout {
             for step_i in 0..q {
                 let i = cell_i * q + step_i;
                 for cell_j in 0..n {
-                    let cage_face = self.cage.face_numbers[faces[cell_i * n + cell_j] as usize];
+                    let cage_face = self.cage.control.face_numbers[faces[cell_i * n + cell_j] as usize];
                     for step_j in 0..q {
                         let j = cell_j * q + step_j;
                         let (a, b, c, d) = (index(i, j), index(i + 1, j), index(i + 1, j + 1), index(i, j + 1));

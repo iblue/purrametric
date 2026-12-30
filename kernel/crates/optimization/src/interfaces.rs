@@ -26,9 +26,7 @@ struct Support {
 
 /// Returns the source plane containing the full control net and its material side.
 fn flat(face: FaceRef<'_>, planes: &[Support]) -> Option<(Support, Facing)> {
-    let Surface::Nurbs(net) = face.surface() else {
-        return None;
-    };
+    let net = face.surface().spline_net()?;
     let mut matching = planes.iter().filter(|support| {
         net.points()
             .iter()

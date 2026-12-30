@@ -285,6 +285,7 @@ fn address(surface: &Surface) -> Option<usize> {
     match surface {
         Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => None,
         Surface::Nurbs(s) => Some(Arc::as_ptr(s).addr()),
+        Surface::Subd(s) => Some(Arc::as_ptr(s.net()).addr()),
         Surface::Extrusion(s) => Some(Arc::as_ptr(s).addr()),
         Surface::Blend(s) => Some(Arc::as_ptr(s).addr()),
         Surface::Sweep(s) => Some(Arc::as_ptr(s).addr()),

@@ -195,7 +195,7 @@ Outside the mode each of these inserts a new feature `Subd` with the result as i
 
 | Need | Exists | Where |
 |---|---|---|
-| the Surfaces of the Body | `NurbsSurface`: rational tensor-product B-spline up to degree 11, each direction open or periodic, continued beyond its knots, with boxes, normal cones and derivative bounds per piece; inner knots of multiplicity at most degree − 2 (C2 inside) | `pm-geometry`, `nurbs_surface.rs`, `knots.rs` |
+| the Surfaces of the Body | `Surface::Subd`, a shared cage and its charts. Each chart uses the exact evaluator of `NurbsSurface` for its rational tensor-product B-spline up to degree 11, each direction open or periodic, continued beyond its knots, with boxes, normal cones and derivative bounds per piece; inner knots of multiplicity at most degree − 2 (C2 inside) | `pm-geometry`, `nurbs_surface.rs`, `knots.rs` |
 | the Curves of the Edges | `NurbsCurve`; `clamp_ends`, `insert_knot`, `KnotVector::elevated` | `pm-geometry`, `nurbs.rs`, `knots.rs` |
 | Bernstein form and products | `Patch`, `Segment`, `bernstein_product`, `binomial` | `pm-geometry` `bernstein.rs`, `pm-numerics` `bernstein.rs` |
 | dense linear algebra for the cap tables | `Matrix`, `QR` with `rank`, `solve` and `null_space`, `Cholesky` | `pm-numerics`, `linalg.rs` |
@@ -840,7 +840,7 @@ Matching costs at most O(n²) for n columns. Sampling and storing the grid takes
 |---|---|
 | vertex | Vertex at its point, without a tolerance |
 | edge | Edge on its `NurbsCurve` over its range between its two Vertices; a ring edge without Vertices |
-| Face | Face on its `NurbsSurface`, facing by `reversed`; one Loop whose Lanes follow the four sides, each Lane a straight line in the parameter plane; a tube has two Loops of one ring Lane each (on the same ring Edge for a torus cut at its shift), a torus none |
+| chart | A local domain of `Surface::Subd` with its facing given by `reversed` and one Loop whose Lanes follow the four sides, each Lane a straight line in the parameter plane; a tube has two Loops of one ring Lane each (on the same ring Edge for a torus cut at its shift), a torus none |
 | component, closed | a solid with one Shell |
 | component, open | a sheet |
 
@@ -853,9 +853,10 @@ No tolerance is needed anywhere: the Curve of an Edge is an iso-curve of both it
 | Object | Name |
 |---|---|
 | Body | `Body(F)`, F the cage face with the smallest number in the component |
-| Face on a rectangle | `Patch(F, V)`, the cage face and cage vertex of its key |
-| Face on a cap cell or a corner frame at a cage vertex | `VertexCap(F, V)` |
-| Face on a cap cell or a corner frame at the face point of a cage face that is not a quad | `FaceCap(F, V)` |
+| Subdivision Face | `SubdFace` of its least chart name, including any disambiguating links |
+| Chart on a rectangle | `Patch(F, V)`, the cage face and cage vertex of its key |
+| Chart on a cap cell or a corner frame at a cage vertex | `VertexCap(F, V)` |
+| Chart on a cap cell or a corner frame at the face point of a cage face that is not a quad | `FaceCap(F, V)` |
 | Edges, Vertices | by the Faces around them, as for every feature |
 
 F and V are the names of cage elements (section 4.4), so the creator is the feature and the sources are names, never positions in a list. Rectangles of one level-1 cell that fall into different Faces (the rest of a cell beside a cap of level 2, the bands beside a semi-sharp crease) share a name and are told apart by the links the `Namer` gives same-named objects, by neighbourhood and location.
@@ -864,7 +865,19 @@ What this gives: moving vertices, changing tags of far edges and every operation
 
 ### 7.3 What the rest of the kernel sees
 
-Bicubic and biquintic NURBS Faces without trims, cubic and quintic NURBS Edges (iso-curves of those Surfaces), exact straight Lanes, smooth Edges between Faces that continue each other (C2 between rectangles, C1 at the sides of caps, G1 along spokes) and sharp Edges along creases. All of these exist in the kernel already; no algorithm below the feature layer learns a new kind of Surface or Curve.
+A subdivision Surface owns its control vertices, polygon connectivity, persistent element numbers, corner and crease tags and the charts evaluated by the layout. Editing changes the control cage and evaluates the affected charts. The live Body and the evaluator share their polynomial data. Each `Surface::Subd` carries a reference to the common definition and the chart index. A point has a chart index and two local knot coordinates. A similarity transform changes the placement and the local coefficients, keeping the shared definition. Boolean trims change the chart domains.
+
+The existing single-domain algorithms continue to use `BodyRef::faces` and local `FaceId` values for intersection, certification, quadrature and tessellation. `BodyRef::model_faces` yields each connected trimmed Face once. A walk through the current Shell decides connectivity and follows the boundary across charts. Its cost for C chart domains with L Lanes is O((C + L) log C) time and O(C) temporary storage. A closed smooth cage has one model Face with no boundary Loops. A nonseparating crease retains both boundary Lanes even when there is a path around its end.
+
+| Condition in order | Effect on the Face |
+|---|---|
+| An Edge is open or sharp | Keep a boundary |
+| The Lanes lie in different Shells, definitions or placements, or in one chart | Keep a boundary |
+| Per cage face was requested and the two charts belong to distinct polygons | Keep a boundary |
+| The two charts share a smooth joint in the subdivision layout | Cross the joint |
+| Otherwise | Keep a boundary |
+
+A reference to a model Face names its seed chart persistently. Resolution follows the seed through the naming index and finds all connected chart domains on the current Body. References to individual charts in existing files keep their original meaning. Operations requiring one parameter plane refuse a pick spanning several charts. During display the mesh and field values follow the same chart order. The boundary contains only model Edges and their Vertices. The analysis sums chart areas and searches the trimmed domains for nearest points. STEP writes the polynomial chart maps as B-spline surfaces with the original trims.
 
 ### 7.4 Errors of the conversion
 

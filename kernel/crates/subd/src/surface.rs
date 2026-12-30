@@ -262,7 +262,7 @@ impl Layout {
     ) -> Result<Arc<ComplexFace>, SubdError> {
         let data = &self.patches[patch];
         Ok(Arc::new(ComplexFace {
-            surface: self.face_surface(patch, points, caps, previous.map(|face| &face.surface))?,
+            surface: Arc::new(self.face_surface(patch, points, caps, previous.map(|face| face.surface.as_ref()))?),
             key: data.key,
             kind: data.kind,
             sides: Arc::clone(&data.sides),
@@ -403,7 +403,7 @@ impl Layout {
         }
         let edges: Vec<Arc<ComplexEdge>> = (0..self.edges.len()).map(|e| Arc::new(self.edge(e, &faces))).collect();
         let vertices = (0..self.vertices.len()).map(|v| self.vertex(v, &faces)).collect();
-        Ok(self.assemble(faces, edges, vertices, reversed))
+        Ok(self.assemble(positions, faces, edges, vertices, reversed))
     }
 
     /// The complex of the cage after the vertices `moved` moved, from the complex before.
@@ -464,7 +464,7 @@ impl Layout {
             "a position per vertex of the cage"
         );
         assert_eq!(
-            previous.faces.len(),
+            previous.faces().len(),
             self.patches.len(),
             "the complex before was made by this layout"
         );
@@ -518,7 +518,7 @@ impl Layout {
             positions,
         };
         let mut caps = Caps::new(self, points);
-        let mut faces = previous.faces.clone();
+        let mut faces = previous.faces().to_vec();
         for &patch in &touched_patches {
             let index = patch as usize;
             faces[index] = self.face(
@@ -526,7 +526,7 @@ impl Layout {
                 points,
                 &mut caps,
                 reversed[self.patches[index].component as usize],
-                Some(&previous.faces[index]),
+                Some(&previous.faces()[index]),
             )?;
         }
         let mut edges = previous.edges.clone();
@@ -541,7 +541,7 @@ impl Layout {
                 vertices[v as usize] = self.vertex(v as usize, &faces);
             }
         }
-        Ok(self.assemble(faces, edges, vertices, reversed))
+        Ok(self.assemble(positions, faces, edges, vertices, reversed))
     }
 
     /// The edge `edge` of the complex: the iso-curve of the surface of its owner along the side it lies on, and the
@@ -591,6 +591,7 @@ impl Layout {
     /// The complex from its parts: the components are the runs of faces of one component of the cage.
     fn assemble(
         &self,
+        positions: &[Vec3],
         faces: Vec<Arc<ComplexFace>>,
         edges: Vec<Arc<ComplexEdge>>,
         vertices: Vec<Vec3>,
@@ -606,7 +607,13 @@ impl Layout {
             .collect();
         Complex {
             components,
-            faces,
+            surface: Arc::new(pm_geometry::SubdSurface {
+                cage: Arc::clone(&self.cage.control),
+                positions: positions.to_vec(),
+                patches: faces,
+                smooth_pairs: Arc::clone(&self.smooth_pairs),
+                per_cage_face: self.option == crate::SubdFaces::PerCageFace,
+            }),
             edges,
             vertices,
             component_reversed,

@@ -1282,12 +1282,13 @@ impl Writer {
                 ) == Ordering::Less;
                 Some((same, outward(torus.frame()) != lemon))
             }
-            Surface::Nurbs(nurbs) => {
+            Surface::Nurbs(_) | Surface::Subd(_) => {
+                let nurbs = face.surface().spline_net().expect("a spline chart has a control net");
                 let speeds = face.surface().defined_speeds();
                 let reach = boundary_reach(face);
                 let inside = within_knots(nurbs.u_knots(), region.min.x, region.max.x, speeds.x, reach)
                     && within_knots(nurbs.v_knots(), region.min.y, region.max.y, speeds.y, reach);
-                inside.then_some((same, true))
+                inside.then(|| (Surface::Nurbs(Arc::clone(nurbs)), true))
             }
             Surface::Extrusion(extrusion) => {
                 // In v as far as the face reaches, the extrusion has no end there; in u within the profile's knots.
@@ -1376,6 +1377,7 @@ impl Writer {
                 }
             }
             Surface::Nurbs(nurbs) => self.nurbs_surface(nurbs),
+            Surface::Subd(chart) => self.nurbs_surface(chart.net()),
             Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)

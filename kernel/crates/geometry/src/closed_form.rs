@@ -583,7 +583,9 @@ impl SurfaceMap {
                 motion: Box::new(sweep.motion().steady()?),
                 profile: CurveMap::over(sweep.local(), Range::new(region.min.x, region.max.x))?,
             },
-            Surface::Nurbs(_) | Surface::Blend(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => return None,
+            Surface::Nurbs(_) | Surface::Subd(_) | Surface::Blend(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+                return None;
+            }
         })
     }
 

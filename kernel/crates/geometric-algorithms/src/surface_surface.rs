@@ -719,7 +719,7 @@ fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, t
 /// The families and the special cases of the closed forms in their order (see the module): the geometry of the first
 /// that covers the pair, its failure, or [`Unclosed::Traced`] where none covers it or the one that does traces it.
 fn families(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Result<Geometry, Unclosed> {
-    if matches!(a, Surface::Nurbs(_)) || matches!(b, Surface::Nurbs(_)) {
+    if matches!(a, Surface::Nurbs(_) | Surface::Subd(_)) || matches!(b, Surface::Nurbs(_) | Surface::Subd(_)) {
         return Err(Unclosed::Traced);
     }
     if let (Surface::Plane(x), Surface::Plane(y)) = (a, b) {

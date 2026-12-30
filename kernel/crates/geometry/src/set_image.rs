@@ -210,6 +210,7 @@ impl Surface {
                 }
             }
             Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)

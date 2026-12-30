@@ -119,7 +119,7 @@ impl Layout {
     /// assert_eq!((place.u, place.v), (0.0, 0.0));
     /// ```
     pub fn locate(&self, face: FaceIndex, corner: usize, s: f64, t: f64) -> Location {
-        let cell = self.cage.start[face.at()] as usize + corner;
+        let cell = self.cage.control.start[face.at()] as usize + corner;
         assert!(corner < self.cage.face_corners(face.at()).len(), "a corner of the face");
         let levels = self.levels[cell] as usize;
         let (mut s, mut t) = (s, t);
@@ -224,7 +224,7 @@ impl Layout {
     /// ```
     pub fn evaluate(&self, complex: &Complex, face: FaceIndex, corner: usize, s: f64, t: f64) -> Evaluation {
         let location = self.locate(face, corner, s, t);
-        let surface = &complex.faces[location.face].surface;
+        let surface = &complex.faces()[location.face].surface;
         let derivatives = surface.derivatives(location.u, location.v, 1);
         Evaluation {
             location,
@@ -351,6 +351,6 @@ impl Layout {
     /// The face of the cage and the corner of a cell of level 1.
     pub(crate) fn cell_place(&self, cell: usize) -> (FaceIndex, usize) {
         let face = self.cage.cell_face[cell] as usize;
-        (FaceIndex::from_at(face), cell - self.cage.start[face] as usize)
+        (FaceIndex::from_at(face), cell - self.cage.control.start[face] as usize)
     }
 }

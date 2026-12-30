@@ -1,10 +1,9 @@
-//! The complex: the surface of a cage as patches on NURBS surfaces with their edges and vertices, as geometry and
-//! incidences without topology of the kernel.
+//! The evaluated subdivision Surface of a cage, its joint Curves and their incidence with the charts.
 
 use std::ops::Range as IndexRange;
 use std::sync::Arc;
 
-use pm_geometry::{NurbsCurve, NurbsSurface};
+use pm_geometry::{NurbsCurve, SubdSurface};
 use pm_numerics::{Range, Vec3};
 
 /// Whether the rectangles of cells may reach across the edges of the cage.
@@ -46,92 +45,7 @@ impl Partition {
     ];
 }
 
-/// The identity of a cell of the first level: the quarter of a face of the cage at one of its vertices.
-///
-/// Invariant: `face` is the number of a face of the cage and `corner` the number of one of its vertices. The numbers
-/// are those of the names of the elements of the cage, so a key survives a file and edits elsewhere. Ordered by face
-/// number, then vertex number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CellKey {
-    /// The number of the face of the cage.
-    pub face: u32,
-    /// The number of the vertex of the cage, a corner of the face.
-    pub corner: u32,
-}
-
-/// What the cells of a cap meet in: a vertex of the cage, or the face point of a face of the cage that is not a quad.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CapVertex {
-    /// The vertex of the cage with this number.
-    Vertex(u32),
-    /// The face point of the face of the cage with this number.
-    FacePoint(u32),
-}
-
-/// What a face of the complex is made of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FaceKind {
-    /// A rectangle of regular cells: bicubic, one knot interval per cell.
-    Rectangle,
-    /// The patch of one cell of the cap of a fan: biquintic, one knot interval.
-    Cap {
-        /// Where the cells of the fan meet.
-        vertex: CapVertex,
-    },
-    /// The patch of one cell of a corner sector without a cap: its frame, bicubic, one knot interval, whose edges along
-    /// the spokes are sharp.
-    CornerFrame {
-        /// Where the cells of the fan meet.
-        vertex: CapVertex,
-    },
-}
-
-/// The use of an edge of the complex by a side of a face.
-///
-/// Invariant: `edge` is an index of [`Complex::edges`]. `range` is the part of the side that the edge covers, as an
-/// interval of the parameter of the surface along the side (u along the sides at the least and the greatest v, v along
-/// the others), always rising; for a side that closes (a ring of a periodic surface) it may run past the period.
-/// `forward` says that the curve of the edge runs along the side in the direction in which the sides of the face are
-/// listed, which is the direction of the Lane the edge makes in the parameter plane.
-///
-/// The surface of the face along the side over `range` and the curve of the edge over the range of the edge are the same
-/// curve, the point at a fraction f of the one at the fraction f of the other, from the start of the range if `forward`
-/// holds on a side that is listed with its parameter rising and from the end otherwise.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SideEdge {
-    /// The edge, by its index.
-    pub edge: usize,
-    /// True if the curve of the edge runs in the direction of the side.
-    pub forward: bool,
-    /// The part of the side the edge covers, in the parameter of the surface along the side.
-    pub range: Range,
-}
-
-/// A face of the complex: a surface with its place in the cage and its sides.
-///
-/// The sides are listed counter-clockwise around the knot rectangle of the surface: the side at the least v with u
-/// rising, the side at the greatest u with v rising, the side at the greatest v with u falling, the side at the least
-/// u with v falling. A direction in which the surface is periodic has no sides across it: a tube has two sides, the
-/// ring at each end, a torus none. Each side lists its edges in order.
-///
-/// Invariants: the surface is regular (its normal vanishes nowhere in the range of its knots), and the curve of each edge
-/// of a side is the iso-curve of the surface along the side up to rounding. `reversed` is true where the face must be
-/// used with its normal reversed to face as the body needs it: `S_u × S_v` follows the orientation of the faces of the
-/// cage, so a face is reversed only for the faces of a closed component whose cage has a negative volume, whose
-/// material then lies on the other side. Established by [`Layout::surface`](crate::Layout::surface).
-#[derive(Clone, Debug)]
-pub struct ComplexFace {
-    /// The surface.
-    pub surface: NurbsSurface,
-    /// The key of the face: of its smallest cell.
-    pub key: CellKey,
-    /// What the face is made of.
-    pub kind: FaceKind,
-    /// The edges along the four sides, the same for every complex of one layout.
-    pub sides: Arc<[Vec<SideEdge>; 4]>,
-    /// Whether the normal of the surface is to be reversed.
-    pub reversed: bool,
-}
+pub use pm_geometry::subd::{CapVertex, CellKey, FaceKind, SideEdge, SubdPatch as ComplexFace};
 
 /// An edge of the complex: a piece of the side of a face between two vertices, or a ring.
 ///
@@ -183,7 +97,8 @@ pub struct Component {
 #[derive(Clone, Debug)]
 pub struct Complex {
     pub(crate) components: Vec<Component>,
-    pub(crate) faces: Vec<Arc<ComplexFace>>,
+    /// Shared subdivision definition, including the control cage and the local charts.
+    pub surface: Arc<SubdSurface>,
     pub(crate) edges: Vec<Arc<ComplexEdge>>,
     pub(crate) vertices: Vec<Vec3>,
     pub(crate) component_reversed: Vec<bool>,
@@ -234,7 +149,7 @@ impl Complex {
     /// assert_eq!(complex.faces().len(), 24);
     /// ```
     pub fn faces(&self) -> &[Arc<ComplexFace>] {
-        &self.faces
+        &self.surface.patches
     }
 
     /// The edges of the complex.
@@ -318,7 +233,7 @@ impl Complex {
             );
             u || v
         };
-        let faces = self.faces.iter().filter(|face| !periodic(face)).count() as i64;
+        let faces = self.faces().iter().filter(|face| !periodic(face)).count() as i64;
         let edges = self.edges.iter().filter(|edge| edge.ends.is_some()).count() as i64;
         self.vertices.len() as i64 - edges + faces
     }

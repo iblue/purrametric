@@ -259,6 +259,7 @@ export function xrayRows(locale: Locale, t: Translate): XrayRows {
         return [...curveKnots(surface.profile, 'xray.profile'), ...curveKnots(surface.path, 'xray.path')];
       case 'offset':
         return surfaceKnots(surface.base);
+      case 'subd':
       case 'plane':
       case 'cylinder':
       case 'cone':
@@ -354,6 +355,14 @@ export function xrayRows(locale: Locale, t: Translate): XrayRows {
             measured('xray.minor', surface.minor, 'length'),
             row('measure.center', point(surface.center)),
             row('measure.axis', vector(surface.axis)),
+          ),
+        ];
+      case 'subd':
+        return [
+          own(
+            row('xray.controlPoints', plain(surface.vertices)),
+            row('xray.polygons', plain(surface.polygons)),
+            row('xray.charts', plain(surface.charts)),
           ),
         ];
       case 'nurbs':

@@ -102,6 +102,7 @@ fn kinds(world: &World, body: BodyId) -> Vec<&'static str> {
             Surface::Cylinder(_) => "cylinder",
             Surface::Extrusion(_) => "extrusion",
             Surface::Nurbs(_) => "nurbs",
+            Surface::Subd(_) => "subd",
             Surface::Sweep(_) => "sweep",
             _ => "other",
         })

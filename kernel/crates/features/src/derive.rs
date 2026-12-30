@@ -1630,6 +1630,7 @@ impl State {
                 | Surface::Sphere(_)
                 | Surface::Torus(_)
                 | Surface::Nurbs(_)
+                | Surface::Subd(_)
                 | Surface::Extrusion(_)
                 | Surface::Blend(_)
                 | Surface::Sweep(_)

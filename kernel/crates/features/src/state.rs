@@ -1397,6 +1397,15 @@ impl State {
     /// # Cost
     /// One lookup in the index ([`NameIndex::offered`]).
     pub(crate) fn locate_indexed(&self, name: &Name) -> Option<Located> {
+        if let Some(seed) = name.subd_seed() {
+            return self.index.offered(seed).into_iter().find_map(|entry| {
+                let Located::Face(id) = entry.located() else {
+                    return None;
+                };
+                let chart = self.world.face(id);
+                (chart.name() == seed && chart.model_face().name() == *name).then_some(Located::Face(id))
+            });
+        }
         self.index
             .offered(name)
             .into_iter()

@@ -117,6 +117,18 @@ fn verify_free_skin(world: &World, study: &Study, result: &Solution) -> (World, 
     let (part, id) = verify(world, result);
     let original = world.body(study.source);
     let body = part.body(id);
+    let mut native = Vec::new();
+    for region in body.model_faces() {
+        let first = region.charts().next().unwrap();
+        if let Surface::Subd(chart) = first.surface() {
+            assert_eq!(chart.surface().positions.len(), cage.vertex_count());
+            assert!(region.boundary().all(|lane| !lane.edge().is_chart_joint()));
+            native.push(region.charts().count());
+        } else {
+            assert!(matches!(first.surface(), Surface::Plane(_)));
+        }
+    }
+    assert!(native.iter().any(|&count| count > 1), "{native:?}");
     for edge in body.edges().filter(|e| !e.is_smooth()) {
         assert!(
             edge.faces().any(|f| matches!(f.surface(), Surface::Plane(_))
@@ -145,7 +157,15 @@ fn a_free_cantilever_keeps_its_openings_within_the_measured_mass() {
     let (part, id) = verify_free_skin(&world, &study, &result);
     let cage = &result.report.cage;
     assert!(cage.vertex_count() + cage.face_count() <= cage.edge_count());
-    assert!(part.body(id).faces().count() < result.report.dimensions.into_iter().product::<usize>());
+    let body = part.body(id);
+    let regions: Vec<_> = body.model_faces().collect();
+    let skin: Vec<_> = regions
+        .iter()
+        .filter(|region| region.name().subd_seed().is_some())
+        .collect();
+    assert_eq!(skin.len(), 1, "the connected skin of the cantilever");
+    assert!(skin[0].charts().count() > 100);
+    assert!(body.faces().count() < result.report.dimensions.into_iter().product::<usize>());
     let rebuilt = study.evaluate_cages(&world, cage.clone(), None).unwrap();
     assert_eq!(rebuilt.report.mass, best.mass);
     assert_eq!(rebuilt.report.best.stress, best.stress);

@@ -236,7 +236,7 @@ fn faces_join_in_g1_at_every_smooth_edge_and_in_g2_between_rectangles() {
             }
             let both_rectangles = world.edge(*edge).lanes().all(|lane| {
                 let face = lane.face();
-                matches!(face.surface(), pm_geometry::Surface::Nurbs(s) if s.u_knots().degree() == 3)
+                matches!(face.surface(), pm_geometry::Surface::Subd(s) if s.net().u_knots().degree() == 3)
                     && face.name().to_text().contains("Patch")
             });
             if both_rectangles {
@@ -307,7 +307,7 @@ fn the_step_writer_cuts_a_face_that_meets_itself_along_the_cut_of_a_torus_with_a
             TestRoundTrip::Compared(bodies, _) => {
                 assert_eq!(bodies.len(), 1, "{name}");
                 assert_eq!(bodies[0].cut_faces, 1, "{name}");
-                assert_eq!(bodies[0].surfaces.get("Nurbs"), Some(&1), "{name}");
+                assert_eq!(bodies[0].surfaces.get("Subd"), Some(&1), "{name}");
             }
             other => panic!("{name}: {other:?}"),
         }

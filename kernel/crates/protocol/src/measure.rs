@@ -66,6 +66,8 @@ pub struct SolidPropertiesView {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum SurfaceKind {
+    /// A subdivision Surface.
+    Subd,
     /// A plane.
     Plane,
     /// A circular cylinder.

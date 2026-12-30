@@ -193,10 +193,46 @@ impl FeaturesReference for Reference {
         if name.is_ambiguous() {
             return Err(ReferenceError::Ambiguous);
         }
-        Ok(Reference::restore(object.kind(), state.name_of(object)))
+        let stored = if name.subd_seed().is_some() {
+            name
+        } else {
+            state.name_of(object)
+        };
+        Ok(Reference::restore(object.kind(), stored))
     }
 
     fn resolve(&self, state: &State, need: Need) -> Result<Resolution, ReferenceError> {
+        if let Some(seed) = self.name().subd_seed() {
+            if self.kind() != EntityKind::Face || seed.subd_seed().is_some() {
+                return Err(ReferenceError::WrongKind);
+            }
+            let seed = Reference::restore(EntityKind::Face, seed.clone()).resolve(state, Need::Many)?;
+            let mut charts = std::collections::BTreeMap::new();
+            for object in seed.hits {
+                let Located::Face(id) = object else {
+                    unreachable!("only Faces resolve a Face reference");
+                };
+                let face = state.world().face(id);
+                if !matches!(face.surface(), pm_geometry::Surface::Subd(_)) {
+                    return Err(ReferenceError::Lost);
+                }
+                if !charts.contains_key(face.name()) {
+                    charts.extend(
+                        face.model_face()
+                            .charts()
+                            .map(|chart| (chart.name(), Located::Face(chart.id()))),
+                    );
+                }
+            }
+            if need == Need::One && charts.len() > 1 {
+                return Err(ReferenceError::NotSingle(charts.keys().copied().cloned().collect()));
+            }
+            return Ok(Resolution {
+                matched: seed.matched,
+                relations: vec![Relation::Inside; charts.len()],
+                hits: charts.into_values().collect(),
+            });
+        }
         // The object that carries exactly the name and is the same without matching is the object itself; every other
         // candidate would be dropped below. Found by one lookup, it spares relating the name to all of them (the
         // regions of a sketch with thousands of holes all share one root).

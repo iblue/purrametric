@@ -148,6 +148,15 @@ pub struct XrayTolerance {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum XraySurface {
+    /// A native subdivision Surface.
+    Subd {
+        /// Number of control vertices.
+        vertices: u32,
+        /// Number of cage polygons.
+        polygons: u32,
+        /// Number of parameter charts before trimming.
+        charts: u32,
+    },
     /// A plane.
     Plane {
         /// Its origin.

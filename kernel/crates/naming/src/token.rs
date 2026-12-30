@@ -262,10 +262,12 @@ pub enum Token {
     MutualTrim = 117,
     /// Feature: an additional solid of maximum stiffness in a design domain.
     OptimizeTopology = 118,
+    /// A connected Face of a subdivision Surface, named by its first surviving chart.
+    SubdFace = 119,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::OptimizeTopology as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::SubdFace as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -388,6 +390,7 @@ impl Token {
         Token::Enclose,
         Token::MutualTrim,
         Token::OptimizeTopology,
+        Token::SubdFace,
     ];
 
     /// The stored value.
@@ -531,6 +534,7 @@ impl Token {
             Token::Enclose => "Enclose",
             Token::MutualTrim => "MutualTrim",
             Token::OptimizeTopology => "OptimizeTopology",
+            Token::SubdFace => "SubdFace",
         }
     }
 }
@@ -606,7 +610,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 118] = [
+    const STORED: [(Token, u16); 119] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -725,6 +729,7 @@ mod tests {
         (Token::Enclose, 116),
         (Token::MutualTrim, 117),
         (Token::OptimizeTopology, 118),
+        (Token::SubdFace, 119),
     ];
 
     #[test]

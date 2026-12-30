@@ -131,6 +131,7 @@ mod spline_data;
 mod spline_map;
 mod square_map;
 mod squared_distance;
+pub mod subd;
 mod surface;
 mod surface_curve;
 mod surface_graph;
@@ -274,6 +275,7 @@ pub use square_map::{
     square_corners,
 };
 pub use squared_distance::{SquaredDistance, SquaredPatchDistance};
+pub use subd::{SubdChart, SubdSurface};
 pub use surface::{
     DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Regularity, Surface,
 };

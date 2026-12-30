@@ -607,7 +607,7 @@ impl<'s> Gap<'s> {
     /// Per span in the piece, up to the first that decides otherwise than those before it, its patch and two levels
     /// over ranges.
     fn banded_by_levels(&self, piece: Box2, tol: f64) -> Option<Banded> {
-        let (Surface::Nurbs(nurbs), Other::Distance(level)) = (self.surface, self.other) else {
+        let (Some(nurbs), Other::Distance(level)) = (self.surface.spline_net(), self.other) else {
             return None;
         };
         let (us, vs) = nurbs.spans(piece);

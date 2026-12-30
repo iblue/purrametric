@@ -525,7 +525,7 @@ fn a_section_has_no_taper_or_ripples_between_the_end_planes() {
     let solution = study.start(&world).unwrap().finish().unwrap();
     let (world, id) = verify(&world, &solution);
     for f in world.body(id).faces() {
-        if let Surface::Nurbs(n) = f.surface() {
+        if let Some(n) = f.surface().spline_net() {
             let at = n.knot_range().center();
             assert!(f.normal(at).z.abs() < 1e-8, "{:?}", f.normal(at));
             let points = n.points();

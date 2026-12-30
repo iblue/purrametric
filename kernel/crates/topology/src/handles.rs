@@ -95,7 +95,8 @@ impl<'w> BodyRef<'w> {
         self.shells().next()
     }
 
-    /// The faces of all shells of the body, in the order of their IDs: one pass over all faces of the world, because
+    /// Trimmed parameter domains of the Shells, one per local chart. For connected model Faces
+    /// see [`BodyRef::model_faces`]. The domains are in the order of their IDs: one pass over all faces of the world, because
     /// a shell stores no list of its faces. For many bodies at once [`World::faces_of_bodies`].
     ///
     /// # Cost
@@ -542,9 +543,7 @@ impl<'w> FaceRef<'w> {
     /// # Cost
     /// O(lanes): per lane its box in the parameter plane and two evaluations of the first derivatives.
     pub fn patch_cover(self) -> Option<PatchCover> {
-        let Surface::Nurbs(net) = self.surface() else {
-            return None;
-        };
+        let net = self.surface().spline_net()?;
         let patch = net.knot_range();
         let (period_u, period_v) = net.periods();
         let mut cover = PatchCover::Whole;

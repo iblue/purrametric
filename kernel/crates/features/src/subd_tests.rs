@@ -345,3 +345,159 @@ fn a_symmetric_feature_moved_by_a_motion_is_the_whole_shape_moved_and_keeps_its_
     let shift = |cage: &Cage| cage.positions().iter().map(|p| p.x).fold(f64::MIN, f64::max);
     assert!((shift(after.cage()) - shift(before.cage()) - 10.0).abs() < 1e-9);
 }
+
+#[test]
+fn one_native_face_retains_the_control_cage_and_resolves_all_its_trimmed_charts() {
+    use crate::{FeaturesReference, Need, ReferenceError};
+    use pm_geometry::{Surface, SurfaceEval};
+    use pm_naming::Reference;
+    use pm_numerics::Transform;
+
+    let mut part = new_part();
+    let cage = box_cage(Vec3::ZERO, 3.0, 3);
+    subd(&mut part, cage.clone()).unwrap();
+    let state = last(&part);
+    let id = state.bodies()[0];
+    let body = state.world().body(id);
+    let regions: Vec<_> = body.model_faces().collect();
+    assert_eq!(regions.len(), 1);
+    let region = &regions[0];
+    assert_eq!(region.boundary().count(), 0);
+    let charts: Vec<_> = region.charts().collect();
+    assert_eq!(charts.len(), body.faces().count());
+    assert!(charts.len() > 1);
+    let Surface::Subd(first) = charts[0].surface() else {
+        panic!("native SubD")
+    };
+    let source = first.surface();
+    assert_eq!(source.patches.len(), charts.len());
+    assert_eq!(source.positions, cage.positions());
+    assert_eq!(source.cage.face_numbers.len(), cage.face_count());
+    assert_eq!(source.cage.corners.len(), cage.face_count() * 4);
+    assert!(source.cage.tags.is_empty());
+    assert!(source.cage.fixed.iter().all(|&fixed| !fixed));
+    for chart in &charts {
+        let Surface::Subd(local) = chart.surface() else {
+            panic!("all domains are native")
+        };
+        assert!(Arc::ptr_eq(source, local.surface()));
+        let uv = local.net().knot_range().center();
+        let patch = &source.patches[local.index()];
+        assert_eq!(chart.surface().eval(uv.x, uv.y), patch.surface.eval(uv.x, uv.y));
+        assert_eq!(
+            chart.surface().derivatives(uv.x, uv.y, 2),
+            patch.surface.derivatives(uv.x, uv.y, 2)
+        );
+    }
+    let pick = Reference::new(state, region.name()).unwrap();
+    assert_eq!(pick.name().subd_seed(), Some(charts[0].name()));
+    assert_eq!(pick.resolve(state, Need::Many).unwrap().hits.len(), charts.len());
+    assert!(matches!(
+        pick.resolve(state, Need::One),
+        Err(ReferenceError::NotSingle(_))
+    ));
+    let legacy = Reference::new(state, charts[0].name().clone()).unwrap();
+    assert_eq!(legacy.resolve(state, Need::One).unwrap().hits.len(), 1);
+
+    let mut moved = state.world().clone();
+    let copy = moved.copy_body(id);
+    let t = Transform::from_reflection(Vec3::ZERO, Vec3::X);
+    moved.transform_body(copy, &t).unwrap();
+    let images: Vec<_> = moved.body(copy).model_faces().collect();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].charts().count(), charts.len());
+    for chart in images[0].charts() {
+        let Surface::Subd(local) = chart.surface() else {
+            panic!("a reflection retains the Surface")
+        };
+        assert!(Arc::ptr_eq(source, local.surface()));
+        let uv = local.net().knot_range().center();
+        let original = source.chart(local.index()).eval(uv.x, uv.y);
+        assert!(
+            chart
+                .surface()
+                .eval(uv.x, uv.y)
+                .coincides(t.apply_point(original), LINEAR_RESOLUTION)
+        );
+        assert_eq!(local.placement(), t);
+        assert!(!local.continues(first));
+    }
+}
+
+#[test]
+fn per_polygon_partition_keeps_the_cage_boundaries_through_the_caps() {
+    let mut part = new_part();
+    let name = part.new_feature_name(Token::Subd);
+    let cage = box_cage(Vec3::ZERO, 1.0, 1);
+    let at = part.insert(Feature::Subd(SubdFeature::new(
+        name,
+        Arc::new(cage),
+        SubdFaces::PerCageFace,
+    )));
+    part.regenerate(at).unwrap();
+    let state = last(&part);
+    let body = state.world().body(state.bodies()[0]);
+    let regions: Vec<_> = body.model_faces().collect();
+    assert_eq!(regions.len(), 6);
+    for region in regions {
+        assert_eq!(region.charts().count(), 4);
+        assert_eq!(region.boundary().count(), 8);
+        let loops = region.loops();
+        assert_eq!(loops.len(), 1);
+        assert_eq!(loops[0].len(), 8);
+        for pair in loops[0].windows(2) {
+            assert_eq!(pair[0].end_vertex().unwrap().id(), pair[1].start_vertex().unwrap().id());
+        }
+    }
+}
+
+#[test]
+fn real_creases_bound_the_model_faces_and_remain_in_the_native_cage() {
+    let cage = box_cage(Vec3::ZERO, 1.0, 1);
+    let edges = cage.edges().map(|(id, _)| id).collect();
+    let op = CageOp::Crease(pm_subd::CreaseParameters {
+        edges,
+        vertices: Vec::new(),
+    });
+    let mut part = new_part();
+    subd(&mut part, cage.apply(&op, &NoGeometry).unwrap().cage).unwrap();
+    let state = last(&part);
+    let body = state.world().body(state.bodies()[0]);
+    assert_eq!(body.model_faces().count(), 6);
+    for region in body.model_faces() {
+        assert!(region.boundary().all(|lane| !lane.edge().is_smooth()));
+        let chart = region.charts().next().unwrap();
+        let pm_geometry::Surface::Subd(local) = chart.surface() else {
+            panic!("native SubD")
+        };
+        assert_eq!(local.surface().cage.tags.len(), 12);
+    }
+}
+
+#[test]
+fn a_pick_on_the_far_side_of_a_closed_face_finds_the_trimmed_domain_there() {
+    use pm_analysis::Element as Measured;
+    use pm_geometry::SurfaceEval;
+
+    let mut part = new_part();
+    subd(&mut part, box_cage(Vec3::ZERO, 3.0, 3)).unwrap();
+    let state = last(&part);
+    let mut world = state.world().clone();
+    let body = state.bodies()[0];
+    let region = world.body(body).model_faces().next().unwrap();
+    let mut charts = region.charts();
+    let first = charts.next().unwrap();
+    let last = charts.last().unwrap();
+    let uv = last.surface().spline_net().unwrap().knot_range().center();
+    let p = last.surface().eval(uv.x, uv.y);
+    let (near, _) = region.curvature_near(p).unwrap();
+    assert!(near.coincides(p, LINEAR_RESOLUTION));
+    let picked = Measured::Face(first.id());
+    let probe = Measured::Vertex(world.add_vertex(p, None, None));
+    for (a, b) in [(picked, probe), (probe, picked)] {
+        let d = world.measure_pair(a, b).distance;
+        assert!(d.is_certified());
+        assert!(d.distance < LINEAR_RESOLUTION);
+        assert!(d.feet.iter().all(|foot| foot.coincides(p, LINEAR_RESOLUTION)));
+    }
+}

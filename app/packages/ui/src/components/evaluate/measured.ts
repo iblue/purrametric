@@ -16,6 +16,7 @@ export const SURFACE_LABELS: Readonly<Record<SurfaceKind, MessageKey>> = {
   cone: 'measure.surface.cone',
   sphere: 'measure.surface.sphere',
   torus: 'measure.surface.torus',
+  subd: 'measure.surface.subd',
   nurbs: 'measure.surface.nurbs',
   extrusion: 'measure.surface.extrusion',
   blend: 'measure.surface.blend',

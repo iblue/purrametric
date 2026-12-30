@@ -89,6 +89,7 @@ pub(crate) fn is_of_revolution(s: &Surface) -> bool {
     match s {
         Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => true,
         Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)
         | Surface::Sweep(_)
@@ -107,6 +108,7 @@ fn fixed_axis(s: &Surface) -> Option<(Vec3, Vec3, Vec3)> {
         Surface::Plane(_)
         | Surface::Sphere(_)
         | Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)
         | Surface::Sweep(_)
@@ -136,6 +138,7 @@ pub(crate) fn common_axis(a: &Surface, b: &Surface, space: &Box3, tol: f64) -> O
             Surface::Sphere(sp) => on_axis(sp.frame().origin(), o, z),
             Surface::Plane(p) => parallel(p.frame().z(), z),
             Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -294,6 +297,7 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
             (circle, v)
         }
         Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)
         | Surface::Sweep(_)
@@ -376,6 +380,7 @@ fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<(Lift, f64),
         Surface::Torus(t) => line(turn(t.frame(), axis), v),
         Surface::Sphere(sp) => return Ok(sphere_lift(sp, axis, circle)),
         Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)
         | Surface::Sweep(_)

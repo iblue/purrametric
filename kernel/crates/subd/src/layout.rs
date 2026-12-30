@@ -55,12 +55,9 @@ pub(crate) const RECTANGLE_DEGREE: usize = 3;
 /// the vertices of face f in order. Established by [`CageData::new`].
 #[derive(Clone, Debug)]
 pub(crate) struct CageData {
-    pub(crate) start: Vec<u32>,
-    pub(crate) corners: Vec<u32>,
+    pub(crate) control: Arc<pm_geometry::subd::ControlMesh>,
     pub(crate) face_ids: Vec<CageFaceId>,
-    pub(crate) face_numbers: Vec<u32>,
     pub(crate) vertex_ids: Vec<CageVertexId>,
-    pub(crate) vertex_numbers: Vec<u32>,
     pub(crate) face_component: Vec<u32>,
     pub(crate) component_closed: Vec<bool>,
     /// For every cell of level 1 the dense index of the face of the cage it lies in and the vertex it is at.
@@ -87,17 +84,38 @@ impl CageData {
             corners.extend(topology.face_vertices(FaceIndex::from_at(f)).map(|v| v.at() as u32));
         }
         start.push(corners.len() as u32);
-        CageData {
+        let control = pm_geometry::subd::ControlMesh {
             start,
             corners,
-            face_ids: topology.face_ids().to_vec(),
+            tags: cage
+                .edges()
+                .filter(|(_, edge)| edge.sharpness().is_sharp())
+                .map(|(_, edge)| {
+                    let ends = edge.vertices().map(|id| {
+                        topology
+                            .vertex_index(id)
+                            .expect("a cage Edge joins two cage vertices")
+                            .at() as u32
+                    });
+                    (ends, edge.sharpness())
+                })
+                .collect(),
+            fixed: topology
+                .vertex_ids()
+                .iter()
+                .map(|&id| cage.vertex(id).is_corner())
+                .collect(),
             face_numbers: topology.face_ids().iter().map(|&id| cage.face(id).number()).collect(),
-            vertex_ids: topology.vertex_ids().to_vec(),
             vertex_numbers: topology
                 .vertex_ids()
                 .iter()
                 .map(|&id| cage.vertex(id).number())
                 .collect(),
+        };
+        CageData {
+            control: Arc::new(control),
+            vertex_ids: topology.vertex_ids().to_vec(),
+            face_ids: topology.face_ids().to_vec(),
             face_component: (0..topology.face_count())
                 .map(|f| topology.component_of(FaceIndex::from_at(f)) as u32)
                 .collect(),
@@ -119,7 +137,7 @@ impl CageData {
 
     /// The corners of the face with dense index `face`.
     pub(crate) fn face_corners(&self, face: usize) -> &[u32] {
-        &self.corners[self.start[face] as usize..self.start[face + 1] as usize]
+        &self.control.corners[self.control.start[face] as usize..self.control.start[face + 1] as usize]
     }
 
     /// The number of faces of the cage.
@@ -130,8 +148,8 @@ impl CageData {
     /// The key of the cell of level 1 with this index.
     fn key(&self, cell: usize) -> CellKey {
         CellKey {
-            face: self.face_numbers[self.cell_face[cell] as usize],
-            corner: self.vertex_numbers[self.cell_vertex[cell] as usize],
+            face: self.control.face_numbers[self.cell_face[cell] as usize],
+            corner: self.control.vertex_numbers[self.cell_vertex[cell] as usize],
         }
     }
 }
@@ -223,6 +241,7 @@ pub struct Layout {
     pub(crate) limits: PointStore,
     pub(crate) fans: Vec<FanData>,
     pub(crate) patches: Vec<Patch>,
+    pub(crate) smooth_pairs: Arc<[[u32; 2]]>,
     pub(crate) edges: Vec<crate::joints::EdgeSpec>,
     pub(crate) vertices: Vec<crate::joints::VertexSpec>,
     pub(crate) components: Vec<IndexRange<usize>>,
@@ -338,9 +357,20 @@ impl Layout {
             boundary_of_patch.push(item.boundary as u32);
         }
         let joined = joints(&boundaries, &boundary_of_patch, &sites, partition);
-        for (patch, sides) in patches.iter_mut().zip(joined.sides) {
+        let mut smooth_pairs = Vec::new();
+        for (index, (patch, sides)) in patches.iter_mut().zip(joined.sides).enumerate() {
+            for side in sides.iter().flatten() {
+                let edge = &joined.edges[side.edge];
+                if !edge.sharp && edge.owner as usize != index {
+                    let mut pair = [edge.owner, index as u32];
+                    pair.sort_unstable();
+                    smooth_pairs.push(pair);
+                }
+            }
             patch.sides = Arc::new(sides);
         }
+        smooth_pairs.sort_unstable();
+        smooth_pairs.dedup();
 
         let mut components: Vec<IndexRange<usize>> = Vec::new();
         for (index, patch) in patches.iter().enumerate() {
@@ -358,6 +388,7 @@ impl Layout {
             limits,
             fans: fan_data,
             patches,
+            smooth_pairs: smooth_pairs.into(),
             edges: joined.edges,
             vertices: joined.vertices,
             components,

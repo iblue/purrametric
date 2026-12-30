@@ -542,6 +542,7 @@ impl<'g> Job<'g> {
             (
                 Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_),
                 Surface::Nurbs(_)
+                | Surface::Subd(_)
                 | Surface::Blend(_)
                 | Surface::Sweep(_)
                 | Surface::Loft(_)
@@ -573,6 +574,7 @@ impl<'g> Job<'g> {
                 true
             }
             Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -604,6 +606,7 @@ impl<'g> Job<'g> {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
@@ -901,7 +904,7 @@ impl<'g> Job<'g> {
     fn projected(&self, position: Vec3) -> (Vec2, f64) {
         let general = matches!(
             self.surface,
-            Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_)
+            Surface::Nurbs(_) | Surface::Subd(_) | Surface::Loft(_) | Surface::GuidedLoft(_)
         );
         if general && self.prepared.is_none() {
             self.onto().project(position)
@@ -1304,6 +1307,7 @@ impl<'g> Job<'g> {
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
@@ -1429,6 +1433,7 @@ impl<'g> Job<'g> {
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)

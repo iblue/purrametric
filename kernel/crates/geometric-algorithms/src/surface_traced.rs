@@ -13386,7 +13386,7 @@ mod tests {
                 let (t0, t1) = b.range();
                 Box2::new(Vec2::new(t0 - 1.0, -PI / 4.0), Vec2::new(t1 + 1.0, PI / 4.0))
             }
-            Surface::Nurbs(_) => Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)),
+            Surface::Nurbs(_) | Surface::Subd(_) => Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)),
             _ => crate::surface_test_support::region(s, s).uv_a,
         }
     }

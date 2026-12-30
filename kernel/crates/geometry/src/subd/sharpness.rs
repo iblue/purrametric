@@ -60,7 +60,7 @@ impl Sharpness {
     ///
     /// # Examples
     /// ```
-    /// use pm_subd::{SHARPNESS_MAX, Sharpness};
+    /// use pm_geometry::subd::sharpness::{SHARPNESS_MAX, Sharpness};
     ///
     /// assert_eq!(Sharpness::semi(1.5), Some(Sharpness::Semi(1.5)));
     /// assert_eq!(Sharpness::semi(0.0), None);
@@ -111,7 +111,7 @@ impl Sharpness {
     ///
     /// # Examples
     /// ```
-    /// use pm_subd::Sharpness;
+    /// use pm_geometry::subd::sharpness::Sharpness;
     ///
     /// assert_eq!(Sharpness::Semi(2.5).after_step(), Sharpness::Semi(1.5));
     /// assert_eq!(Sharpness::Semi(1.0).after_step(), Sharpness::Smooth);
@@ -136,7 +136,7 @@ impl Sharpness {
     ///
     /// # Examples
     /// ```
-    /// use pm_subd::{EdgePointRule, Sharpness};
+    /// use pm_geometry::subd::sharpness::{EdgePointRule, Sharpness};
     ///
     /// assert_eq!(Sharpness::Smooth.edge_point_rule(), EdgePointRule::Smooth);
     /// assert_eq!(Sharpness::Semi(0.25).edge_point_rule(), EdgePointRule::Blend(0.25));
@@ -163,7 +163,7 @@ impl Sharpness {
     ///
     /// # Examples
     /// ```
-    /// use pm_subd::Sharpness;
+    /// use pm_geometry::subd::sharpness::Sharpness;
     ///
     /// assert_eq!(Sharpness::Smooth.sharper(Sharpness::Semi(1.5)), Sharpness::Semi(1.5));
     /// assert_eq!(Sharpness::Semi(2.0).sharper(Sharpness::Semi(1.5)), Sharpness::Semi(2.0));
@@ -189,7 +189,7 @@ impl Sharpness {
     ///
     /// # Examples
     /// ```
-    /// use pm_subd::Sharpness;
+    /// use pm_geometry::subd::sharpness::Sharpness;
     ///
     /// assert_eq!(Sharpness::Semi(0.5).fading(), Some(0.5));
     /// assert_eq!(Sharpness::Semi(1.0).fading(), Some(1.0));

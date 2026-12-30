@@ -7,7 +7,19 @@ import type { XrayTwist } from "./XrayTwist";
 /**
  * A surface with the numbers that define it.
  */
-export type XraySurface = { "type": "plane", 
+export type XraySurface = { "type": "subd", 
+/**
+ * Number of control vertices.
+ */
+vertices: number, 
+/**
+ * Number of cage polygons.
+ */
+polygons: number, 
+/**
+ * Number of parameter charts before trimming.
+ */
+charts: number, } | { "type": "plane", 
 /**
  * Its origin.
  */

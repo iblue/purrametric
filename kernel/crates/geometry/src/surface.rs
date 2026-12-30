@@ -14,6 +14,7 @@ use pm_numerics::{
 };
 use pm_trace::{Counter, Trace};
 
+use crate::SubdChart;
 use crate::approximation::{
     Approximation, HigherDerivativeBounds, KeptApproximation, exact_approximation, taylor_patch,
 };
@@ -65,7 +66,7 @@ const RIM_WINDOW: f64 = 8.0;
 /// the types that exist are present; a new type is a new variant, and every `match` without a wildcard reports where
 /// it has to be handled.
 ///
-/// Invariant: those of the variant. Cloning is cheap: at most one reference count.
+/// Invariant: those of the variant. Cloning is cheap: a fixed number of shared handles.
 ///
 /// # Cost
 /// 128 bytes (the largest analytic variant plus the tag).
@@ -95,6 +96,8 @@ pub enum Surface {
     GuidedLoft(Arc<GuidedLoftSurface>),
     /// The surface a distance from a base surface along its normal, shared.
     Offset(Arc<OffsetSurface>),
+    /// A chart of a shared subdivision Surface, addressed in local knot coordinates.
+    Subd(SubdChart),
 }
 
 /// What one look at a piece of the parameter plane of a surface tells of its regularity there: whether S_u × S_v
@@ -126,6 +129,7 @@ impl PartialEq for Surface {
             (Surface::Sphere(a), Surface::Sphere(b)) => a == b,
             (Surface::Torus(a), Surface::Torus(b)) => a == b,
             (Surface::Nurbs(a), Surface::Nurbs(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Surface::Subd(a), Surface::Subd(b)) => Arc::ptr_eq(a.net(), b.net()) || a.net() == b.net(),
             (Surface::Extrusion(a), Surface::Extrusion(b)) => Arc::ptr_eq(a, b) || a == b,
             (Surface::Blend(a), Surface::Blend(b)) => Arc::ptr_eq(a, b) || a == b,
             (Surface::Sweep(a), Surface::Sweep(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -147,6 +151,7 @@ macro_rules! each {
             Surface::Sphere($s) => $body,
             Surface::Torus($s) => $body,
             Surface::Nurbs($s) => $body,
+            Surface::Subd(SubdChart { net: $s, .. }) => $body,
             Surface::Extrusion($s) => $body,
             Surface::Blend($s) => $body,
             Surface::Sweep($s) => $body,
@@ -259,6 +264,7 @@ impl SurfaceEval for Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -350,11 +356,27 @@ impl SurfaceEval for Surface {
     }
 
     fn similar(&self, t: &Transform) -> Option<Surface> {
+        if let Surface::Subd(chart) = self {
+            return chart.similar(t);
+        }
         each!(self, s => s.similar(t))
     }
 }
 
 impl Surface {
+    /// The exact spline map in this parameter domain, including the placed polynomial
+    /// of a subdivision chart. Returns `None` for other representations.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn spline_net(&self) -> Option<&Arc<NurbsSurface>> {
+        match self {
+            Surface::Nurbs(net) => Some(net),
+            Surface::Subd(chart) => Some(chart.net()),
+            _ => None,
+        }
+    }
+
     /// How often a path in the parameter plane from `start` to `end` winds around the surface per periodic direction:
     /// the difference divided by the period, rounded to the nearest whole number ([`periods_between`]); 0 in a
     /// direction that is not periodic. The winding of a loop or of a curve that closes is that of its run from its
@@ -522,6 +544,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_) => None,
@@ -538,7 +561,7 @@ impl Surface {
     pub fn defined_widths(&self) -> Vec2 {
         let unbounded = Vec2::new(f64::INFINITY, f64::INFINITY);
         match self {
-            Surface::Nurbs(s) => {
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => {
                 let range = s.knot_range();
                 let (pu, pv) = s.periods();
                 let width = |lo: f64, hi: f64, period: Option<f64>| period.map_or(hi - lo, |_| f64::INFINITY);
@@ -568,10 +591,10 @@ impl Surface {
     /// One evaluation of the first derivatives per corner of a NURBS surface.
     pub fn defined_speeds(&self) -> Vec2 {
         let range = match self {
-            Surface::Nurbs(s) => s.knot_range(),
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => s.knot_range(),
             // An offset surface is defined over the knots of its base; its own speeds there stand for it.
             Surface::Offset(s) => match s.base() {
-                Surface::Nurbs(base) => base.knot_range(),
+                Surface::Nurbs(base) | Surface::Subd(SubdChart { net: base, .. }) => base.knot_range(),
                 _ => return Vec2::ZERO,
             },
             _ => return Vec2::ZERO,
@@ -1020,7 +1043,7 @@ impl Surface {
     /// O(1).
     pub(crate) fn piece_memo(&self) -> Option<&PieceMemo> {
         match self {
-            Surface::Nurbs(s) => Some(&s.memo),
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => Some(&s.memo),
             Surface::Sweep(s) => Some(&s.memo),
             Surface::Loft(s) => Some(&s.memo),
             Surface::GuidedLoft(s) => Some(&s.memo),
@@ -1057,7 +1080,9 @@ impl Surface {
                 normal_cone: t.normal_cone(region),
                 ..a
             }),
-            Surface::Nurbs(s) => exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region)),
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => {
+                exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region))
+            }
             Surface::Extrusion(s) => exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region)),
             Surface::Blend(s) => taylor_patch(s.as_ref(), region),
             Surface::Sweep(s) => taylor_patch(s.as_ref(), region),
@@ -1099,7 +1124,7 @@ impl Surface {
     /// ```
     pub fn squared_distance_over(&self, region: Box2) -> Option<SquaredPatchDistance> {
         let patch = match self {
-            Surface::Nurbs(s) => s.exact_patch(region),
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => s.exact_patch(region),
             Surface::Extrusion(s) => s.exact_patch(region),
             Surface::Plane(_)
             | Surface::Cylinder(_)
@@ -1167,7 +1192,12 @@ impl Surface {
             Surface::GuidedLoft(s) => region().is_some_and(|r| s.has_taylor_patches(r)),
             // As its base: the offset computes from the base over the same region.
             Surface::Offset(s) => s.base().has_taylor_patches_over(region),
-            Surface::Torus(_) | Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => true,
+            Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Subd(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_) => true,
         }
     }
 
@@ -1180,6 +1210,7 @@ impl Surface {
                 true
             }
             Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -1204,6 +1235,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_) => false,
         }
     }
@@ -1236,6 +1268,7 @@ impl Surface {
             Surface::Plane(_)
             | Surface::Cone(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
@@ -1281,6 +1314,7 @@ impl Surface {
             | Surface::Offset(_) => false,
             Surface::Blend(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
@@ -1332,6 +1366,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
@@ -1350,6 +1385,7 @@ impl Surface {
             Surface::Sphere(_) => 3,
             Surface::Torus(_) => 4,
             Surface::Nurbs(_) => 5,
+            Surface::Subd(_) => 12,
             Surface::Extrusion(_) => 6,
             Surface::Blend(_) => 7,
             Surface::Sweep(_) => 8,
@@ -1372,6 +1408,7 @@ impl Surface {
             Surface::Sphere(_) => "Sphere",
             Surface::Torus(_) => "Torus",
             Surface::Nurbs(_) => "Nurbs",
+            Surface::Subd(_) => "Subd",
             Surface::Extrusion(_) => "Extrusion",
             Surface::Blend(_) => "Blend",
             Surface::Sweep(_) => "Sweep",
@@ -1422,6 +1459,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -1452,6 +1490,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_) => false,
         }
     }
@@ -1554,6 +1593,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_) => true,
         }
     }
@@ -1841,7 +1881,7 @@ impl Surface {
     /// on a curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         match self {
-            Surface::Nurbs(n) => n.held_at_ends(b),
+            Surface::Nurbs(n) | Surface::Subd(SubdChart { net: n, .. }) => n.held_at_ends(b),
             Surface::Blend(blend) => blend.held_at_ends(b),
             Surface::Extrusion(e) => e.held_at_ends(b),
             Surface::Sweep(s) => s.held_at_ends(b),
@@ -1894,6 +1934,7 @@ impl Surface {
             Surface::Sphere(s) => s.uv_of(p, near),
             Surface::Torus(s) => s.uv_of(p, near),
             Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -2073,6 +2114,7 @@ impl Surface {
             Surface::Sphere(s) => Implicit::Sphere(s),
             Surface::Torus(s) => Implicit::Torus(s),
             Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -3034,6 +3076,7 @@ impl fmt::Display for Surface {
             Surface::Sphere(s) => write!(f, "sphere r={}", s.radius()),
             Surface::Torus(t) => write!(f, "torus R={} r={}", t.major(), t.minor()),
             Surface::Nurbs(n) => write!(f, "{n}"),
+            Surface::Subd(chart) => write!(f, "SubD chart {} of {}", chart.index(), chart.surface().patches.len()),
             Surface::Extrusion(e) => write!(f, "extrusion of {}", e.profile()),
             Surface::Blend(b) => write!(f, "blend along {}", b.edge()),
             Surface::Sweep(s) => write!(f, "{s}"),

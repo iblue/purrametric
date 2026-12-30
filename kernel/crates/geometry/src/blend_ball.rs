@@ -345,6 +345,7 @@ impl Surface {
             Surface::Plane(_)
             | Surface::Sphere(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)

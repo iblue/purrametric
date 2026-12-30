@@ -50,7 +50,7 @@ fn a_light_in_a_slot_of_a_smooth_shell_touches_it_along_its_walls() {
         .world()
         .body(state.bodies()[0])
         .faces()
-        .filter(|face| !matches!(face.surface(), Surface::Nurbs(_)))
+        .filter(|face| !matches!(face.surface(), Surface::Subd(_)))
         .map(|face| face.area().expect("converges"))
         .sum();
     assert!(

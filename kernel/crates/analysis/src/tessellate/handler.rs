@@ -90,7 +90,7 @@ pub(crate) fn of<W: WithHandler>(surface: &Surface, then: W) -> W::Output {
         Surface::Torus(torus) if torus.is_implicit() => then.with(torus::OnTorus::new(torus)),
         // A cone or a torus whose distance is no distance near the whole of it (a spindle torus) is measured.
         Surface::Cone(_) | Surface::Torus(_) => then.with(measured::Measured::new(surface)),
-        Surface::Nurbs(_) => then.with(nurbs::OnNurbs::new(surface)),
+        Surface::Nurbs(_) | Surface::Subd(_) => then.with(nurbs::OnNurbs::new(surface)),
         Surface::Extrusion(_) => then.with(extrusion::OnExtrusion::new(surface)),
         Surface::Blend(_) => then.with(blend::OnBlend::new(surface)),
         Surface::Sweep(_) => then.with(sweep::OnSweep::new(surface)),
@@ -269,6 +269,7 @@ pub(crate) fn has_lattice(surface: &Surface) -> bool {
         | Surface::Cylinder(_)
         | Surface::Cone(_)
         | Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)
         | Surface::Sweep(_)

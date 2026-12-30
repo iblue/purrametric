@@ -294,7 +294,10 @@ pub fn inspection(
     match &mesh.shape {
         MeshShape::Face(mesh) => {
             fields.add("mesh points", mesh.points.len().to_string());
-            fields.add("mesh points on the boundary", boundary_points(mesh).to_string());
+            fields.add(
+                "mesh points on the boundary",
+                boundary_points(mesh, |_| true).to_string(),
+            );
             fields.add("mesh triangles", (mesh.triangles.len() / 3).to_string());
             fields.add("mesh complete", mesh.complete.to_string());
             let uv = Box2::from_points(mesh.uvs.iter().copied());
@@ -401,8 +404,13 @@ impl<'a> ObjectMesh<'a> {
 ///
 /// # Cost
 /// O(b log b) for b points on the boundary.
-pub(crate) fn boundary_points(mesh: &FaceMesh) -> usize {
-    let boundary: BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
+pub(crate) fn boundary_points(mesh: &FaceMesh, include: impl Fn(EdgeId) -> bool) -> usize {
+    let boundary: BTreeSet<u32> = mesh
+        .edges
+        .iter()
+        .filter(|e| include(e.edge))
+        .flat_map(|e| e.indices.iter().copied())
+        .collect();
     boundary.len()
 }
 
