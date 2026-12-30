@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use crate::masks::Masks;
 use crate::printing::Support;
+use crate::surface::Solid;
 use pm_numerics::{
     Comparison, MEASURE_ACCURACY, compare_exact, compare_with_tolerance, larger_exact, smaller_exact, total_order_key,
 };
@@ -218,17 +219,6 @@ struct Accepted {
     design: Arc<Design>,
     response: Response,
     progress: Progress,
-}
-
-/// A finished solid with the exact measured mass, before integration
-/// of the stiffness over the occupied parts of the analysis grid.
-#[derive(Clone, Debug)]
-struct Solid {
-    prepared: World,
-    body: BodyId,
-    mass: f64,
-    cage: Arc<Cage>,
-    thickness: Option<Arc<Cage>>,
 }
 
 /// A relaxed equilibrium uses a nested displacement space. The selected
@@ -537,12 +527,7 @@ impl Study {
         });
         let total = search.as_ref().map_or(1, |s| SEARCH_STEPS + s.budget.estimate());
         let masks = Masks::new(world, self, &domain.grid)?;
-        let contour = search.is_some()
-            && !domain.grid.polar()
-            && !domain.grid.extrude
-            && domain.grid.support.is_none()
-            && self.retain.is_empty()
-            && self.exclude.is_empty();
+        let contour = search.is_some() && !domain.grid.polar() && !domain.grid.extrude && domain.grid.support.is_none();
         let problem = Arc::new(Problem {
             contour,
             source: world.clone(),
@@ -967,29 +952,6 @@ impl Progress {
 }
 
 impl Solid {
-    /// Inspect the geometry after all masks and any edit have been applied.
-    fn measure(
-        domain: &Domain,
-        prepared: World,
-        body: BodyId,
-        cage: Arc<Cage>,
-        thickness: Option<Arc<Cage>>,
-    ) -> Result<Self, Failure> {
-        use pm_analysis::prelude::*;
-        if let Some(print) = domain.grid.support {
-            print.check(prepared.body(body))?;
-        }
-        let measure = prepared.body(body).measure().map_err(|_| Failure::Surface)?;
-        let mass = measure.mass.ok_or(Failure::Surface)?.volume * domain.kg_per_volume;
-        Ok(Self {
-            prepared,
-            body,
-            mass,
-            cage,
-            thickness,
-        })
-    }
-
     /// Build display fields from the same material and equilibrium that
     /// supplied the scalar limits. History and checkpoint are installed
     /// by the owner of the run.
@@ -1040,8 +1002,7 @@ impl Problem {
         let domain = &self.domain;
         let grid = &domain.grid;
         if self.contour && !design.field().is_empty() {
-            let (prepared, body, cage) = domain.contour(design, &self.rules, &self.masks)?;
-            return Solid::measure(domain, prepared, body, Arc::new(cage), None);
+            return domain.contour(design, &self.rules, &self.masks, self.limits.mass);
         }
         let blank = design.blank(grid);
         let mut prepared = self.masks.world.clone();

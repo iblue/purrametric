@@ -3,6 +3,7 @@
 //! Constrained profiles can carry sharp rims at interfaces and extrusion ends.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_subd::{Cage, CageBuilder, CageVertexId, Complex, FACE_SIDES_MAX, Sharpness, SubdError, VALENCE_MAX};
@@ -117,13 +118,56 @@ impl Collar {
     }
 }
 
+/// A finished solid with the measured mass, before integration of the
+/// stiffness over the occupied parts of the analysis grid. Established
+/// from the final trimmed Body by [`Solid::measure`].
+#[derive(Clone, Debug)]
+pub(crate) struct Solid {
+    pub(crate) prepared: World,
+    pub(crate) body: BodyId,
+    pub(crate) mass: f64,
+    pub(crate) cage: Arc<Cage>,
+    pub(crate) thickness: Option<Arc<Cage>>,
+}
+
+impl Solid {
+    /// Inspect the geometry after all masks and any edit have been applied.
+    ///
+    /// # Preconditions
+    /// The closed Body in the given World was built from these cages for the domain.
+    ///
+    /// # Errors
+    /// Returns the failed support check or an unresolved measurement.
+    pub(crate) fn measure(
+        domain: &Domain,
+        prepared: World,
+        body: BodyId,
+        cage: Arc<Cage>,
+        thickness: Option<Arc<Cage>>,
+    ) -> Result<Self, Failure> {
+        use pm_analysis::prelude::*;
+        if let Some(print) = domain.grid.support {
+            print.check(prepared.body(body))?;
+        }
+        let measure = prepared.body(body).measure().map_err(|_| Failure::Surface)?;
+        let mass = measure.mass.ok_or(Failure::Surface)?.volume * domain.kg_per_volume;
+        Ok(Self {
+            prepared,
+            body,
+            mass,
+            cage,
+            thickness,
+        })
+    }
+}
+
 /// The limit net and the source interfaces covered by each of its protected faces.
 pub(crate) struct Boundary {
     pub(crate) cage: Cage,
     pub(crate) sources: BTreeMap<u32, FaceId>,
     original: Vec<(CageVertexId, Vec3)>,
-    /// Free controls before limit projection, empty on all other boundaries.
-    before_projection: Vec<(CageVertexId, Vec3)>,
+    /// Free controls and their projection bounds, empty on all other boundaries.
+    before_projection: Vec<(CageVertexId, fairing::Projection)>,
 }
 
 /// A displacement down to one eighth of the proposed smoothing step, followed by
@@ -148,7 +192,8 @@ impl Boundary {
         }
     }
 
-    /// Finds the fullest step that preserves the orientation of every limit patch.
+    /// Finds the fullest step that leaves every limit patch regular and oriented.
+    /// Opposing extensions into a stock cut can collapse on the same line.
     /// Scaling is global so linked vertices stay symmetric and sections identical.
     pub(crate) fn limit(&mut self) -> Result<Complex, Failure> {
         let layout = self.cage.compact_layout().map_err(|_| Failure::Surface)?;
@@ -165,7 +210,7 @@ impl Boundary {
                 {
                     return Ok(complex);
                 }
-                Err(SubdError::Fold { .. }) if attempt <= BISECTIONS => {
+                Err(SubdError::Fold { .. } | SubdError::Degenerate { .. }) if attempt <= BISECTIONS => {
                     if self
                         .original
                         .iter()

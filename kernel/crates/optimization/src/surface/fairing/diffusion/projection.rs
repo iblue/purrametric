@@ -192,6 +192,7 @@ impl Quadric {
 impl Net {
     /// Fit the connected part of the free sheet in each control's support,
     /// then move the control cage towards the blended limit targets.
+    /// Return the mobility at each control in the same compact order.
     ///
     /// # Preconditions
     /// The net consists of closed smooth Cartesian quads. Each free control
@@ -208,7 +209,7 @@ impl Net {
         positions: &mut [Vec3],
         next: &mut [Vec3],
         pitch: f64,
-    ) {
+    ) -> Vec<f64> {
         let mut samples: Vec<_> = controls.iter().map(Sample::new).collect();
         for (face, _) in &self.faces {
             for (&i, &j) in face.iter().zip(face.iter().cycle().skip(2)) {
@@ -270,10 +271,12 @@ impl Net {
         }
 
         // Taper the full bounded displacement into the fixed rim.
-        for (c, m) in controls.iter().zip(Sample::mobility(&samples, controls, index)) {
+        let mobility = Sample::mobility(&samples, controls, index);
+        for (c, &m) in controls.iter().zip(&mobility) {
             let i = c.ring.at;
             positions[i] = c.origin + (positions[i] - c.origin) * m;
         }
+        mobility
     }
 }
 

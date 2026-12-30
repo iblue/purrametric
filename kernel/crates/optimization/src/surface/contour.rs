@@ -2,15 +2,16 @@
 //! vertices, including at a change of dominant direction or a branching web.
 //! The net runs past stock contacts so the source Faces trim the limit surface.
 
-use std::{array, borrow::Cow};
+use std::{array, borrow::Cow, sync::Arc};
 
 use pm_analysis::AnalysisWorld;
-use pm_numerics::{Vec3, clamp_exact};
-use pm_subd::{Cage, CageBuilder};
-use pm_topology::{BodyId, World};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, MEASURE_ACCURACY, Vec3, clamp_exact, classify, compare_with_tolerance, smaller_exact,
+};
+use pm_subd::CageBuilder;
 
 use super::fairing::Fit;
-use super::{Boundary, CROSSING_MARGIN, Design, Domain, Grid, Net, Patch, SIDES};
+use super::{Boundary, CROSSING_MARGIN, Design, Domain, Grid, Net, Patch, SIDES, Solid};
 use crate::Failure;
 use crate::design::Rules;
 use crate::masks::Masks;
@@ -227,10 +228,14 @@ impl Lattice<'_> {
     }
 }
 
+/// Move the intersection off chart corners with a small retreat of
+/// one eighth of the step, then try the midpoint of the interval.
+const RETREATS: [f64; 2] = [1.0 / 8.0, 0.5];
+
 impl Boundary {
     /// Each trial starts in a fresh World. A curve grazing a chart corner
     /// at the trim can leave an Edge shorter than its minimum size.
-    fn trim_trial(&mut self, domain: &Domain, masks: &Masks) -> Result<(World, BodyId), Failure> {
+    fn trim_trial(&mut self, domain: &Domain, masks: &Masks) -> Result<Solid, Failure> {
         let mut world = masks.world.clone();
         let skin = self.build_profile(domain, &mut world)?;
         let body = masks.finish(&mut world, skin, domain, true, Some(&self.cage))?;
@@ -238,32 +243,94 @@ impl Boundary {
         if !world.check_faces(&faces).is_empty() {
             return Err(Failure::Surface);
         }
-        Ok((world, body))
+        Solid::measure(domain, world, body, Arc::new(self.cage.clone()), None)
+    }
+
+    /// Recover lost volume along the free normals without moving stock
+    /// observations. Estimate the first step from the projected area and
+    /// subsequent steps from the measured change after the trims.
+    fn replenish(&self, domain: &Domain, masks: &Masks, target: f64, mut best: Solid) -> Solid {
+        // Leave the fit alone within one percent of the discrete mass.
+        // Aim halfway into this band to allow for curvature in the volume response.
+        const BAND: f64 = 0.01;
+        // One area estimate and at most two secant corrections or retreats.
+        const PASSES: usize = 1 + RETREATS.len();
+        let tolerance = MEASURE_ACCURACY * domain.mass;
+        let mut rate = self.before_projection.iter().map(|(_, p)| p.area).sum::<f64>() * domain.kg_per_volume;
+        let mut offset = 0.0;
+        let mut steps = RETREATS.into_iter();
+        let mut retreat = 0.0;
+        let mut mass = best.mass;
+        for _ in 0..PASSES {
+            match compare_with_tolerance(target - best.mass, BAND * target, tolerance) {
+                Comparison::Less | Comparison::Within => break,
+                Comparison::Greater => {}
+            }
+            match classify(rate * domain.grid.pitch, tolerance) {
+                Comparison::Less | Comparison::Within => break,
+                Comparison::Greater => {}
+            }
+            let step = (1.0 - retreat) * (target * (1.0 - BAND / 2.0) - mass) / rate;
+            let trial = offset + step;
+            match classify(trial, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => break,
+                Comparison::Greater => {}
+            }
+            let mut builder = CageBuilder::new(&self.cage);
+            for &(id, p) in &self.before_projection {
+                let position = self.cage.vertex(id).position();
+                let travel = p.radius - position.dist(p.origin);
+                let delta = clamp_exact(travel, 0.0, trial, "growth within the unused projection travel");
+                builder.set_position(id, position + p.motion * delta);
+            }
+            let mut candidate = Self::edited(&builder.finish().cage);
+            let Ok(solid) = candidate.trim_trial(domain, masks) else {
+                let Some(next) = steps.next() else { break };
+                retreat = next;
+                continue;
+            };
+            retreat = 0.0;
+            offset = trial;
+            rate = (solid.mass - mass) / step;
+            mass = solid.mass;
+            match compare_with_tolerance(mass, target, tolerance) {
+                Comparison::Greater | Comparison::Within => continue,
+                Comparison::Less => {}
+            }
+            match compare_with_tolerance(mass, best.mass, tolerance) {
+                Comparison::Greater => best = solid,
+                Comparison::Less | Comparison::Within => break,
+            }
+        }
+        best
     }
 
     /// Keep the greatest tested projection that admits a checked trim.
     /// A small retreat retains seven eighths of the smoothing, a half
     /// step bisects the interval, and the final trial uses diffusion alone.
-    fn trim(mut self, domain: &Domain, masks: &Masks) -> Result<(World, BodyId, Cage), Failure> {
-        const SMALL_RETREAT: f64 = 1.0 / 8.0;
-        const HALF_STEP: f64 = 0.5;
+    fn trim(mut self, domain: &Domain, masks: &Masks, target: Option<f64>) -> Result<Solid, Failure> {
         let projected = self.cage.clone();
         let mut trial = self.trim_trial(domain, masks);
         if !self.before_projection.is_empty() {
-            for retreat in [SMALL_RETREAT, HALF_STEP, 1.0] {
+            for retreat in RETREATS.into_iter().chain([1.0]) {
                 if trial.is_ok() {
                     break;
                 }
                 let mut builder = CageBuilder::new(&projected);
                 for &(id, start) in &self.before_projection {
                     let end = projected.vertex(id).position();
-                    builder.set_position(id, start * retreat + end * (1.0 - retreat));
+                    builder.set_position(id, start.origin * retreat + end * (1.0 - retreat));
                 }
                 self.cage = builder.finish().cage;
                 trial = self.trim_trial(domain, masks);
             }
         }
-        trial.map(|(world, body)| (world, body, self.cage))
+        let solid = trial?;
+        Ok(if let Some(target) = target {
+            self.replenish(domain, masks, target, solid)
+        } else {
+            solid
+        })
     }
 }
 
@@ -271,23 +338,27 @@ impl Domain {
     /// Build and trim a free volume in a private World. A paired lattice can
     /// pinch at a diagonal or produce a sliver at the trim. Retry the full
     /// lattice from the same observations if any construction check fails.
+    /// With a prescribed mass limit, restore volume lost in the fit
+    /// up to the smaller of this limit and the accepted discrete mass.
     ///
     /// # Preconditions
     /// The design and rules describe the same Cartesian volume without
-    /// manufacturing constraints or material tools.
+    /// manufacturing constraints. Material tools are applied after clipping.
     ///
     /// # Errors
     /// Returns the full-resolution construction or trim error when neither fit closes.
     ///
     /// # Cost
     /// Linear storage in the grid, a sorted boundary edge map and at most
-    /// four checked stock intersections per lattice with projection, one without.
+    /// four checked stock and material trims per lattice with projection, one without.
+    /// Up to three additional measured solids for volume recovery, one at a time.
     pub(crate) fn contour(
         &self,
         design: &Design,
         rules: &Rules,
         masks: &Masks,
-    ) -> Result<(World, BodyId, Cage), Failure> {
+        cap: Option<f64>,
+    ) -> Result<Solid, Failure> {
         // A sample outside any image of the stock lies beyond the common
         // design space, even if it is inside the unreflected source.
         let mut inside = vec![false; self.grid.count()];
@@ -296,7 +367,13 @@ impl Domain {
                 inside[i] = true;
             }
         }
-        let build = |lattice: Lattice<'_>| lattice.fit(self, design, &inside)?.trim(self, masks);
+        // Accumulate in group order so a restored field has the same
+        // target regardless of the order in which the solve removed cells.
+        let target = cap.map(|cap| {
+            let mass = rules.groups.iter().filter(|g| design.enabled(g)).map(|g| g.mass).sum();
+            smaller_exact(cap, mass, "replace only the accepted material lost in the fit")
+        });
+        let build = |lattice: Lattice<'_>| lattice.fit(self, design, &inside)?.trim(self, masks, target);
         if let Some((grid, map)) = self.grid.paired()
             && let Ok(result) = build(Lattice {
                 grid: &grid,

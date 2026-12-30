@@ -132,25 +132,14 @@ fn a_bending_section_crossing_the_response_limit_is_sized_on_the_finished_body()
 
 fn verify_free_skin(world: &World, study: &Study, result: &Solution) -> (World, BodyId) {
     use pm_face_algorithms::FaceAlgorithmsFaceRef;
-    let cage = &result.report.cage;
-    assert!(result.report.thickness.is_none());
-    assert!(cage.edges().all(|(_, e)| e.sharpness() == pm_subd::Sharpness::Smooth));
-    assert!(cage.vertices().all(|(_, v)| !v.is_corner()));
+    check_volume_cage(result);
     let (part, id) = verify(world, result);
     let original = world.body(study.source);
     let body = part.body(id);
-    let mut native = Vec::new();
-    for region in body.model_faces() {
-        let first = region.charts().next().unwrap();
-        if let Surface::Subd(chart) = first.surface() {
-            assert_eq!(chart.surface().positions.len(), cage.vertex_count());
-            assert!(region.boundary().all(|lane| !lane.edge().is_chart_joint()));
-            native.push(region.charts().count());
-        } else {
-            assert!(matches!(first.surface(), Surface::Plane(_)));
-        }
-    }
-    assert!(native.iter().any(|&count| count > 1), "{native:?}");
+    assert!(
+        body.faces()
+            .all(|face| matches!(face.surface(), Surface::Plane(_) | Surface::Subd(_)))
+    );
     for edge in body.edges().filter(|e| !e.is_smooth()) {
         assert!(
             edge.faces().any(|f| matches!(f.surface(), Surface::Plane(_))
@@ -218,13 +207,17 @@ fn the_volume_fit_keeps_resolved_slots_between_paired_intervals() {
             })
             .collect();
         let design = rules.restore(grid, &initial, &material).unwrap();
-        let (built, id, cage) = domain.contour(&design, &rules, &masks).unwrap();
+        let solid = domain.contour(&design, &rules, &masks, None).unwrap();
+        let cage = &solid.cage;
         assert_eq!(cage.vertex_count() + cage.face_count(), cage.edge_count());
         let y = (grid.at(1, slot.start) + grid.at(1, slot.end)) * 0.5;
         let gap = grid
             .frame
             .global(Vec3::new((grid.at(0, 0) + grid.at(0, grid.n[0])) * 0.5, y, 0.0));
-        assert!(matches!(built.body(id).classify(gap, None), Containment3::Outside));
+        assert!(matches!(
+            solid.prepared.body(solid.body).classify(gap, None),
+            Containment3::Outside
+        ));
     }
 }
 
@@ -581,7 +574,8 @@ fn mirrored_thick_offsets_restore_the_support_and_the_stepped_holes() {
     let result = study.solve(&world, None).unwrap();
     let (part, id) = verify(&world, &result);
     assert!(result.report.mass <= result.report.best.original_mass * 0.60);
-    assert!(part.body(id).faces().count() < 100);
+    check_volume_cage(&result);
+    assert!(part.body(id).model_faces().count() < 100);
 }
 
 #[test]

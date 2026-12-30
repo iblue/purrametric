@@ -49,11 +49,23 @@ pub(super) enum Fit<'a> {
     },
 }
 
+/// Origin and outward motion per unit step of a free control. Both
+/// the motion and this control's share of the projected area include
+/// the taper into fixed rims. Travel accounts for opposing layers and
+/// the local span.
+#[derive(Clone, Copy)]
+pub(super) struct Projection {
+    pub(super) origin: Vec3,
+    pub(super) motion: Vec3,
+    pub(super) radius: f64,
+    pub(super) area: f64,
+}
+
 /// Control positions and the free controls' starting points for the
 /// final projection, both in grid node numbering. Other fits have no step.
 pub(super) struct Fitted {
     pub(super) positions: Vec<Vec3>,
-    pub(super) before: Vec<(usize, Vec3)>,
+    pub(super) before: Vec<(usize, Projection)>,
 }
 
 impl From<Vec<Vec3>> for Fitted {

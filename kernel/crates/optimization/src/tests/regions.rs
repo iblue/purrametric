@@ -70,13 +70,11 @@ fn check_step(extrude: bool) {
     let nominal = 6.0 * 1000.0 * (2.0 * END) / (WIDTH * 4.0 * TOP * TOP);
     assert!(solution.report.best.stress < 1.25 * nominal);
     if !extrude {
-        assert!(
-            solution
-                .report
-                .thickness
-                .as_ref()
-                .is_some_and(|t| t.vertices().count() < 3000)
-        );
+        check_volume_cage(&solution);
+        // The entire volume cage represents the exposed boundary.
+        // On this broad beam its control count stays below the number
+        // of occupied verification cells.
+        assert!(solution.report.cage.vertex_count() < solution.report.best.cells);
     }
     let (mut after, body) = verify(&world, &solution);
     let Region::Faces(faces, _) = &study.retain[0] else {
@@ -358,6 +356,7 @@ fn check_mount(level: u32, fraction: f64) {
 
 fn check_interfaces(world: &World, study: &Study, solution: &Solution) {
     use pm_face_algorithms::FaceAlgorithmsFaceRef;
+    check_volume_cage(solution);
     let (after, body) = verify(world, solution);
     assert!(solution.report.mass <= solution.report.mass_limit.unwrap());
     for id in study.fixed.iter().chain(study.loads.iter().map(|(faces, _)| &faces[0])) {
@@ -482,15 +481,14 @@ fn the_lightly_loaded_mount_can_remove_material_under_a_strength_limit() {
 }
 
 #[test]
-fn the_cross_drilled_mount_keeps_analytic_bores_and_an_editable_profile_at_low_mass() {
+fn the_cross_drilled_mount_keeps_analytic_bores_and_an_editable_cage_at_low_mass() {
     let (world, mut study) = mount_with_clearance(3, 0.09, [5.121825367163215, 5.512606727132648]);
     study.resolution = Resolution::Volume(18.);
     let result = study.solve(&world, None).unwrap();
     check_interfaces(&world, &study, &result);
-    assert!(result.report.thickness.is_some());
-    // Each original bore has two transverse openings. A compact profile
-    // should stay on the scale of these intersections and the profile loops.
-    assert!(result.prepared.body(result.body).faces().count() < 100);
+    // Each original bore has two transverse openings. The number of
+    // modelling Faces stays on the scale of the stock intersections.
+    assert!(result.prepared.body(result.body).model_faces().count() < 100);
     let restored = study.restore(&world, &result.report.checkpoint).unwrap();
     assert_eq!(restored.report.best, result.report.best);
     let reopened = study
@@ -543,8 +541,8 @@ fn a_manual_pitch_resolves_a_shallow_seat_and_an_opposite_loaded_pin() {
     let solution = job.finish().unwrap();
     let result = &solution.report;
     let (built, id) = verify(&world, &solution);
-    assert!(built.body(id).faces().count() < 80);
-    assert!(result.thickness.is_some());
+    assert!(built.body(id).model_faces().count() < 80);
+    check_volume_cage(&solution);
     assert!(result.mass <= result.best.original_mass * 0.10);
     assert!(result.mass > result.best.original_mass * 0.099);
     assert!(result.best.stress < 13.0, "{:?}", result.best);
@@ -611,7 +609,7 @@ fn the_rounded_slot_carries_load_through_both_side_walls() {
     let best = solution.report.best;
     assert!(best.mass <= best.original_mass * 0.1);
     assert!(best.compliance < 0.61, "{best:?}");
-    assert!(solution.report.thickness.is_some());
+    check_volume_cage(&solution);
     let mut walls = [0.0f64; 2];
     let mut bridge = 0.0f64;
     let centre = Vec3::new(0., -67.16, -73.68);
@@ -630,4 +628,50 @@ fn the_rounded_slot_carries_load_through_both_side_walls() {
         assert!(stress > 0. && stress < 1.6, "{stress}");
     }
     assert!(bridge > 0. && bridge < 0.7, "{bridge}");
+}
+
+/// Three open bearings through the thickness of a rectangular plate.
+/// The sleeve around the rightmost bore reaches the side of the stock.
+fn bearing_plate() -> (World, Study) {
+    let (mut world, mut study) = bar();
+    let half = Vec3::new(92.13560885608857, 30., 73.93911579878129);
+    let blank = block(&mut world, -half, half * 2.);
+    let holes = [
+        (-62.83801838920565, -48.15591861486797, 10.573850380977243),
+        (-57.5517807499509, 45.4616447383855, 12.414319649879165),
+        (72.5578746936418, -23.600492161555582, 12.893448352040663),
+    ];
+    let tools = holes.map(|(x, z, radius)| {
+        bore(
+            &mut world,
+            Vec3::new(x, -half.y - 1., z),
+            Vec3::Y,
+            Vec3::X,
+            radius,
+            2. * (half.y + 1.),
+        )
+    });
+    let body = world.boolean(blank, &tools, BoolOp::Subtract).unwrap().bodies[0];
+    let walls = holes.map(|(_, _, radius)| with_area(&world, body, TAU * radius * 2. * half.y));
+    study.source = body;
+    study.material = aluminium();
+    // A little over two cell widths through each required sleeve.
+    study.resolution = Resolution::Volume(80.);
+    study.fixed = vec![walls[1], walls[0]];
+    study.loads = vec![(vec![walls[2]], Action::Force(-Vec3::Z * 100.))];
+    study.retain = vec![Region::Faces(walls.to_vec(), 10.)];
+    study.limits = vec![Limit::MassFraction(0.20)];
+    (world, study)
+}
+
+#[test]
+fn three_retained_bores_share_one_smooth_subdivision_web() {
+    let (world, study) = bearing_plate();
+    let solution = study.solve(&world, None).unwrap();
+    check_interfaces(&world, &study, &solution);
+    let best = solution.report.best;
+    assert!(best.mass > 0.99 * solution.report.mass_limit.unwrap(), "{best:?}");
+    assert!(best.stress < 0.6 && best.compliance < 0.11, "{best:?}");
+    let restored = study.restore(&world, &solution.report.checkpoint).unwrap();
+    assert_eq!(restored.report.cage.positions(), solution.report.cage.positions());
 }

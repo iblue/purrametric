@@ -262,6 +262,43 @@ fn characteristic(solution: &Solution) -> isize {
     (c.vertex_count() + c.face_count()) as isize - c.edge_count() as isize
 }
 
+/// Every native chart must belong to the same smooth, uncreased control net.
+/// The original stock and the material tools may supply exact boundary Faces.
+fn check_volume_cage(result: &Solution) {
+    let cage = &result.report.cage;
+    assert!(result.report.thickness.is_none());
+    assert!(cage.edges().all(|(_, e)| e.sharpness() == pm_subd::Sharpness::Smooth));
+    assert!(cage.vertices().all(|(_, v)| !v.is_corner()));
+    let body = result.prepared.body(result.body);
+    let mut source = None;
+    let mut multichart = false;
+    for region in body.model_faces() {
+        let first = region.charts().next().unwrap();
+        if let Surface::Subd(chart) = first.surface() {
+            let surface = *source.get_or_insert(chart.surface());
+            assert!(region.boundary().all(|lane| !lane.edge().is_chart_joint()));
+            for face in region.charts() {
+                let Surface::Subd(local) = face.surface() else {
+                    panic!("all charts of a subdivision Face are native");
+                };
+                assert!(std::sync::Arc::ptr_eq(surface, local.surface()));
+                multichart |= face.id() != first.id();
+            }
+        }
+    }
+    assert!(multichart);
+    let surface = source.unwrap();
+    assert_eq!(surface.positions, cage.positions());
+    assert_eq!(surface.cage.face_numbers.len(), cage.face_count());
+    for edge in body.edges().filter(|e| !e.is_smooth()) {
+        assert!(
+            edge.faces().any(|f| !matches!(f.surface(), Surface::Subd(_))),
+            "{:?}",
+            edge.id()
+        );
+    }
+}
+
 fn verify(world: &World, solution: &Solution) -> (World, BodyId) {
     let cage = &solution.report.cage;
     let layout = cage.compact_layout().expect("a manifold layout");
@@ -450,6 +487,23 @@ fn multiple_regions_protect_and_remove_distinct_portions_of_the_domain() {
     }
     let solution = study.start(&world).unwrap().finish().unwrap();
     verify(&world, &solution);
+
+    // In a mass-limited search both tools must survive trimming the
+    // fitted net. Probe the interior of each tool away from its walls.
+    use pm_face_algorithms::{Containment3, prelude::*};
+    study.limits = vec![Limit::MassFraction(0.75)];
+    let optimized = study.solve(&world, None).unwrap();
+    check_volume_cage(&optimized);
+    let (built, id) = verify(&world, &optimized);
+    let body = built.body(id);
+    assert!(matches!(
+        body.classify(Vec3::new(2., 0., 1.), None),
+        Containment3::Inside
+    ));
+    assert!(matches!(
+        body.classify(Vec3::new(5.5, 0., 1.), None),
+        Containment3::Outside
+    ));
 }
 
 #[test]

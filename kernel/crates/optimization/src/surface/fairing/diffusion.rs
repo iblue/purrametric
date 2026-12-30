@@ -6,7 +6,7 @@ mod projection;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, clamp_exact, classify, smaller_exact};
 
 use super::super::CROSSING_MARGIN;
-use super::{Net, Ring, Tie};
+use super::{Net, Projection, Ring, Tie};
 
 /// On a flat regular lattice the two normalized Laplacians have a
 /// combined spectral radius of four. The harmonic weight contributes
@@ -165,8 +165,8 @@ impl Net {
     /// Smooth signed curvature along the free skin and along its extensions
     /// into the stock. Both sets retain the positions of protected controls.
     /// The area vectors and metric are those of the fit before diffusion.
-    /// Return the free control origins for reducing the projection step
-    /// if the resulting stock intersection cannot be resolved.
+    /// Return the free control origins and travel bounds for adjusting
+    /// the fit after the stock intersection and volume measurement.
     ///
     /// # Preconditions
     /// The contour is a closed quad net. All slices have the grid's node
@@ -186,7 +186,7 @@ impl Net {
         ties: &[Tie],
         stock: &[bool],
         pitch: f64,
-    ) -> Vec<(usize, Vec3)> {
+    ) -> Vec<(usize, Projection)> {
         normals.fill(Vec3::ZERO);
         for (corners, _) in &self.faces {
             let origin = positions[corners[0]];
@@ -244,14 +244,28 @@ impl Net {
             c.radius = 0.5 * span;
         }
         Control::limit_travel(&mut controls, &index, positions, ties);
-        self.fit_limits(&controls, &index, positions, normals, pitch);
+        let mobility = self.fit_limits(&controls, &index, positions, normals, pitch);
         if controls
             .iter()
             .all(|c| c.origin.coincides(positions[c.ring.at], LINEAR_RESOLUTION))
         {
             return Vec::new();
         }
-        controls.iter().map(|c| (c.ring.at, c.origin)).collect()
+        controls
+            .iter()
+            .zip(mobility)
+            .map(|(c, m)| {
+                (
+                    c.ring.at,
+                    Projection {
+                        origin: c.origin,
+                        motion: c.normal * m,
+                        radius: c.radius,
+                        area: c.projected() * m / 4.0,
+                    },
+                )
+            })
+            .collect()
     }
 }
 
