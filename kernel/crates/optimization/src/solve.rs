@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::masks::Masks;
 use crate::printing::Support;
-use crate::surface::Solid;
+use crate::surface::{ContactFit, Solid};
 use pm_numerics::{
     Comparison, MEASURE_ACCURACY, compare_exact, compare_with_tolerance, larger_exact, smaller_exact, total_order_key,
 };
@@ -221,6 +221,15 @@ struct Accepted {
     progress: Progress,
 }
 
+/// One measured solid and the integration of its trimmed material on
+/// the verification mesh. Only a connected assembly can enter equilibrium.
+#[derive(Clone, Debug)]
+struct Candidate {
+    solid: Solid,
+    system: Structure,
+    material: Vec<bool>,
+}
+
 /// A relaxed equilibrium uses a nested displacement space. The selected
 /// planes and the coefficient lattice can change independently.
 #[derive(Clone, Debug)]
@@ -398,7 +407,7 @@ pub struct Job {
     trials: usize,
     total: usize,
     sizing: Option<Sizing>,
-    pending: Option<Arc<Solid>>,
+    pending: Option<Arc<Candidate>>,
     solution: Option<Arc<Solution>>,
     failure: Option<Failure>,
 }
@@ -686,18 +695,27 @@ impl Job {
     }
 
     /// Evaluate one manufactured body on the verification mesh.
-    fn evaluate(&self, solid: &Solid) -> Result<(Structure, Vec<bool>, Response, Progress), Failure> {
-        let (system, material) = self.problem.integrate(solid)?;
-        let response = system.solve_checked(&material, |r| self.problem.limits.borderline(r))?;
-        let progress = self.progress(&response, solid.mass, &material);
-        Ok((system, material, response, progress))
+    fn evaluate(&self, candidate: &Candidate) -> Result<(Response, Progress), Failure> {
+        let Candidate {
+            system,
+            material,
+            solid,
+        } = candidate;
+        let response = system.solve_checked(material, |r| self.problem.limits.borderline(r))?;
+        let progress = self.progress(&response, solid.mass, material);
+        Ok((response, progress))
     }
 
     /// The final equilibrium is solved on the material of the curved
     /// solid, including exact source Faces and the restored bores.
-    fn verify(&mut self, solid: Solid) -> Result<Progress, Failure> {
+    fn verify(&mut self, candidate: Candidate) -> Result<Progress, Failure> {
         let problem = &self.problem;
-        let (system, material, response, mut progress) = self.evaluate(&solid)?;
+        let (response, mut progress) = self.evaluate(&candidate)?;
+        let Candidate {
+            system,
+            material,
+            solid,
+        } = candidate;
         progress.done = true;
         problem.limits.check(&progress)?;
         self.history.push(progress);
@@ -732,8 +750,8 @@ impl Job {
     /// Measures one design. Mass corrections and stronger support relations are
     /// visible iterations too. A failed trial is never published as a result.
     fn step(&mut self) -> Result<Progress, Failure> {
-        if let Some(solid) = self.pending.take() {
-            return self.verify(Arc::unwrap_or_clone(solid));
+        if let Some(candidate) = self.pending.take() {
+            return self.verify(Arc::unwrap_or_clone(candidate));
         }
         if let Some(search) = self.search.take() {
             return self.relax(search);
@@ -811,9 +829,18 @@ impl Job {
             })?;
             match problem.reconstruct(&best.design) {
                 Ok(solid) => {
-                    let actual = Progress {
+                    // A fit already above the cap needs a cut before integration.
+                    // Restoring backing to a contact can itself add mass.
+                    let mut actual = Progress {
                         mass: solid.mass,
                         ..best.progress
+                    };
+                    let candidate = if problem.limits.check(&actual).is_ok() {
+                        let connected = problem.connect(&best.design, solid)?;
+                        actual.mass = connected.solid.mass;
+                        Some(connected)
+                    } else {
+                        None
                     };
                     if let Err(failure) = problem.limits.check(&actual) {
                         let discrete = best.progress.mass;
@@ -844,7 +871,7 @@ impl Job {
                         self.total = iteration + 1;
                         self.best = None;
                     } else {
-                        self.pending = Some(Arc::new(solid));
+                        self.pending = Some(Arc::new(candidate.expect("a fit below the limit was integrated")));
                         self.latest = Some(Preview::Solid(best.design.clone()));
                         self.total = iteration;
                     }
@@ -997,12 +1024,35 @@ impl Problem {
         }
     }
 
+    /// Integrate the fitted shape. If a rounded web loses a fixture or a
+    /// loaded basis function, repeat the fit with the contact cells backed.
+    /// Use the same contact test on the verification mesh for both fits.
+    fn connect(&self, design: &Design, solid: Solid) -> Result<Candidate, Failure> {
+        let assemble = |solid: Solid| {
+            let (system, material) = self.integrate(&solid)?;
+            Ok(Candidate {
+                solid,
+                system,
+                material,
+            })
+        };
+        match assemble(solid) {
+            Err(Failure::Disconnected) if self.contour && !design.field().is_empty() => {
+                let backed =
+                    self.domain
+                        .contour(design, &self.rules, &self.masks, self.limits.mass, ContactFit::Backed)?;
+                assemble(backed)
+            }
+            result => result,
+        }
+    }
+
     /// Rebuild, trim, check the print normals and measure the solid.
     fn reconstruct(&self, design: &Design) -> Result<Solid, Failure> {
         let domain = &self.domain;
         let grid = &domain.grid;
         if self.contour && !design.field().is_empty() {
-            return domain.contour(design, &self.rules, &self.masks, self.limits.mass);
+            return domain.contour(design, &self.rules, &self.masks, self.limits.mass, ContactFit::Field);
         }
         let blank = design.blank(grid);
         let mut prepared = self.masks.world.clone();

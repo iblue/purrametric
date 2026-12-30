@@ -17,7 +17,7 @@ use pm_topology::World;
 const VERSION: u8 = 8;
 /// The fit occupies the high bits of the problem tag. Zero denotes the
 /// constrained construction. The low bit records a verification grid.
-const CONTOUR_VERSION: u8 = 4;
+const CONTOUR_VERSION: u8 = 5;
 /// The small work history is bounded by the number of cycles and mass corrections.
 const SUPPORT_RELATIONS: [Support; 3] = [Support::Cone, Support::Direct, Support::Stack];
 const MOST_STEPS: usize = SUPPORT_RELATIONS.len()
@@ -286,7 +286,11 @@ impl Job {
             design.set_level(&problem.rules, |_| reader.scalar())?;
         }
         let solid = problem.reconstruct(&design).ok()?;
-        let (system, material) = problem.integrate(&solid).ok()?;
+        let super::Candidate {
+            solid,
+            system,
+            material,
+        } = problem.connect(&design, solid).ok()?;
         let mut u = vec![0.0; 3 * full.nodes.len()];
         for i in full.moving(&material) {
             for k in 0..3 {

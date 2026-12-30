@@ -207,7 +207,9 @@ fn the_volume_fit_keeps_resolved_slots_between_paired_intervals() {
             })
             .collect();
         let design = rules.restore(grid, &initial, &material).unwrap();
-        let solid = domain.contour(&design, &rules, &masks, None).unwrap();
+        let solid = domain
+            .contour(&design, &rules, &masks, None, crate::surface::ContactFit::Field)
+            .unwrap();
         let cage = &solid.cage;
         assert_eq!(cage.vertex_count() + cage.face_count(), cage.edge_count());
         let y = (grid.at(1, slot.start) + grid.at(1, slot.end)) * 0.5;

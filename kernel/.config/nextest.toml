@@ -40,6 +40,7 @@ threads-required = 32
 [[profile.default.overrides]]
 filter = '''
 test(=tests::regions::a_manual_pitch_resolves_a_shallow_seat_and_an_opposite_loaded_pin)
+| test(=tests::regions::the_channel_floor_connects_both_recessed_seats)
 | test(=tests::regions::the_lightly_loaded_mount_can_remove_material_under_a_strength_limit)
 | test(=tests::regions::three_retained_bores_share_one_smooth_subdivision_web)
 | test(=tests::skin::mirrored_thick_offsets_restore_the_support_and_the_stepped_holes)

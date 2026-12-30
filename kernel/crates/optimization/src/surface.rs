@@ -16,6 +16,7 @@ use crate::grid::{Grid, SIDES};
 
 mod chart;
 mod contour;
+pub(crate) use contour::ContactFit;
 mod fairing;
 mod fit;
 mod preview;

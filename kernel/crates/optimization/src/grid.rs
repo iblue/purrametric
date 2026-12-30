@@ -692,6 +692,34 @@ impl Grid {
         });
     }
 
+    /// Visit each symmetry image of a cell side once, using the caller's
+    /// insertion test to skip previously visited orbits. The scratch stack
+    /// starts and ends empty.
+    ///
+    /// # Preconditions
+    /// The side belongs to this grid. The insertion test accepts exactly
+    /// the first visit to each side and starts with complete orbits.
+    ///
+    /// # Cost
+    /// One visit per newly inserted side and its generating images.
+    pub(crate) fn side_orbit(
+        &self,
+        start: (usize, usize),
+        stack: &mut Vec<(usize, usize)>,
+        mut insert: impl FnMut((usize, usize)) -> bool,
+    ) {
+        if insert(start) {
+            stack.push(start);
+        }
+        while let Some((i, s)) = stack.pop() {
+            self.side_images(i, s, |at| {
+                if insert(at) {
+                    stack.push(at);
+                }
+            });
+        }
+    }
+
     /// Whether this layer of the boundary has to share the print bed's planar crease.
     pub(crate) fn flat_end(&self, i: usize, side: usize) -> bool {
         if side / 2 != 2 {

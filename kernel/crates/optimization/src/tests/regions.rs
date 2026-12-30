@@ -700,3 +700,67 @@ fn the_printed_plate_settles_with_two_loaded_sleeves() {
     let domain = crate::domain::Domain::new(&world, &study).unwrap();
     domain.grid.support.unwrap().check(built.body(id)).unwrap();
 }
+
+/// A through channel with two shallow fixture seats across the bottom.
+fn channel_beam() -> (World, Study) {
+    let (mut world, mut study) = bar();
+    let half = Vec3::new(50., 156.25, 36.80811948881818);
+    let blank = block(&mut world, -half, half * 2.);
+    let left = -17.80145530280665;
+    let right = 17.801455300329174;
+    let seat = 126.82454088704088;
+    let floor = -32.59268719044643;
+    let channel = block(
+        &mut world,
+        Vec3::new(left, -half.y - 1., 0.),
+        Vec3::new(right - left, 2. * (half.y + 1.), half.z + 1.),
+    );
+    let cut = |world: &mut World, y| {
+        block(
+            world,
+            Vec3::new(-half.x - 1., y, -half.z - 1.),
+            Vec3::new(2. * (half.x + 1.), half.y - seat + 1., floor + half.z + 1.),
+        )
+    };
+    let tools = [channel, cut(&mut world, -half.y - 1.), cut(&mut world, seat)];
+    let body = world.boolean(blank, &tools, BoolOp::Subtract).unwrap().bodies[0];
+    let load = with_area(&world, body, (right - left) * 2. * half.y);
+    let area = (half.y - seat) * 2. * half.x;
+    study.source = body;
+    study.material = aluminium();
+    study.fixed = world
+        .body(body)
+        .faces()
+        .filter(|f| (f.area().unwrap() - area).abs() < area * MEASURE_ACCURACY)
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(study.fixed.len(), 2);
+    study.loads = vec![(vec![load], Action::Force(-Vec3::Z * 100.))];
+    study.limits = vec![Limit::MassFraction(0.20)];
+    (world, study)
+}
+
+#[test]
+fn the_channel_floor_connects_both_recessed_seats() {
+    use pm_face_algorithms::{Containment3, FaceIndex, prelude::*};
+    let (world, mut study) = channel_beam();
+    for resolution in [Resolution::Volume(60.), Resolution::Automatic(3)] {
+        study.resolution = resolution;
+        let solution = study.solve(&world, None).unwrap();
+        let best = solution.report.best;
+        assert!(
+            best.mass <= best.original_mass * 0.20 && best.mass >= best.original_mass * 0.19,
+            "{best:?}"
+        );
+        assert!(best.stress < 0.35 && best.compliance < 0.025, "{best:?}");
+        check_volume_cage(&solution);
+        let domain = crate::domain::Domain::new(&world, &study).unwrap();
+        let body = solution.prepared.body(solution.body);
+        let index = FaceIndex::new(body);
+        for c in &domain.contacts {
+            assert_ne!(body.classify(c.point, Some(&index)), Containment3::Outside, "{c:?}");
+        }
+        let restored = study.restore(&world, &solution.report.checkpoint).unwrap();
+        assert_eq!(restored.report.cage.positions(), solution.report.cage.positions());
+    }
+}

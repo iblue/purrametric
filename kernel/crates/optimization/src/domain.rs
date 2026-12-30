@@ -433,19 +433,14 @@ impl Domain {
         let mut selected: Vec<_> = self.interfaces.iter().map(|(&at, &id)| (id, at)).collect();
         selected.sort_unstable();
         for (face, side) in selected {
-            if self.protected.contains_key(&side) {
-                continue;
-            }
-            self.protected.insert(side, face);
-            queue.push(side);
-            while let Some((i, s)) = queue.pop() {
-                self.grid.side_images(i, s, |at| {
-                    if let Entry::Vacant(slot) = self.protected.entry(at) {
-                        slot.insert(face);
-                        queue.push(at);
-                    }
-                });
-            }
+            self.grid.side_orbit(side, &mut queue, |at| {
+                if let Entry::Vacant(slot) = self.protected.entry(at) {
+                    slot.insert(face);
+                    true
+                } else {
+                    false
+                }
+            });
         }
         for (&id, patches) in boundary {
             for patch in patches {

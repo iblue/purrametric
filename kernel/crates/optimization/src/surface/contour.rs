@@ -16,6 +16,14 @@ use crate::Failure;
 use crate::design::Rules;
 use crate::masks::Masks;
 
+/// A free fit follows the field up to the stock. A supported contact
+/// keeps a full sampling interval of backing where there is room.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContactFit {
+    Field,
+    Backed,
+}
+
 /// The first missing sample along the outward grid direction.
 /// Only a cell inside every image of the stock carries a field value.
 #[derive(Clone, Copy)]
@@ -62,6 +70,30 @@ impl Samples {
 struct Lattice<'a> {
     grid: &'a Grid,
     map: Option<&'a [Vec<usize>; 3]>,
+}
+
+impl Design {
+    /// Extend the free side of a contact by at most one local pitch.
+    /// Opposing walls can each use a quarter of the gap, keeping half
+    /// the width of even a single empty interval between their targets.
+    fn backing(&self, grid: &Grid, mut air: usize, side: usize, plane: f64, width: f64) -> f64 {
+        let axis = side / 2;
+        loop {
+            let far = grid.at(axis, grid.coordinates(air)[axis] + side % 2);
+            let allowance = (far - plane).abs() * CROSSING_MARGIN;
+            match compare_with_tolerance(allowance, width, LINEAR_RESOLUTION) {
+                Comparison::Greater | Comparison::Within => return width,
+                Comparison::Less => {}
+            }
+            let Some(next) = grid.neighbors(air)[side] else {
+                return width;
+            };
+            if self.material[next] {
+                return allowance;
+            }
+            air = next;
+        }
+    }
 }
 
 impl Lattice<'_> {
@@ -172,7 +204,7 @@ impl Lattice<'_> {
 
     /// Fit each exposed side from the fine samples facing it. All observations
     /// at a shared corner contribute before the fairing starts.
-    fn fit(&self, domain: &Domain, design: &Design, inside: &[bool]) -> Result<Boundary, Failure> {
+    fn fit(&self, domain: &Domain, design: &Design, inside: &[bool], contacts: &[u8]) -> Result<Boundary, Failure> {
         let fine = &domain.grid;
         let grid = self.grid;
         let material = self.occupancy(fine, design)?;
@@ -182,6 +214,18 @@ impl Lattice<'_> {
         }
         let mut samples = vec![Samples::default(); grid.node_count()];
         let mut locked = vec![false; samples.len()];
+        for (i, &sides) in contacts.iter().enumerate() {
+            if sides != 0 {
+                let nodes = grid.nodes(self.cell(fine, i));
+                for (s, face) in SIDES.iter().enumerate() {
+                    if sides & (1 << s) != 0 {
+                        for &j in face {
+                            locked[nodes[j]] = true;
+                        }
+                    }
+                }
+            }
+        }
         for (i, s, other) in fine.exposed(&design.material) {
             let cell = self.cell(fine, i);
             if grid.neighbors(cell)[s].is_some_and(|j| material[j]) {
@@ -195,8 +239,14 @@ impl Lattice<'_> {
                 Some(_) => Outside::Stock,
                 None => Outside::Bound,
             };
-            let distance = self.distance(domain, design, i, outside, width);
             let plane = fine.at(axis, x + s % 2);
+            let distance = if let Outside::Air(j) = outside
+                && contacts.get(i).is_some_and(|&sides| sides != 0)
+            {
+                design.backing(fine, j, s, plane, width)
+            } else {
+                self.distance(domain, design, i, outside, width)
+            };
             let base = grid.at(axis, grid.coordinates(cell)[axis] + s % 2);
             let delta = plane - base + if s.is_multiple_of(2) { -distance } else { distance };
             let nodes = grid.nodes(cell);
@@ -340,6 +390,8 @@ impl Domain {
     /// lattice from the same observations if any construction check fails.
     /// With a prescribed mass limit, restore volume lost in the fit
     /// up to the smaller of this limit and the accepted discrete mass.
+    /// A backed fit fixes the controls on contact sides and extends the
+    /// free sides of their cells within the available gap.
     ///
     /// # Preconditions
     /// The design and rules describe the same Cartesian volume without
@@ -352,12 +404,15 @@ impl Domain {
     /// Linear storage in the grid, a sorted boundary edge map and at most
     /// four checked stock and material trims per lattice with projection, one without.
     /// Up to three additional measured solids for volume recovery, one at a time.
+    /// Backing uses one byte per cell to label contact sides. Each exposed
+    /// side searches at most four local pitches for the opposite wall.
     pub(crate) fn contour(
         &self,
         design: &Design,
         rules: &Rules,
         masks: &Masks,
         cap: Option<f64>,
+        fit: ContactFit,
     ) -> Result<Solid, Failure> {
         // A sample outside any image of the stock lies beyond the common
         // design space, even if it is inside the unreflected source.
@@ -373,7 +428,21 @@ impl Domain {
             let mass = rules.groups.iter().filter(|g| design.enabled(g)).map(|g| g.mass).sum();
             smaller_exact(cap, mass, "replace only the accepted material lost in the fit")
         });
-        let build = |lattice: Lattice<'_>| lattice.fit(self, design, &inside)?.trim(self, masks, target);
+        let contacts = if fit == ContactFit::Backed {
+            let mut sides = vec![0u8; self.grid.count()];
+            let mut stack = Vec::new();
+            for c in &self.contacts {
+                self.grid.side_orbit((c.cell, c.side), &mut stack, |(i, s)| {
+                    let before = sides[i];
+                    sides[i] |= 1 << s;
+                    before != sides[i]
+                });
+            }
+            sides
+        } else {
+            Vec::new()
+        };
+        let build = |lattice: Lattice<'_>| lattice.fit(self, design, &inside, &contacts)?.trim(self, masks, target);
         if let Some((grid, map)) = self.grid.paired()
             && let Ok(result) = build(Lattice {
                 grid: &grid,
@@ -400,6 +469,48 @@ mod tests {
     // the middle third even at twice the pitch.
     const PITCH: f64 = 0.125;
 
+    #[test]
+    fn opposing_contact_pads_share_the_clearance_and_leave_half_the_slot_open() {
+        let (world, study) = bar();
+        let mut domain = Domain::new(&world, &study).unwrap();
+        let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+        let (_, mut design) = Rules::new(&mut domain, &system).unwrap();
+        let grid = &domain.grid;
+        let cell = |x| grid.index([x, 0, 0]);
+        for gap in 1..=5 {
+            design.material[cell(gap)] = false;
+            let right = grid.at(0, gap + 1);
+            let left = grid.at(0, 1);
+            let from_left = design.backing(grid, cell(1), 1, left, 1.0);
+            let from_right = design.backing(grid, cell(gap), 0, right, 1.0);
+            assert_eq!(from_left, from_right);
+            assert_eq!(from_left, ((right - left) * 0.25).min(1.0));
+        }
+    }
+
+    #[test]
+    fn reflected_contact_sides_reach_the_other_images_once() {
+        use std::collections::BTreeSet;
+        let (world, study) = bar();
+        let mut grid = Domain::new(&world, &study).unwrap().grid;
+        grid.mirror = [true, true, false];
+        let mut stack = Vec::new();
+        let mut sides = BTreeSet::new();
+        for start in [(0, 0), (grid.index([11, 3, 0]), 1)] {
+            grid.side_orbit(start, &mut stack, |at| sides.insert(at));
+            assert!(stack.is_empty());
+            assert_eq!(
+                sides,
+                BTreeSet::from([
+                    (0, 0),
+                    (grid.index([11, 0, 0]), 1),
+                    (grid.index([0, 3, 0]), 0),
+                    (grid.index([11, 3, 0]), 1),
+                ])
+            );
+        }
+    }
+
     /// Compare limit points inside the bar to a known profile. Keep the two
     /// end plates intact for the fixture and load. All errors are in voxels.
     fn check_profile(solid: impl Fn([usize; 3], Vec3) -> bool, error: impl Fn(Vec3) -> Option<f64>, max_ripple: f64) {
@@ -425,7 +536,7 @@ mod tests {
                 map: Some(&map),
             },
         ] {
-            let mut boundary = lattice.fit(&domain, &design, &domain.inside).unwrap();
+            let mut boundary = lattice.fit(&domain, &design, &domain.inside, &[]).unwrap();
             let surface = boundary.limit().unwrap();
             let cage = &boundary.cage;
             let layout = cage.compact_layout().unwrap();

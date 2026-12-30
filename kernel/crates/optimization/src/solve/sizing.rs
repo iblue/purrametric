@@ -3,8 +3,8 @@
 //! then use local energy densities to look for further removals.
 
 use super::{
-    Accepted, Arc, Bounds, Comparison, Design, EXCHANGE_FRACTION, Failure, Job, MEASURE_ACCURACY, Preview, Problem,
-    Progress, Rules, Solid, TRIAL_LIMIT, compare_with_tolerance, larger_exact, smaller_exact,
+    Accepted, Arc, Bounds, Candidate, Comparison, Design, EXCHANGE_FRACTION, Failure, Job, MEASURE_ACCURACY, Preview,
+    Problem, Progress, Rules, TRIAL_LIMIT, compare_with_tolerance, larger_exact, smaller_exact,
 };
 
 /// The bracket is in discrete mass. Only verified solids compete on
@@ -16,7 +16,7 @@ pub(super) struct Sizing {
     lower: f64,
     upper: f64,
     resolution: f64,
-    solid: Option<Arc<Solid>>,
+    candidate: Option<Arc<Candidate>>,
     removal: Option<f64>,
 }
 
@@ -36,7 +36,7 @@ impl Sizing {
             lower,
             upper,
             resolution,
-            solid: None,
+            candidate: None,
             removal: None,
         })
     }
@@ -79,7 +79,7 @@ impl Sizing {
                 return Some(next);
             }
         }
-        if self.solid.is_none()
+        if self.candidate.is_none()
             && error != Some(Failure::Mass)
             && matches!(
                 compare_with_tolerance(self.upper, problem.target, tol),
@@ -132,13 +132,14 @@ impl Job {
         let problem = &self.problem;
         let design = &self.design;
         let measured = problem.reconstruct(design).and_then(|solid| {
-            let (_, _, response, progress) = self.evaluate(&solid)?;
-            Ok((solid, response, progress))
+            let candidate = problem.connect(design, solid)?;
+            let (response, progress) = self.evaluate(&candidate)?;
+            Ok((candidate, response, progress))
         });
         let (mut progress, error, improved) = match measured {
-            Ok((solid, response, progress)) => {
+            Ok((candidate, response, progress)) => {
                 let error = problem.limits.check(&progress).err();
-                let descending = sizing.removal.is_some() && sizing.solid.is_none();
+                let descending = sizing.removal.is_some() && sizing.candidate.is_none();
                 let admissible = error.is_none()
                     || (descending
                         && Bounds {
@@ -160,7 +161,7 @@ impl Job {
                         progress,
                     }));
                     if error.is_none() {
-                        sizing.solid = Some(Arc::new(solid));
+                        sizing.candidate = Some(Arc::new(candidate));
                     }
                 }
                 (progress, error, improved)
@@ -208,8 +209,8 @@ impl Job {
             self.design = Arc::new(next);
             self.total = progress.iteration + 1;
             self.sizing = Some(sizing);
-        } else if let Some(solid) = sizing.solid {
-            self.pending = Some(solid);
+        } else if let Some(candidate) = sizing.candidate {
+            self.pending = Some(candidate);
             self.latest = self.best.as_ref().map(|b| Preview::Solid(b.design.clone()));
             self.total = progress.iteration;
         } else if error == Some(Failure::Unsupported) {
@@ -218,7 +219,7 @@ impl Job {
             return Err(if self.best.is_some() {
                 Failure::Mass
             } else {
-                error.expect("a feasible design installs a verified solid")
+                error.expect("a feasible design installs a verified candidate")
             });
         }
         progress.total = self.total + 1;
