@@ -39,6 +39,10 @@ use joints::Layer;
 /// One control interval for two column widths, matching the finest implicit
 /// design basis. Each successive band adds a control row on every side.
 const STRIDE: usize = 2;
+/// For a large stack keep one pair of observations per three columns.
+/// The intervening column shares both neighbors' diffusion stencils.
+/// This is the widest step that skips at most one observation.
+const WIDE_STRIDE: usize = STRIDE + 1;
 /// The cubic basis extends two control intervals from each ordinate.
 pub(super) const FIT_REACH: usize = 2 * STRIDE;
 /// A contact sample overreaches its stock plane by half a layer. At the
@@ -96,11 +100,11 @@ impl Row {
     /// Distribute controls according to the transverse sampling density, with
     /// a linear extension through either end. Average the nearest pair of
     /// columns at an interior control. At either end use only the last column.
-    fn rows(grid: &crate::grid::Grid, axis: usize, padding: usize) -> Vec<Self> {
+    fn rows(grid: &crate::grid::Grid, axis: usize, padding: usize, stride: usize) -> Vec<Self> {
         let count = grid.n[axis];
         let lo = grid.at(axis, 0);
         let hi = grid.at(axis, count);
-        let spans = count.div_ceil(STRIDE);
+        let spans = count.div_ceil(stride);
         let step = (hi - lo) / spans as f64;
         let mut rows = Vec::with_capacity(spans + 1 + 2 * padding);
         for i in (1..=padding).rev() {
@@ -150,18 +154,24 @@ impl Stack {
         (width.checked_mul(height)? - 1).checked_mul(2)
     }
 
-    /// Multiple bands need their common lattice through joint projection.
-    /// Account for all six sides of each slab before allocating the stack.
-    /// A single band can drop rows before the preview budget is applied.
-    fn new(chart: &Chart, bands: usize, compact: bool) -> Option<Self> {
-        let [nx, ny, _] = chart.frame.count;
-        if bands > 1 {
-            let mut budget = Self::CAPACITY;
-            for i in 1..=bands {
-                let u = nx.div_ceil(STRIDE) + 2 * i;
-                let v = ny.div_ceil(STRIDE) + 2 * i;
-                budget = budget.checked_sub(Self::quads(u + 1, v + 1)?)?;
-            }
+    /// Charge all six sides of each slab, including the successive
+    /// collars, against a common budget before allocating any controls.
+    fn fits([nx, ny, _]: [usize; 3], bands: usize, stride: usize, budget: usize) -> bool {
+        (1..=bands)
+            .try_fold(budget, |remaining, i| {
+                let u = nx.div_ceil(stride) + 2 * i;
+                let v = ny.div_ceil(stride) + 2 * i;
+                remaining.checked_sub(Self::quads(u + 1, v + 1)?)
+            })
+            .is_some()
+    }
+
+    /// Multiple bands share a lattice through joint projection. A single
+    /// band can drop rows before the preview budget is applied.
+    fn new(chart: &Chart, columns: &Columns, compact: bool) -> Option<Self> {
+        let bands = columns.bands;
+        if bands > 1 && !Self::fits(chart.frame.count, bands, columns.stride, Self::CAPACITY) {
+            return None;
         }
         Some(Self {
             layers: vec![vec![[0.0; 2]; chart.spans.len()]; bands],
@@ -226,11 +236,18 @@ impl Stack {
 /// overlapping bands. Only the two external sheets can contact stock.
 #[derive(Clone, Copy)]
 struct Extension {
+    stride: usize,
     target: [f64; 2],
     outer: [bool; 2],
 }
 
 impl Chart {
+    /// During volume correction the best and trial tools coexist.
+    /// For fragmented stacks reserve half the preview budget per tool.
+    fn crowded(&self) -> bool {
+        self.bands > 2 && !Stack::fits(self.frame.count, self.bands, STRIDE, Stack::CAPACITY / 2)
+    }
+
     /// At a complete annular contact the web meets a full wall. Its
     /// extension across openings comes only from the neighboring web.
     fn annular_wall(&self, i: usize) -> bool {
@@ -270,8 +287,8 @@ impl Chart {
                 heights[i] = sum.map(|x| x / count as f64);
                 // Beyond one control span exchange a quarter of the sample
                 // with a full-width band to separate distant extrapolations.
-                if distance[i] > STRIDE
-                    && let Some(ext) = &extension
+                if let Some(ext) = &extension
+                    && distance[i] > ext.stride
                 {
                     for (height, target) in heights[i].iter_mut().zip(ext.target) {
                         *height += (target - *height) / super::SIDES_2D as f64;
@@ -311,7 +328,7 @@ impl Chart {
     fn trim(&self, fit: &Fit<'_>, columns: &Columns) -> Option<Trim> {
         let domain = fit.domain;
         let compact = fit.compact;
-        let mut stack = Stack::new(self, columns.bands, compact)?;
+        let mut stack = Stack::new(self, columns, compact)?;
         let depth = self.frame.count[2];
         for (i, col) in self.spans.iter().enumerate() {
             if col.present() {
@@ -326,6 +343,7 @@ impl Chart {
         let mut layers = Vec::with_capacity(columns.bands);
         for (j, h) in stack.layers.into_iter().enumerate() {
             let extension = compact.then(|| Extension {
+                stride: columns.stride,
                 target: Stack::band([0.0, depth as f64], j, columns.bands, depth, stack.reach),
                 outer: [j == 0, j + 1 == columns.bands],
             });
@@ -347,7 +365,8 @@ impl Chart {
         let grid = &domain.grid;
         if layers.len() > 1 {
             self.close_joints(grid, &layers, columns, &mut positions);
-            if self.frame.axes[..2].iter().all(|&a| grid.uniform_axis(a))
+            if columns.stride == STRIDE
+                && self.frame.axes[..2].iter().all(|&a| grid.uniform_axis(a))
                 && let Some((ring, folded)) = self.fold(domain, columns, &layers, &positions)
                 && let Some(result) = self.clip(fit, ring, folded, true)
             {
@@ -374,7 +393,7 @@ impl Chart {
     /// Two observations on either side leave a full cubic span centred on
     /// the step. Their support lies inside the two adjacent cells. Every
     /// ordinate remains strictly ordered, even on consecutive transitions.
-    fn rows(&self, grid: &crate::grid::Grid, axis: usize, padding: usize) -> Vec<Row> {
+    fn rows(&self, grid: &crate::grid::Grid, axis: usize, padding: usize, stride: usize) -> Vec<Row> {
         // Keep one verification sample between adjacent ordinates. A
         // periodic web uses two to cover the radial difference between
         // its chordal control polygon and the analytical rim.
@@ -389,7 +408,7 @@ impl Chart {
         const WALL_HEIGHT: usize = 3 * 2 * FIT_REACH;
         // Two pairs of control rows centred on the transition.
         const OFFSETS: [usize; 2] = [1, 3];
-        let mut rows = Row::rows(grid, axis, padding);
+        let mut rows = Row::rows(grid, axis, padding, stride);
         if !self.refine {
             return rows;
         }
@@ -480,8 +499,9 @@ impl Chart {
         let f = self.frame;
         let nz = f.count[2];
         let [u, v, _] = f.axes;
-        let x = self.rows(grid, u, padding);
-        let y = self.rows(grid, v, padding);
+        let stride = extension.map_or(STRIDE, |e| e.stride);
+        let x = self.rows(grid, u, padding, stride);
+        let y = self.rows(grid, v, padding, stride);
         let width = x.len();
         // The temporary lattice can grow on both axes at steep steps.
         // Bound its sample pairs by the allocation for a full design grid.
@@ -711,8 +731,8 @@ impl Domain {
     /// Returns the clipped Body and both editable cages. A chart follows the
     /// build direction and places any mirror perpendicular to the layers'
     /// axis. A reflection in the footprint requires the volume net instead.
-    /// On a uniform block without excluded cells, a failed exact layered
-    /// fit can be retried with unresolved gaps combined. The compact fit
+    /// On uniform stock without excluded cells, unresolved gaps may be
+    /// combined. Large stacks start with this compact fit. The compact fit
     /// adjusts free heights towards the accepted material mass. The caller
     /// verifies the final trimmed solid against the requested limits.
     ///
@@ -749,9 +769,11 @@ impl Domain {
                     masks,
                     compact: false,
                 };
-                c.fit(&fit).or_else(|| {
-                    if compact && c.bands > 2 {
-                        c.fit(&Fit { compact: true, ..fit })
+                let retry = compact && c.bands > 2;
+                let first = retry && c.crowded();
+                c.fit(&Fit { compact: first, ..fit }).or_else(|| {
+                    if retry {
+                        c.fit(&Fit { compact: !first, ..fit })
                     } else {
                         None
                     }
@@ -815,6 +837,7 @@ mod tests {
             cost: 0,
             extra: 0,
             bands: 1,
+            opposing: false,
             refine: true,
         };
         let heights: Vec<_> = chart.spans.iter().map(|s| s.ends.map(|z| z as f64)).collect();

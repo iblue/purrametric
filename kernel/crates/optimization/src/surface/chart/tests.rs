@@ -32,6 +32,7 @@ fn diffusion_preserves_both_sheet_totals_and_stops_at_openings_and_fixed_heights
         cost: 0,
         extra: 0,
         bands: 1,
+        opposing: false,
         refine: false,
     };
     let h = chart.diffuse();
@@ -80,14 +81,40 @@ fn separate_tips_follow_a_common_rim_only_with_a_solid_return_path() {
         locked: [false; 2],
     });
     let connected = |missing: Option<(usize, usize)>| frame.rim_turn([2, 3], 1, &spans, |i, z| Some((i, z)) != missing);
-    assert!(connected(None));
-    assert!(connected(Some((0, 0))));
-    assert!(!connected(Some((0, 2))));
-    assert!(!connected(Some((1, 4))));
-    assert!(frame.rim_turn([3, 2], 0, &spans, |_, _| true));
+    assert_eq!(connected(None), Some(Turn::Joined));
+    assert_eq!(connected(Some((0, 0))), Some(Turn::Joined));
+    assert_eq!(connected(Some((0, 2))), None);
+    assert_eq!(connected(Some((1, 4))), None);
+    assert_eq!(frame.rim_turn([3, 2], 0, &spans, |_, _| true), Some(Turn::Joined));
     let frame = Projection {
         count: [2, 1, 6],
         ..frame
     };
-    assert!(!frame.rim_turn([0, 1], 1, &spans[2..], |_, _| true));
+    assert_eq!(frame.rim_turn([0, 1], 1, &spans[2..], |_, _| true), None);
+}
+
+#[test]
+fn separate_walls_need_a_shared_gap_and_both_heights_in_the_same_row() {
+    let frame = Projection {
+        axes: [0, 1, 2],
+        count: [2, 3, 16],
+        periodic: false,
+    };
+    let spans = [[0, 16], [0, 16], [1, 3], [12, 14], [0, 16], [0, 16]].map(|ends| Span {
+        ends,
+        locked: [false; 2],
+    });
+    let tips = |i, z| match i {
+        2 => z == 1 || z == 2,
+        3 => z == 12 || z == 13,
+        _ => z == 1 || z == 13,
+    };
+    assert_eq!(frame.rim_turn([2, 3], 1, &spans, tips), Some(Turn::Separate));
+    assert_eq!(frame.rim_turn([3, 2], 0, &spans, tips), Some(Turn::Separate));
+    let crossing = |i, z| tips(i, z) && !matches!((i, z), (0, 1) | (4, 13));
+    assert_eq!(frame.rim_turn([2, 3], 1, &spans, crossing), None);
+    for row in [0, 2] {
+        let solid = |i, z| i / 2 == row || tips(i, z);
+        assert_eq!(frame.rim_turn([2, 3], 1, &spans, solid), Some(Turn::Joined));
+    }
 }

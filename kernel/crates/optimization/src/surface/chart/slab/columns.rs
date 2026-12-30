@@ -4,22 +4,21 @@
 
 use pm_numerics::{Comparison, MEASURE_ACCURACY, classify};
 
-use super::{Chart, Design, Domain, STRIDE};
-
-/// Two complete control intervals are wide enough to resolve the two sides
-/// of a gap independently, regardless of the continuous field.
-const RESOLVED_GAP: usize = 2 * STRIDE;
+use super::{Chart, Design, Domain, STRIDE, WIDE_STRIDE};
 
 /// Position of the interface between unit material and void.
 const LEVEL: f64 = 0.5;
 
 /// Half-open depth intervals of each projected column. Consecutive offsets
-/// delimit the run list. No run crosses another or leaves the original span.
+/// delimit the run list. Runs stay ordered and disjoint. At separate
+/// tips a missing wall can continue from the adjacent columns.
 #[derive(Clone)]
 pub(super) struct Columns {
     offsets: Vec<usize>,
     intervals: Vec<[f64; 2]>,
     pub(super) bands: usize,
+    /// Common lateral sampling interval, in projected columns.
+    pub(super) stride: usize,
 }
 
 /// The solver's accepted material and the continuous field that preceded
@@ -28,6 +27,7 @@ struct Samples<'a> {
     chart: &'a Chart,
     domain: &'a Domain,
     design: &'a Design,
+    stride: usize,
 }
 
 impl Samples<'_> {
@@ -44,7 +44,7 @@ impl Samples<'_> {
     fn channel(&self, column: usize, lo: usize, hi: usize) -> bool {
         let follows = |side: usize| {
             let mut j = column;
-            for _ in 0..STRIDE {
+            for _ in 0..self.stride {
                 let Some(next) = self.chart.frame.neighbors(j)[side] else {
                     return false;
                 };
@@ -62,7 +62,8 @@ impl Samples<'_> {
     /// A negative sample between two positive runs establishes two true
     /// interface crossings. Preserve unresolved samples at the threshold.
     fn separated(&self, column: usize, [a, b]: [usize; 2], [c, d]: [usize; 2]) -> bool {
-        if c - b >= RESOLVED_GAP {
+        // Two full control intervals can resolve both sides independently.
+        if c - b >= 2 * self.stride {
             return true;
         }
         let sign = |z| classify(self.design.field()[self.index(column, z)] - LEVEL, MEASURE_ACCURACY);
@@ -75,6 +76,52 @@ impl Samples<'_> {
             Comparison::Less | Comparison::Within => true,
         };
         ((a..b).any(wet) && (b..c).any(dry) && (c..d).any(wet)) || self.channel(column, b, c)
+    }
+
+    /// At the end of one wall, duplicating the remaining observation
+    /// across all bands would draw the other wall across the opening.
+    /// Continue only their shared depth interval from face neighbors
+    /// that also contain the observed wall and a resolved gap. Conflicting
+    /// sides or disjoint observations have empty intersection.
+    fn opposite(&self, column: usize, adjacent: &mut Vec<[usize; 2]>) -> Option<[usize; 2]> {
+        let [lo, hi] = self.chart.spans[column].ends;
+        let reach = 2 * self.stride;
+        if hi - lo > reach || !(lo..hi).all(|z| self.occupied(column, z)) {
+            return None;
+        }
+        let mut left = 0;
+        let mut right = self.chart.frame.count[2];
+        let mut found = false;
+        for j in self.chart.frame.neighbors(column).into_iter().flatten() {
+            self.collect(j, adjacent, false);
+            let Some(k) = adjacent.iter().position(|&[a, b]| a < hi && b > lo) else {
+                continue;
+            };
+            // Several overlapping walls leave the correspondence ambiguous.
+            if adjacent.get(k + 1).is_some_and(|r| r[0] < hi) {
+                continue;
+            }
+            let lower = k.checked_sub(1).map(|p| adjacent[p]).filter(|r| r[1] + reach <= lo);
+            let upper = adjacent.get(k + 1).copied().filter(|r| hi + reach <= r[0]);
+            for [a, b] in lower.into_iter().chain(upper) {
+                found = true;
+                left = left.max(a);
+                right = right.min(b);
+            }
+        }
+        if !found
+            || left >= right
+            || (left.min(lo)..right.max(hi)).any(|z| {
+                let i = self.index(column, z);
+                !self.domain.inside[i] || self.domain.required[i] || self.domain.excluded[i]
+            })
+        {
+            return None;
+        }
+        // Centre the extension symmetrically. Keep a single extra
+        // layer if the two widths have different parity.
+        let trim = (right - left).saturating_sub(hi - lo) / 2;
+        Some([left + trim, right - trim])
     }
 
     /// The final cut applies every reflected source and exclusion. A
@@ -161,15 +208,36 @@ impl Columns {
     /// Linear in the cell count. One offset per column and two heights per
     /// retained run, plus a reusable buffer for the deepest run list.
     pub(super) fn new(chart: &Chart, domain: &Domain, design: &Design, compact: bool, recut: bool) -> Self {
-        let samples = Samples { chart, domain, design };
+        let stride = if compact && domain.grid.uniform() && chart.crowded() {
+            WIDE_STRIDE
+        } else {
+            STRIDE
+        };
+        let samples = Samples {
+            chart,
+            domain,
+            design,
+            stride,
+        };
         let mut offsets = Vec::with_capacity(chart.spans.len() + 1);
         let mut intervals = Vec::new();
         let mut runs = Vec::with_capacity(chart.bands);
+        let mut adjacent = Vec::new();
         let mut max = 1;
         for i in 0..chart.spans.len() {
             let start = intervals.len();
             offsets.push(start);
             samples.collect(i, &mut runs, recut);
+            if chart.opposing
+                && runs.len() == 1
+                && let Some(other) = samples.opposite(i, &mut adjacent)
+            {
+                if other[0] < runs[0][0] {
+                    runs.insert(0, other);
+                } else {
+                    runs.push(other);
+                }
+            }
             let [lo, hi] = chart.spans[i].ends;
             let fit = compact
                 && runs.len() > 2
@@ -197,6 +265,7 @@ impl Columns {
             offsets,
             intervals,
             bands,
+            stride,
         }
     }
 
@@ -269,8 +338,12 @@ mod tests {
     use crate::{Resolution, design::Rules, structure::Structure, tests::bar};
 
     fn fixture() -> (pm_topology::World, Domain, Rules, Design) {
+        fixture_at(0.25)
+    }
+
+    fn fixture_at(pitch: f64) -> (pm_topology::World, Domain, Rules, Design) {
         let (world, mut study) = bar();
-        study.resolution = Resolution::Volume(0.25 * 0.25 * 0.25);
+        study.resolution = Resolution::Volume(pitch * pitch * pitch);
         let mut domain = Domain::new(&world, &study).unwrap();
         let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
         let (rules, initial) = Rules::new(&mut domain, &system).unwrap();
@@ -364,6 +437,121 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn opposing_wall_tips_do_not_create_a_bridge_in_the_fitted_opening() {
+        use pm_face_algorithms::{Containment3, prelude::*};
+        let (world, mut domain, rules, initial) = fixture();
+        let grid = &domain.grid;
+        let [nx, ny, nz] = grid.n;
+        let (x0, y0) = (nx / 2, ny / 2);
+        let cells = (0..grid.count())
+            .map(|i| {
+                let [x, y, z] = grid.coordinates(i);
+                x < 6 || x >= nx - 6 || (z < 3 && (x, y) != (x0, y0)) || (z >= nz - 3 && (x, y) != (x0 - 1, y0))
+            })
+            .collect::<Vec<_>>();
+        let mut design = rules.restore(grid, &initial, &cells).unwrap();
+        design
+            .set_level(&rules, |g| Some(if cells[g.cells[0]] { 1. } else { 0. }))
+            .unwrap();
+        let chart = Chart::find(&domain, &design, 2, true).unwrap();
+        assert!(chart.opposing);
+        let columns = Columns::new(&chart, &domain, &design, false, false);
+        let right = x0 + nx * y0;
+        for i in [right - 1, right] {
+            assert_eq!(columns.at(i), &[[0., 3.], [13., 16.]]);
+        }
+        let candidate = chart
+            .trim(
+                &super::super::Fit {
+                    domain: &domain,
+                    design: &design,
+                    world: &world,
+                    masks: None,
+                    compact: false,
+                },
+                &columns,
+            )
+            .unwrap();
+        let body = candidate.world.body(candidate.body);
+        for x in [x0 - 1, x0] {
+            for z in [1, nz / 2, nz - 2] {
+                let p = domain.centers[grid.index([x, y0, z])];
+                let expected = if z == nz / 2 {
+                    Containment3::Outside
+                } else {
+                    Containment3::Inside
+                };
+                assert_eq!(body.classify(p, None), expected);
+            }
+        }
+        domain.required[grid.index([x0, y0, nz - 1])] = true;
+        domain.excluded[grid.index([x0 - 1, y0, nz - 1])] = true;
+        let protected = Columns::new(&chart, &domain, &design, false, false);
+        assert_eq!(protected.at(right), &[[13., 16.]]);
+        assert_eq!(protected.at(right - 1), &[[0., 3.]]);
+    }
+
+    #[test]
+    fn one_fragmented_column_does_not_duplicate_the_whole_thickness_lattice() {
+        use pm_face_algorithms::{Containment3, prelude::*};
+        let (world, domain, rules, initial) = fixture_at(0.1);
+        let grid = &domain.grid;
+        let [nx, ny, nz] = grid.n;
+        assert_eq!([nx, ny, nz], [120, 40, 40]);
+        let web = nx / 2 - 1..=nx / 2;
+        let cells = (0..grid.count())
+            .map(|i| {
+                let [x, y, z] = grid.coordinates(i);
+                if x == 6 && y == ny / 2 {
+                    return z.is_multiple_of(2);
+                }
+                x < 12 || x >= nx - 12 || web.contains(&x) || z < 6 || z >= nz - 6
+            })
+            .collect::<Vec<_>>();
+        let mut design = rules.restore(grid, &initial, &cells).unwrap();
+        design
+            .set_level(&rules, |g| {
+                let i = g.cells[0];
+                Some(if grid.coordinates(i)[0] == 6 || cells[i] {
+                    1.
+                } else {
+                    0.
+                })
+            })
+            .unwrap();
+        let chart = Chart::find(&domain, &design, 2, true).unwrap();
+        assert_eq!(chart.bands, 20);
+        assert!(chart.crowded());
+        let exact = Columns::new(&chart, &domain, &design, false, false);
+        assert_eq!((exact.stride, exact.bands), (STRIDE, chart.bands));
+        let columns = Columns::new(&chart, &domain, &design, true, false);
+        assert_eq!((columns.stride, columns.bands), (WIDE_STRIDE, 2));
+        let candidate = chart
+            .trim(
+                &super::super::Fit {
+                    domain: &domain,
+                    design: &design,
+                    world: &world,
+                    masks: None,
+                    compact: true,
+                },
+                &columns,
+            )
+            .unwrap();
+        let body = candidate.world.body(candidate.body);
+        for x in [nx / 4, nx / 2 - 1, nx / 2, 3 * nx / 4] {
+            let mid = domain.centers[grid.index([x, ny / 2, nz / 2])];
+            if web.contains(&x) {
+                assert!(matches!(body.classify(mid, None), Containment3::Inside));
+            } else {
+                assert!(matches!(body.classify(mid, None), Containment3::Outside));
+            }
+        }
+        let count = candidate.thickness.vertex_count();
+        assert_eq!(count, 2 * (43 * 17 + 45 * 19));
     }
 
     #[test]

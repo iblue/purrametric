@@ -36,6 +36,15 @@ pub(super) struct Projection {
     pub(super) count: [usize; 3],
 }
 
+/// Evidence for the continuation of two disjoint tips on a transverse row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turn {
+    /// A solid path runs all the way around the rim.
+    Joined,
+    /// Two walls continue side by side, with a gap between them.
+    Separate,
+}
+
 impl Projection {
     pub(super) fn new(grid: &Grid, axis: usize) -> Self {
         let axes = [(axis + 1) % 3, (axis + 2) % 3, axis];
@@ -59,27 +68,38 @@ impl Projection {
         grid.index(p)
     }
 
-    /// Two disjoint height intervals can belong to a turn around a rim.
-    /// Both facing tips must be joined through the same adjacent row, with
-    /// solid cells across the entire gap. An unrelated crossing fails this
-    /// test even when the two silhouettes touch on the projection.
+    /// A transverse row distinguishes a solid return around a rim from a
+    /// pair of separate walls. Each wall must run across both columns at
+    /// the height of its own tip. A common empty layer between the tips
+    /// establishes a split. A complete return takes priority on either row.
     fn rim_turn(
         &self,
         columns: [usize; 2],
         side: usize,
         spans: &[Span],
         mut occupied: impl FnMut(usize, usize) -> bool,
-    ) -> bool {
+    ) -> Option<Turn> {
         let [a, b] = columns.map(|i| spans[i].ends);
         let first = a[1].min(b[1]) - 1;
         let last = a[0].max(b[0]);
         let across = if side / 2 == 0 { [2, 3] } else { [0, 1] };
-        across.into_iter().any(|d| {
+        let mut result = None;
+        for d in across {
             let [Some(i), Some(j)] = columns.map(|k| self.neighbors(k)[d]) else {
-                return false;
+                continue;
             };
-            (first..=last).all(|z| occupied(i, z) && occupied(j, z))
-        })
+            if (first..=last).all(|z| occupied(i, z) && occupied(j, z)) {
+                return Some(Turn::Joined);
+            }
+            let both = columns
+                .into_iter()
+                .zip([a, b])
+                .all(|(k, [lo, hi])| (lo..hi).any(|z| occupied(k, z) && occupied(i, z) && occupied(j, z)));
+            if both && (first + 1..last).any(|z| !occupied(i, z) && !occupied(j, z)) {
+                result = Some(Turn::Separate);
+            }
+        }
+        result
     }
 
     pub(super) fn side(&self, side: usize) -> usize {
@@ -193,6 +213,8 @@ struct Chart {
     extra: usize,
     /// Number of pairs of regular sheets covering the full projection.
     bands: usize,
+    /// Opposite tips occur in adjacent columns of the same opening.
+    opposing: bool,
     /// A uniform print chart can resolve deep steps by inserting control rows.
     refine: bool,
 }
@@ -210,6 +232,7 @@ impl Chart {
         let mut gaps = vec![0usize; spans.len()];
         let mut extra = 0;
         let mut intervals = 1;
+        let mut opposing = false;
         for (i, &solid) in design.material.iter().enumerate() {
             if !solid {
                 continue;
@@ -302,11 +325,13 @@ impl Chart {
                                     })
                                 })
                         };
-                        if !paired
-                            || !(free_turn()
-                                || frame.rim_turn(columns, s, &spans, |k, z| design.material[frame.index(grid, k, z)]))
-                        {
+                        if !paired {
                             return None;
+                        }
+                        if !free_turn() {
+                            let turn =
+                                frame.rim_turn(columns, s, &spans, |k, z| design.material[frame.index(grid, k, z)])?;
+                            opposing |= turn == Turn::Separate;
                         }
                     }
                     stepped |= span.ends != adjacent.ends;
@@ -339,6 +364,7 @@ impl Chart {
             cost,
             extra,
             bands,
+            opposing,
             refine: (grid.support.is_some() || frame.periodic) && grid.uniform() && bands == 1,
         })
     }

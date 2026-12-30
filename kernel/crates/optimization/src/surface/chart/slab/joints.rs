@@ -2,7 +2,7 @@
 //! A shared run is continuous through its section, including where a
 //! neighboring column separates into two distant sheets.
 
-use super::{Chart, Columns, JOINT_LAP, Row, STRIDE, Stack};
+use super::{Chart, Columns, JOINT_LAP, Row, Stack};
 use crate::grid::Grid;
 use pm_geometry::KnotVector;
 use pm_numerics::{
@@ -58,8 +58,8 @@ impl Sample {
 
     /// Uniform spacing makes the map from the cubic parameter to the
     /// projected coordinate affine, including the first ghost controls.
-    pub(super) fn axis(cells: usize) -> Vec<Self> {
-        let spans = cells.div_ceil(STRIDE);
+    pub(super) fn axis(cells: usize, stride: usize) -> Vec<Self> {
+        let spans = cells.div_ceil(stride);
         let knots = Self::knots(spans);
         (0..cells)
             .map(|i| Self::basis(&knots, DEGREE as f64 + (i as f64 + 0.5) * spans as f64 / cells as f64))
@@ -95,13 +95,13 @@ impl Sample {
         Self::basis(knots, t)
     }
 
-    fn centers(grid: &Grid, axis: usize) -> Vec<Self> {
+    fn centers(grid: &Grid, axis: usize, stride: usize) -> Vec<Self> {
         let n = grid.n[axis];
         if grid.uniform_axis(axis) {
-            return Self::axis(n);
+            return Self::axis(n, stride);
         }
-        let rows = Row::rows(grid, axis, 1);
-        let knots = Self::knots(n.div_ceil(STRIDE));
+        let rows = Row::rows(grid, axis, 1, stride);
+        let knots = Self::knots(n.div_ceil(stride));
         (0..n)
             .map(|i| Self::graded(&knots, &rows, (grid.at(axis, i) + grid.at(axis, i + 1)) * 0.5))
             .collect()
@@ -179,8 +179,8 @@ impl Chart {
     /// footprint size, without heap allocation inside the traversal.
     pub(super) fn close_joints(&self, grid: &Grid, layers: &[Layer], columns: &Columns, positions: &mut [Vec3]) {
         let nx = self.frame.count[0];
-        let xs = Sample::centers(grid, self.frame.axes[0]);
-        let ys = Sample::centers(grid, self.frame.axes[1]);
+        let xs = Sample::centers(grid, self.frame.axes[0], columns.stride);
+        let ys = Sample::centers(grid, self.frame.axes[1], columns.stride);
         let mut motion = vec![0.0; positions.len()];
         for (k, bands) in layers.windows(2).enumerate() {
             let (a, b) = (bands[0], bands[1]);
@@ -239,15 +239,17 @@ mod tests {
 
     #[test]
     fn sample_weights_reproduce_the_cell_centres_for_odd_and_even_span_counts() {
-        for cells in [1usize, 2, 5, 6, 62, 94] {
-            let spans = cells.div_ceil(STRIDE);
-            for (i, sample) in Sample::axis(cells).into_iter().enumerate() {
-                let t = sample.weights.into_iter().enumerate().fold(0.0, |sum, (j, weight)| {
-                    sum + (sample.first as f64 + j as f64 - 1.) * weight
-                });
-                assert!((sample.weights.iter().sum::<f64>() - 1.).abs() < 1e-12);
-                assert!((t * cells as f64 / spans as f64 - (i as f64 + 0.5)).abs() < 1e-12);
-                assert!(sample.first + WIDTH <= spans + DEGREE);
+        for stride in [super::super::STRIDE, super::super::WIDE_STRIDE] {
+            for cells in [1usize, 2, 5, 6, 62, 94, 178, 238] {
+                let spans = cells.div_ceil(stride);
+                for (i, sample) in Sample::axis(cells, stride).into_iter().enumerate() {
+                    let t = sample.weights.into_iter().enumerate().fold(0.0, |sum, (j, weight)| {
+                        sum + (sample.first as f64 + j as f64 - 1.) * weight
+                    });
+                    assert!((sample.weights.iter().sum::<f64>() - 1.).abs() < 1e-12);
+                    assert!((t * cells as f64 / spans as f64 - (i as f64 + 0.5)).abs() < 1e-12);
+                    assert!(sample.first + WIDTH <= spans + DEGREE);
+                }
             }
         }
     }

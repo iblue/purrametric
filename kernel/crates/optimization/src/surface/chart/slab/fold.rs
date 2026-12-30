@@ -137,7 +137,7 @@ impl Strip {
         let line = Run { points, cyclic: false };
         let mut tips: Vec<_> = line.smooth(BEND)?.into_iter().map(|p| [p.x, p.y]).collect();
         let mut adjust = vec![[0.0; 2]; rows.len()];
-        for (span, sample) in self.bounds.iter().zip(Sample::axis(self.bounds.len())) {
+        for (span, sample) in self.bounds.iter().zip(Sample::axis(self.bounds.len(), STRIDE)) {
             let start = sample.first + PADDING - 1;
             let norm = sample.weights.iter().map(|x| x * x).sum::<f64>();
             for (end, &limit) in span.iter().enumerate() {
@@ -251,7 +251,7 @@ impl Strip {
             pitch: (grid.at(b, cells) - base) / cells as f64,
             depth_pitch: (grid.at(w, depth) - grid.at(w, 0)) / depth as f64,
         };
-        let rows = Row::rows(grid, a, PADDING);
+        let rows = Row::rows(grid, a, PADDING, STRIDE);
         let tips = self.tips(&rows)?;
         let widths = self.widths(&section, &tips, layers, points)?;
         let side = section.spans + 2;

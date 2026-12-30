@@ -17,7 +17,7 @@ impl Chart {
     pub(super) fn annulus(&self, fit: &Fit<'_>, heights: &[[f64; 2]]) -> Option<Trim> {
         let grid = &fit.domain.grid;
         let [nr, nt, nz] = self.frame.count;
-        let radial = self.rows(grid, 0, 1);
+        let radial = self.rows(grid, 0, 1, super::STRIDE);
         let width = radial.len();
         match classify(radial[0].coord, LINEAR_RESOLUTION) {
             Comparison::Greater => {}
