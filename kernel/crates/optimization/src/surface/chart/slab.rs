@@ -591,6 +591,42 @@ impl Chart {
         Some(result)
     }
 
+    /// A roof within the reach of one cubic fit from the bed can lose
+    /// much of its section during smoothing. Try one additional layer
+    /// over all such free ends together, retaining the level bed. The
+    /// estimated cost and the measured solid must both fit the budget.
+    fn reinforce(&self, fit: &Fit<'_>, columns: &Columns, mass: f64, cap: f64, cell: f64) -> Option<Trim> {
+        let domain = fit.domain;
+        if !self.refine || domain.grid.support.is_none() || !domain.grid.block {
+            return None;
+        }
+        let ceiling = smaller_exact(cap, fit.design.mass, "replace only the mass lost in fitting");
+        let tolerance = MEASURE_ACCURACY * domain.mass;
+        let available = ceiling - mass;
+        match compare_with_tolerance(available, cell, tolerance) {
+            Comparison::Less => return None,
+            Comparison::Within | Comparison::Greater => {}
+        }
+        if domain.excluded.iter().any(|&v| v) {
+            return None;
+        }
+        let (raised, count) = columns.reinforced(self, domain)?;
+        match compare_with_tolerance(count as f64 * cell, available, tolerance) {
+            Comparison::Greater => return None,
+            Comparison::Less | Comparison::Within => {}
+        }
+        let candidate = self.trim(fit, &raised)?;
+        let next = candidate.mass(domain)?;
+        match compare_with_tolerance(next, mass, tolerance) {
+            Comparison::Less | Comparison::Within => return None,
+            Comparison::Greater => {}
+        }
+        match compare_with_tolerance(next, ceiling, tolerance) {
+            Comparison::Greater => None,
+            Comparison::Less | Comparison::Within => Some(candidate),
+        }
+    }
+
     /// One layer of motion removes approximately one cell per free end.
     /// On a graded or polar lattice start with the mean cell volume.
     /// Update the rate from measured volumes after all Booleans.
@@ -609,6 +645,10 @@ impl Chart {
                     .product::<f64>()
         };
         let tolerance = MEASURE_ACCURACY * domain.mass;
+        if let Some(raised) = self.reinforce(fit, columns, mass, cap, cell) {
+            *best = raised;
+            return;
+        }
         let motion = columns.motion(self, domain);
         let mut rate = motion.iter().map(|[a, b]| a - b).sum::<f64>() * cell;
         let mut distance = 0.0;

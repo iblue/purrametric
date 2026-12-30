@@ -26,7 +26,10 @@ fn a_printed_cantilever_has_regular_sheets_a_flat_bed_and_two_exact_end_faces() 
     let answer = study.start(&world).unwrap().finish().unwrap();
     let report = &answer.report;
     assert!(report.mass <= 0.60 * report.best.original_mass);
-    assert!(report.mass > 0.58 * report.best.original_mass);
+    assert!(report.mass > 0.599 * report.best.original_mass, "{}", report.mass);
+    // A thin section at the end of the opening carries the bending load.
+    assert!(report.best.stress < 22.0, "{}", report.best.stress);
+    assert!(report.best.compliance < 0.93, "{}", report.best.compliance);
     let cage = report.thickness.as_ref().unwrap_or(&report.cage);
     let topology = cage.topology();
     let irregular = cage
@@ -39,6 +42,17 @@ fn a_printed_cantilever_has_regular_sheets_a_flat_bed_and_two_exact_end_faces() 
     let (part, id) = verify(&world, &answer);
     let body = part.body(id);
     assert!(body.faces().count() < cage.face_count());
+    // Check where the raw integration result peaks, before display recovery.
+    let domain = Domain::new(&world, &study).unwrap();
+    let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+    let (cut, occupied) = system.clipped(&domain, body).unwrap();
+    let response = cut.solve(&occupied).unwrap();
+    assert_eq!(response.peak_stress(), report.best.stress);
+    for (i, &stress) in response.stress.iter().enumerate() {
+        if stress == report.best.stress {
+            assert_eq!(domain.grid.coordinates(i)[0], 0);
+        }
+    }
     Printing::new(Frame::WORLD, 0.0, 1.0, angle).check(body).unwrap();
     for axis in [Vec3::X, -Vec3::X] {
         let end = part.face(planar(&part, id, axis));

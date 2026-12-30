@@ -269,6 +269,33 @@ impl Columns {
         }
     }
 
+    /// Raise every thin web by one free layer and count the added cells.
+    /// Returns None if no column can grow without touching a stock plane.
+    ///
+    /// # Preconditions
+    /// These intervals describe a single sheet pair on a uniform block
+    /// with a level bed, without exclusions.
+    ///
+    /// # Cost
+    /// Linear in the footprint. One copy of the intervals if any change.
+    pub(super) fn reinforced(&self, chart: &Chart, domain: &Domain) -> Option<(Self, usize)> {
+        let mut raised = None;
+        let mut count = 0;
+        for (i, span) in chart.spans.iter().enumerate() {
+            let [_, hi] = span.ends;
+            if !span.present() || span.locked[1] || hi > super::FIT_REACH || hi + 1 >= chart.frame.count[2] {
+                continue;
+            }
+            if domain.required[chart.frame.index(&domain.grid, i, hi - 1)] {
+                continue;
+            }
+            let columns = raised.get_or_insert_with(|| self.clone());
+            columns.intervals[self.offsets[i]][1] += 1.0;
+            count += 1;
+        }
+        Some((raised?, count))
+    }
+
     /// Inward velocity for each free endpoint, in layers per unit of
     /// displacement. At depth one each side shares the motion. The lock
     /// on a stock contact applies only to the outermost run on that side.
@@ -342,7 +369,12 @@ mod tests {
     }
 
     fn fixture_at(pitch: f64) -> (pm_topology::World, Domain, Rules, Design) {
+        stock(pitch, vec![])
+    }
+
+    fn stock(pitch: f64, shapes: Vec<crate::Shape>) -> (pm_topology::World, Domain, Rules, Design) {
         let (world, mut study) = bar();
+        study.shapes = shapes;
         study.resolution = Resolution::Volume(pitch * pitch * pitch);
         let mut domain = Domain::new(&world, &study).unwrap();
         let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
@@ -552,6 +584,51 @@ mod tests {
         }
         let count = candidate.thickness.vertex_count();
         assert_eq!(count, 2 * (43 * 17 + 45 * 19));
+    }
+
+    #[test]
+    fn only_a_free_thin_web_can_receive_a_layer_inside_the_remaining_mass() {
+        use crate::Shape;
+        use pm_numerics::Vec3;
+        let (world, mut domain, rules, initial) = stock(0.25, vec![Shape::Print(Vec3::Z, 10.0f64.to_radians())]);
+        let grid = &domain.grid;
+        let [nx, ny, _] = grid.n;
+        let i = nx / 2 + nx * (ny / 2);
+        let mut cells = initial.material.clone();
+        let depth = super::super::FIT_REACH;
+        for (k, present) in cells.iter_mut().enumerate() {
+            let [x, y, z] = grid.coordinates(k);
+            if x + nx * y == i {
+                *present = z < depth;
+            }
+        }
+        let design = rules.restore(grid, &initial, &cells).unwrap();
+        let mut chart = Chart::find(&domain, &design, 2, false).unwrap();
+        let columns = Columns::new(&chart, &domain, &design, false, false);
+        let (raised, count) = columns.reinforced(&chart, &domain).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(raised.at(i), &[[0., depth as f64 + 1.]]);
+        assert_eq!(columns.at(i), &[[0., depth as f64]]);
+        let fit = super::super::Fit {
+            domain: &domain,
+            design: &design,
+            world: &world,
+            masks: None,
+            compact: false,
+        };
+        let cell = domain.mass / grid.count() as f64;
+        let m = design.mass;
+        assert!(chart.reinforce(&fit, &columns, m, domain.mass, cell).is_none());
+        assert!(
+            chart
+                .reinforce(&fit, &columns, m - cell, m - cell * 0.5, cell)
+                .is_none()
+        );
+        chart.spans[i].locked[1] = true;
+        assert!(columns.reinforced(&chart, &domain).is_none());
+        chart.spans[i].locked[1] = false;
+        domain.required[chart.frame.index(grid, i, depth - 1)] = true;
+        assert!(columns.reinforced(&chart, &domain).is_none());
     }
 
     #[test]
