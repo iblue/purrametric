@@ -1,6 +1,8 @@
 //! Surface diffusion on the fitted free sheet. Every scalar displacement
 //! lies along a fixed control normal. Flux across an Edge is reciprocal.
 
+mod projection;
+
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, clamp_exact, classify, smaller_exact};
 
 use super::super::CROSSING_MARGIN;
@@ -69,6 +71,24 @@ impl<'a> Control<'a> {
         })
     }
 
+    /// Sum of the incident polygon areas projected onto this control's plane.
+    fn projected(&self) -> f64 {
+        self.area * self.ring.adjacent.len() as f64
+    }
+
+    /// Intersect each motion interval with all incident layer clearances.
+    fn limit_travel(controls: &mut [Self], index: &[Option<usize>], positions: &[Vec3], ties: &[Tie]) {
+        for tie in ties {
+            let travel = tie.travel(positions);
+            for i in tie.ends {
+                if let Some(k) = index[i] {
+                    let radius = &mut controls[k].radius;
+                    *radius = smaller_exact(*radius, travel, "intersection of travel intervals centred on zero");
+                }
+            }
+        }
+    }
+
     /// The signed normal component of the umbrella stencil per squared span.
     fn sample(&mut self, positions: &[Vec3]) {
         self.bending = self.ring.sum(positions).dot(self.normal) / (self.scale * self.ring.adjacent.len() as f64);
@@ -77,15 +97,20 @@ impl<'a> Control<'a> {
 
     fn advance(&self, positions: &mut [Vec3]) {
         let i = self.ring.at;
-        let change = STEP * self.flux / (self.area * self.ring.adjacent.len() as f64);
+        let change = STEP * self.flux / self.projected();
         let offset = (positions[i] - self.origin).dot(self.normal) + change;
+        positions[i] = self.displaced(offset);
+    }
+
+    /// Both stages measure cumulative travel from their own initial position.
+    fn displaced(&self, offset: f64) -> Vec3 {
         let distance = clamp_exact(
             offset,
             -self.radius,
             self.radius,
             "projection onto a closed travel interval",
         );
-        positions[i] = self.origin + self.normal * distance;
+        self.origin + self.normal * distance
     }
 }
 
@@ -145,10 +170,12 @@ impl Net {
     /// The contour is a closed quad net. All slices have the grid's node
     /// numbering, with `normals` available as scratch space. Only moving
     /// controls have rings. The stock mask marks clearance observations.
+    /// The positive pitch is that of the material field on either lattice.
     ///
     /// # Cost
     /// One grid index and space linear in the moving rings and net Edges.
-    /// Each pass traverses the rings and their links without allocations.
+    /// Each diffusion pass traverses the rings and their links without
+    /// allocations. The final fit visits one connected patch per free ring.
     pub(super) fn diffuse(
         &self,
         rings: &[Ring],
@@ -156,6 +183,7 @@ impl Net {
         normals: &mut [Vec3],
         ties: &[Tie],
         stock: &[bool],
+        pitch: f64,
     ) {
         normals.fill(Vec3::ZERO);
         for (corners, _) in &self.faces {
@@ -173,15 +201,7 @@ impl Net {
                 controls.push(control);
             }
         }
-        for tie in ties {
-            let travel = tie.travel(positions);
-            for i in tie.ends {
-                if let Some(k) = index[i] {
-                    let radius = &mut controls[k].radius;
-                    *radius = smaller_exact(*radius, travel, "intersection of travel intervals centred on zero");
-                }
-            }
-        }
+        Control::limit_travel(&mut controls, &index, positions, ties);
         let mut links = Vec::with_capacity(self.edges.len());
         for &[a, b] in self.edges.keys() {
             if stock[a] == stock[b]
@@ -202,6 +222,27 @@ impl Net {
                 control.advance(positions);
             }
         }
+        drop(links);
+
+        // Only free interior observations contribute to the limit fit.
+        for c in &controls {
+            index[c.ring.at] = None;
+        }
+        controls.retain(|c| !stock[c.ring.at]);
+        for (k, c) in controls.iter_mut().enumerate() {
+            let i = c.ring.at;
+            index[i] = Some(k);
+            c.origin = positions[i];
+            let span = smaller_exact(
+                pm_numerics::sqrt(c.scale),
+                pitch,
+                "intersection of cell and control travel bounds",
+            );
+            // Limit the fit to half a voxel and half the local RMS Edge length.
+            c.radius = 0.5 * span;
+        }
+        Control::limit_travel(&mut controls, &index, positions, ties);
+        self.fit_limits(&controls, &index, positions, normals, pitch);
     }
 }
 
@@ -243,10 +284,12 @@ mod tests {
         let mut stock = [false; 8];
         stock[0] = true;
         let mut normals = [Vec3::ZERO; 8];
-        net.diffuse(&rings, &mut points, &mut normals, &[], &stock);
+        // The free endpoint has a singular patch by itself. Neither
+        // the clearance nor the locked neighbours may pull it.
+        net.diffuse(&rings, &mut points, &mut normals, &[], &stock, 1.0);
         assert_eq!(points, original);
         stock[1] = true;
-        net.diffuse(&rings, &mut points, &mut normals, &[], &stock);
+        net.diffuse(&rings, &mut points, &mut normals, &[], &stock, 1.0);
         assert_ne!(points[0], original[0]);
         assert_ne!(points[1], original[1]);
         assert_eq!(&points[2..], &original[2..]);

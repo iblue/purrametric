@@ -110,7 +110,7 @@ Each fairing pass uses the same previous positions at every moving control. A fo
 
 #### Removing steps on free sheets
 
-The final pass smooths changes in signed curvature. A constant curvature estimate gives zero motion, including on a uniformly sampled cylinder. Every moving control travels along its initial normal, computed from the sum of the incident polygon area vectors. The estimate is the normal component of the offset to the mean of its neighbours, divided by the mean squared Edge length. All controls sample the same positions before any move.
+Surface diffusion smooths changes in signed curvature. A constant curvature estimate gives zero motion, including on a uniformly sampled cylinder. Every moving control travels along its initial normal, computed from the sum of the incident polygon area vectors. The estimate is the normal component of the offset to the mean of its neighbours, divided by the mean squared Edge length. All controls sample the same positions before any move.
 
 | Condition | Effect on diffusion |
 | --- | --- |
@@ -121,9 +121,26 @@ The final pass smooths changes in signed curvature. A constant curvature estimat
 
 The endpoints receive opposite contributions. Dividing each sum by the projected area at that control balances the area-weighted normal displacements before clipping. On a regular sheet a mode with normalized Laplacian eigenvalue λ retains a fraction 1 − λ²/8 per step. Over 96 steps a ripple with a period of six control Edges loses more than half its amplitude. A wave twice as long retains more than 90 percent.
 
-The total movement stays within one eighth of the shortest incident Edge. Across a one-interval tie each side can use at most half the clearance above half an interval. A tighter tie permits no further motion. Trimming and clipping can change volume. The limit conversion checks orientation before trimming, then the optimizer checks mass and equilibrium on the finished Body. Restoring a saved study checks the fit version. Explicit cage edits go straight to reconstruction and analysis.
+Diffusion limits cumulative travel to one eighth of the shortest incident Edge. Across a one-interval tie each side can use at most half the clearance above half an interval. A tighter tie permits no further motion.
 
-For N sample cells and B exposed sides, constructing the net needs O(N + B log B) time and O(N + B) storage. The diffusion stage reuses the position scratch buffer for normals. On a 64-bit target the stock flag and optional index take 17 bytes per lattice node in separate arrays. Two vectors reserve 96 bytes per moving control and 24 bytes per net Edge for the exchange links. Each smoothing pass takes O(B) time without further allocations. Each lattice can require one stock trim. Extraordinary Vertices can produce several limit patches per control polygon, so the finished Face count can exceed that of a swept profile.
+#### Fitting the limit sheet
+
+Shallow slopes can have many control intervals between steps. To estimate shape across several steps, evaluate the native smooth SubD limit stencil at each free control after diffusion. Each such sample centres a local fit. The unit normal and projected areas come from the same rings as diffusion. The physical scale comes from the requested voxel pitch p, shared by both lattices.
+
+| Condition | Effect on the fit |
+| --- | --- |
+| Protected, unresolved or stock clearance control | Hold this control and stop the neighbourhood walk here. Its position still enters adjacent SubD stencils. |
+| Sample at or beyond the support radius R, or normal turned by at least a right angle from the centre, within resolution | Stop this path. Only samples reachable through accepted neighbours participate. |
+| Singular fit, including a single isolated sample | Omit this patch. Samples with no contributing patches remain fixed. |
+| Resolved fit | Distribute its signed residuals to all its samples. Blend overlapping estimates before moving any control. |
+
+In coordinates (u,v,h) of the centre's tangent frame, scaled by R, fit h = a + bu + cv + du² + euv + fv² + gh². The final term allows a circular section to keep its curvature through a wide turn. The weight is the projected area of incident quads times (1 − r²/R²)⁴ times the squared cosine between normals, where r is the distance between limit points. On an infinite plane this radial kernel has variance R²/12 along each axis. A standard deviation of eight pitches covers half of a sixteen-column step. Penalize g² by half the total weight times (p/R)⁴ so the term remains determined even on a plane.
+
+Each patch contributes its fitted height minus the observed height, in physical units. Use the same spatial and angular weights in the blend with the area of the patch centre. Scale the contribution by 1/(1 + A⁴ + E⁴). A is the area of an eight-pitch square divided by the weighted area of the patch, counting four quads per regular node. E is the penalized mean squared height error in units of (p/2)². This gives little influence to a narrow strip or a region whose shape varies too much for one quadric. The denominator of the blend includes the full weights, so weak evidence leaves the samples closer to their initial positions.
+
+Two simultaneous corrections along the control normals bring the limit points toward the blended targets. Each corrects the residual left by the current cage. The total additional travel is bounded by half the pitch, half the local RMS Edge length and the remaining tie clearances recomputed after diffusion. The fit changes neither connectivity nor sharpness. Trimming and clipping can change volume. The limit conversion checks orientation before trimming, then the optimizer checks mass and equilibrium on the finished Body. Restoring a saved study checks the fit version. Explicit cage edits go straight to reconstruction and analysis.
+
+For N sample cells and B exposed sides, constructing the net needs O(N + B log B) time and O(N + B) storage. Diffusion reuses the position scratch buffer for normals. On a 64-bit target the stock flag and optional index take 17 bytes per lattice node in separate arrays. Diffusion reserves 96 bytes per moving control and 24 bytes per net Edge for the exchange links. Each pass takes O(B) time without further allocations. The links are released before fitting. The fit reserves a 104-byte sample, an eight-byte visit marker and space for one 80-byte queue entry per free control. For S total visits to samples across all supports the cost is O(B + S), including a fixed seven-variable system per patch. S can be quadratic in B if the entire net fits inside one support. Each lattice can require one stock trim. Extraordinary Vertices can produce several limit patches per control polygon, so the finished Face count can exceed that of a swept profile.
 
 ### Constrained profiles and thickness
 

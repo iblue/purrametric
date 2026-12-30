@@ -243,7 +243,7 @@ impl Net {
             }
         }
         if let Fit::Contour { stock, .. } = fit {
-            self.diffuse(&rings, &mut positions, &mut next, &ties, stock);
+            self.diffuse(&rings, &mut positions, &mut next, &ties, stock, grid.pitch);
         } else {
             for ring in rings {
                 positions[ring.at] = grid.confine(positions[ring.at], ring.cap);
