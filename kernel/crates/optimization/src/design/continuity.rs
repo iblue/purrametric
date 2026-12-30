@@ -3,7 +3,7 @@
 //! its cost in material, and its sensitivity is returned to all contributors.
 
 use super::{Design, INTERFACE, Rules, SIDES, Structure};
-use pm_numerics::total_order_key;
+use pm_numerics::{DisjointSets, total_order_key};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
 /// The components on either side of an interruption in the density field.
@@ -42,14 +42,14 @@ impl Gap {
     /// The volume deficit of a site is independent of the incoming side,
     /// so the first settled neighbour gives its cheapest predecessor.
     /// Equal costs prefer fewer sites and then the grid index.
-    pub(super) fn link(
+    pub(crate) fn link(
         &self,
         rules: &Rules,
         initial: &Design,
         system: &Structure,
         samples: &[f64],
         prior: &[f64],
-        mut join: impl FnMut(usize, usize),
+        bridges: &mut DisjointSets,
     ) {
         let mut prescribed = vec![false; samples.len()];
         for g in rules.groups.iter().filter(|g| !g.free) {
@@ -77,7 +77,7 @@ impl Gap {
             front.clear();
             for &i in &component {
                 if terminal.is_none() {
-                    join(seed, i);
+                    bridges.union(seed, i);
                 }
                 cost[i] = 0.0;
                 parent[i] = i;
@@ -111,7 +111,7 @@ impl Gap {
                 }
             };
             while parent[end] != end {
-                join(terminal.unwrap_or(seed), end);
+                bridges.union(terminal.unwrap_or(seed), end);
                 end = parent[end];
             }
             for i in marked.drain(..) {
@@ -147,8 +147,10 @@ mod tests {
             })
             .collect();
         let gap = rules.gap(field.iter().copied().map(solid).collect()).unwrap();
+        let mut bridges = DisjointSets::new(field.len());
+        gap.link(&rules, &initial, &system, &field, &[], &mut bridges);
         rules
-            .project_field(&system, &initial, &mut field, None, Some((&gap, &[])))
+            .project_field(&system, &initial, &mut field, Some(&mut bridges))
             .unwrap();
         assert!(rules.gap(field.iter().copied().map(solid).collect()).is_none());
         for (i, &v) in field.iter().enumerate() {
@@ -190,8 +192,10 @@ mod tests {
             let classify = |values: &[f64]| rules.gap(values.iter().copied().map(solid).collect());
             let gap = classify(&field).unwrap();
             assert!(gap.detached[island] && !gap.detached[bridge]);
+            let mut bridges = DisjointSets::new(field.len());
+            gap.link(&rules, &initial, &system, &field, &[], &mut bridges);
             let pooled = rules
-                .project_field(&system, &initial, &mut field, None, Some((&gap, &[])))
+                .project_field(&system, &initial, &mut field, Some(&mut bridges))
                 .unwrap();
             assert_eq!(field[bridge], field[island]);
             assert!((field[bridge] + field[island] - weak - strong).abs() < 1e-12);

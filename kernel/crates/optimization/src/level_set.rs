@@ -3,7 +3,7 @@
 //! provide the measure, including the entire depth of a swept section.
 
 mod relax;
-pub(crate) use relax::{Phase, SWEEP};
+pub(crate) use relax::{Layout, Phase, SWEEP};
 
 use std::array;
 

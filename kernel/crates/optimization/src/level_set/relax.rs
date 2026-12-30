@@ -76,6 +76,10 @@ impl Motion {
 pub(crate) struct Layout {
     /// The previous work was measured on a different displacement space.
     pub(crate) refined: bool,
+    /// At least one initially available group has crossed into void.
+    pub(crate) opened: bool,
+    /// Connectivity imposed at least one additional equality.
+    pub(crate) bridged: bool,
     pub(crate) level: Vec<f64>,
     pub(crate) samples: Vec<f64>,
     slope: Vec<f64>,
@@ -231,21 +235,25 @@ impl Phase {
     ) -> Result<Layout, Failure> {
         let (previous, prior) = history;
         let mut samples = vec![0.0; initial.material.len()];
-        self.level(space).add(&self.coefficients, &mut samples);
-        rules.share(system, &mut samples);
-        let mut pools = rules.project_field(system, initial, &mut samples, None, None);
-        self.balance(rules, initial, &mut samples, pools.as_ref());
+        let mut bridges = None;
         let mut refined = false;
-        // Sharpening is monotone and preserves the centre of the transition.
-        // Each interruption merges at least one pair of distinct blocks.
-        // A new volume balance can change the contour, so test it again.
-        loop {
+        // A bridge is an equality for this equilibrium. Support constraints
+        // are inequalities and can become slack when the bridge is present.
+        // Each gap joins at least two previously distinct bridge components.
+        let (opened, pools) = loop {
+            samples.fill(0.0);
+            self.level(space).add(&self.coefficients, &mut samples);
+            rules.share(system, &mut samples);
+            let pools = rules.project_field(system, initial, &mut samples, bridges.as_mut());
+            self.balance(rules, initial, &mut samples, pools.as_ref());
+            let mut opened = false;
             let mut solid = vec![false; samples.len()];
             for group in &rules.groups {
                 if !initial.enabled(group) {
                     continue;
                 }
                 let inside = !group.free || crate::design::solid(self.project(samples[group.cells[0]]).0);
+                opened |= !inside;
                 if inside {
                     for &i in &group.cells {
                         solid[i] = true;
@@ -253,12 +261,12 @@ impl Phase {
                 }
             }
             let Some(gap) = rules.gap(solid) else {
-                break;
+                break (opened, pools);
             };
             refined |= crate::structure::Analysis::resolve(analysis, system, &initial.material, &gap.detached);
-            pools = rules.project_field(system, initial, &mut samples, pools, Some((&gap, prior)));
-            self.balance(rules, initial, &mut samples, pools.as_ref());
-        }
+            let links = bridges.get_or_insert_with(|| pm_numerics::DisjointSets::new(samples.len()));
+            gap.link(rules, initial, system, &samples, prior, links);
+        };
         let level = samples.clone();
         let mut slope = vec![0.0; samples.len()];
         let mut mass = 0.0;
@@ -285,6 +293,8 @@ impl Phase {
         let (response, motion) = system.relaxed(&initial.material, &scale, analysis.as_deref(), previous)?;
         Ok(Layout {
             refined,
+            opened,
+            bridged: bridges.is_some(),
             level,
             samples,
             slope,
@@ -333,11 +343,19 @@ impl Phase {
         }
         let level = self.level(space);
         let sums = level.integrate(system, |i| free[i].then_some((derivative[i], layout.slope[i])));
+        // A cut spends the allowance only on removal. The next equilibrium
+        // supplies the gradient for redistribution at the new mass. A build
+        // constraint couples growth and removal across supported layers.
+        let cut = rules.separate_cuts
+            && match compare_with_tolerance(target, self.allowance, MEASURE_ACCURACY * self.allowance) {
+                Comparison::Less => true,
+                Comparison::Within | Comparison::Greater => false,
+            };
         // In a section a single coefficient moves the whole column. Hold
         // its radius fixed for the multiplier solve so the damped move
         // lies in the tangent plane of the requested volume. A volume
         // lattice damps reversals immediately after the multiplier solve.
-        let section = level.axes[2].knots.is_none();
+        let section = !cut && level.axes[2].knots.is_none();
         let weight = |i: usize, volume: f64| {
             if section {
                 volume * self.motion(i).radius
@@ -365,7 +383,11 @@ impl Phase {
             .enumerate()
             .map(|(i, (&x, (d, v)))| Update {
                 lower: larger_exact(x - limit, 0.0, "lower step bound"),
-                upper: smaller_exact(x + limit, 1.0, "upper step bound"),
+                upper: if cut {
+                    x
+                } else {
+                    smaller_exact(x + limit, 1.0, "upper step bound")
+                },
                 rate: if positive(v) && positive(d) {
                     larger_exact(x, SEED, "initial growth from an empty control") * sqrt(d / v)
                 } else {
@@ -383,8 +405,13 @@ impl Phase {
             .zip(&self.coefficients)
             .enumerate()
             .map(|(i, (c, &x))| {
-                let delta = c.at(step) - x;
+                let proposed = c.at(step);
                 let motion = self.motion(i);
+                // Only comparable redistribution steps can reverse direction.
+                if cut {
+                    return (proposed, motion);
+                }
+                let delta = proposed - x;
                 let next = motion.next(delta);
                 let radius = if section { motion.radius } else { next.radius };
                 (x + delta * 0.5 * radius, next)
@@ -403,14 +430,18 @@ impl Phase {
         self.moves.get(i).copied().unwrap_or(Motion::FIRST)
     }
 
-    /// Transfer the current field to the nested control lattice once
-    /// the material allowance has reached its final value.
+    /// Whether the nested control lattice has been introduced.
+    pub(crate) fn fine(&self) -> bool {
+        self.fine
+    }
+
+    /// Insert knots without moving the contour. The new controls have
+    /// different supports and start without a direction history.
     pub(crate) fn refine(&mut self, space: &Space) {
-        if !self.fine {
-            self.coefficients = space.refine(std::mem::take(&mut self.coefficients));
-            self.moves.clear();
-            self.fine = true;
-        }
+        assert!(!self.fine, "the design space admits one bisection");
+        self.coefficients = space.refine(std::mem::take(&mut self.coefficients));
+        self.moves.clear();
+        self.fine = true;
     }
 
     /// Finds the largest admissible update. The two endpoints also handle
@@ -436,5 +467,56 @@ impl Phase {
             }
         }
         2.0 / (lo + hi)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Action, domain::Domain};
+    use pm_numerics::Vec3;
+
+    #[test]
+    fn a_cut_keeps_the_redistribution_history_and_bisection_preserves_the_field() {
+        let (world, mut study) = crate::tests::bar();
+        study.loads[0].1 = Action::Force(-Vec3::Z);
+        let mut domain = Domain::new(&world, &study).unwrap();
+        let space = Space::new(&domain.grid);
+        let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+        let (rules, design) = Rules::new(&mut domain, &system).unwrap();
+        let mut phase = Phase::full(&space, design.mass);
+        let prior = Motion {
+            direction: Comparison::Greater,
+            radius: 0.25,
+        };
+        phase.moves = vec![prior; phase.coefficients.len()];
+        let layout = phase
+            .solve(&space, &system, &rules, &design, &mut None, (&[], &[]))
+            .unwrap();
+        let target = design.mass * 0.95;
+        let mut cut = phase.advance(&space, &system, &rules, &design, &layout, target);
+        for (i, &x) in cut.coefficients.iter().enumerate() {
+            assert!(x <= phase.coefficients[i]);
+            assert_eq!(cut.motion(i).direction, prior.direction);
+            assert_eq!(cut.motion(i).radius, prior.radius);
+        }
+        let mut before = vec![0.0; domain.grid.count()];
+        space.coarse.add(&cut.coefficients, &mut before);
+        let mass: f64 = rules
+            .groups
+            .iter()
+            .map(|g| {
+                let density = if g.free { before[g.cells[0]] } else { 1.0 };
+                g.mass * density
+            })
+            .sum();
+        assert!((mass - target).abs() <= MEASURE_ACCURACY * design.mass);
+        cut.refine(&space);
+        let mut after = vec![0.0; domain.grid.count()];
+        space.fine.add(&cut.coefficients, &mut after);
+        assert!(cut.moves.is_empty());
+        for (a, b) in before.into_iter().zip(after) {
+            assert!((a - b).abs() <= MEASURE_ACCURACY);
+        }
     }
 }

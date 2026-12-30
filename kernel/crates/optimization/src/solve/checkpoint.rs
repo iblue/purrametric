@@ -14,7 +14,7 @@ use pm_topology::World;
 
 /// The version of the discrete problem, evolution, surface and checkpoint encoding.
 /// A different version is a cache miss, independent of the version of the containing part.
-const VERSION: u8 = 7;
+const VERSION: u8 = 8;
 /// The fit occupies the high bits of the problem tag. Zero denotes the
 /// constrained construction. The low bit records a verification grid.
 const CONTOUR_VERSION: u8 = 4;

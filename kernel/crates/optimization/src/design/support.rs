@@ -113,10 +113,9 @@ impl Rules {
         system: &Structure,
         initial: &Design,
         samples: &mut [f64],
-        prior: Option<Pools>,
-        gap: Option<(&super::continuity::Gap, &[f64])>,
+        bridges: Option<&mut DisjointSets>,
     ) -> Option<Pools> {
-        if self.support.is_empty() && gap.is_none() {
+        if self.support.is_empty() && bridges.is_none() {
             return None;
         }
         let n = samples.len();
@@ -138,17 +137,13 @@ impl Rules {
                 fixed: !g.free,
             };
         }
-        if let Some(prior) = prior {
-            for (i, &j) in prior.roots.iter().enumerate() {
+        if let Some(bridges) = bridges {
+            for i in 0..n {
+                let j = bridges.find(i);
                 if i != j {
                     Self::pool(&mut sets, &mut blocks, i, j);
                 }
             }
-        }
-        if let Some((gap, prior)) = gap {
-            gap.link(self, initial, system, samples, prior, |i, j| {
-                Self::pool(&mut sets, &mut blocks, i, j)
-            });
         }
         loop {
             let mut changed = false;
@@ -239,7 +234,7 @@ impl Pools {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Shape, domain::Domain, tests::bar};
+    use crate::{Shape, design::solid, domain::Domain, tests::bar};
     use pm_numerics::Vec3;
 
     #[test]
@@ -269,11 +264,46 @@ mod tests {
         let mut density = vec![0.0; initial.material.len()];
         density[b] = 0.5;
         density[diagonal] = 1.0;
-        rules
-            .project_field(&system, &initial, &mut density, None, None)
-            .unwrap();
+        rules.project_field(&system, &initial, &mut density, None).unwrap();
         assert_eq!(density[diagonal], density[b]);
         assert!((density[b] - 0.75).abs() < 1e-10);
         assert_eq!(density[a], 0.0);
+    }
+
+    #[test]
+    fn a_solid_bridge_releases_the_layer_it_already_supports() {
+        let (world, mut study) = bar();
+        study.shapes = vec![Shape::Print(Vec3::Z, 0.0)];
+        let mut domain = Domain::new(&world, &study).unwrap();
+        let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+        // Two vertical columns of prescribed material with a gap one cell wide.
+        domain.required.fill(false);
+        for z in 0..domain.grid.n[2] {
+            for x in [0, 2] {
+                domain.required[domain.grid.index([x, 0, z])] = true;
+            }
+        }
+        let (rules, initial) = Rules::new(&mut domain, &system).unwrap();
+        let bed = domain.grid.index([1, 0, 0]);
+        let upper = domain.grid.index([1, 0, 1]);
+        let mut samples = vec![0.0; domain.grid.count()];
+        samples[bed] = 0.1;
+        samples[upper] = 0.6;
+        let mut field = samples.clone();
+        rules.project_field(&system, &initial, &mut field, None).unwrap();
+        assert_eq!(field[bed], field[upper]);
+        let gap = rules.gap(field.iter().copied().map(solid).collect()).unwrap();
+        let mut bridges = DisjointSets::new(field.len());
+        gap.link(&rules, &initial, &system, &field, &[], &mut bridges);
+        let pools = rules
+            .project_field(&system, &initial, &mut samples, Some(&mut bridges))
+            .unwrap();
+        assert_eq!(samples[bed], 1.0);
+        assert_eq!(samples[upper], 0.6);
+        assert!(rules.gap(samples.iter().copied().map(solid).collect()).is_none());
+        let mut derivative = vec![1.0; samples.len()];
+        pools.share(&system, &mut derivative);
+        assert_eq!(derivative[bed], 0.0);
+        assert_eq!(derivative[upper], 1.0);
     }
 }

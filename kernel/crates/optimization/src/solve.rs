@@ -22,19 +22,20 @@ use pm_topology::{BodyId, World};
 use crate::design::{Design, Rules};
 use crate::domain::Domain;
 use crate::field::Fields;
-use crate::level_set::Phase;
+use crate::level_set::{Layout, Phase};
 use crate::structure::{Analysis, Response, Structure};
 use crate::{Failure, Limit, Study, positive};
 
-/// Four moves between sharpening levels, enough to exchange up to
-/// four fifths of the initial transition width.
+/// Four consecutive small changes certify the final field. Fixed-length
+/// intermediate projection levels also use this interval.
 const INTERVAL: usize = 4;
 /// Four doublings give a final odds ratio exponent of sixteen.
 const SHARPEN: usize = 4;
-/// At the final projection level, compare a full interval of consecutive
-/// design changes. The first equilibrium at that level supplies the reference.
-const FINAL_LEVEL: usize = INTERVAL * SHARPEN;
-const RELAXATIONS: usize = FINAL_LEVEL + INTERVAL;
+/// Forecast one interval per sharpening level and one for final convergence.
+const RELAXATIONS: usize = INTERVAL * (SHARPEN + 1);
+/// Reassess displacement residuals through the first half of sharpening,
+/// while a single move can still span a substantial part of the transition.
+const ADAPT_LEVELS: usize = SHARPEN / 2;
 /// Additional work for moving boundaries. Two full coefficient traversals
 /// at the final move limit bound work even under a persistent oscillation.
 const POLISH: usize = 2 * (1 << SHARPEN) * crate::level_set::SWEEP;
@@ -237,7 +238,12 @@ struct Search {
     phase: Phase,
     analysis: Option<Arc<Analysis>>,
     motion: Arc<[f64]>,
+    /// Moves at the final allowance and at the current projection, respectively.
     step: usize,
+    level_steps: usize,
+    /// Select the next projection by measured change after independent
+    /// cuts or once a bridge has altered the print support constraints.
+    adaptive: bool,
     budget: Budget,
     /// Densities used in the previous solve.
     prior: Arc<[f64]>,
@@ -246,8 +252,90 @@ struct Search {
 }
 
 impl Search {
-    /// Measure transferred mass on a plateau. The difference between
-    /// consecutive fields counts both the outgoing and incoming material.
+    /// Forecast the remaining plateaus independently. Delays on one
+    /// level do not spend the forecast for any subsequent level.
+    fn estimate(&self) -> usize {
+        let levels = SHARPEN - self.phase.sharpness;
+        let remaining = if levels == 0 {
+            INTERVAL - self.settled
+        } else {
+            INTERVAL.saturating_sub(self.level_steps) + INTERVAL * levels
+        };
+        self.budget.estimate() + remaining
+    }
+
+    /// The first solve at each projection supplies a new reference.
+    /// A growing displacement basis invalidates the work comparison.
+    fn can_sharpen(&self, change: Option<Change>) -> bool {
+        if self.phase.sharpness == SHARPEN {
+            return false;
+        }
+        if !self.adaptive {
+            return self.level_steps == INTERVAL;
+        }
+        self.level_steps >= 2 && change.is_some_and(|c| !c.refined && c.ready())
+    }
+
+    /// Advance the design from this equilibrium. Knot insertion preserves
+    /// the material field. Residual adaptation restarts the displacement solve.
+    fn update(
+        &mut self,
+        problem: &Problem,
+        initial: &Design,
+        layout: &mut Layout,
+        change: Option<Change>,
+        response_limited: bool,
+    ) -> Result<(), Failure> {
+        if self.step >= RELAXATIONS + POLISH {
+            return Err(Failure::Convergence);
+        }
+        let reducing = self.budget.active();
+        if reducing {
+            if response_limited {
+                self.budget.hold();
+            } else {
+                self.budget.advance(change)?;
+            }
+        } else {
+            self.step += 1;
+            self.level_steps += 1;
+        }
+        let final_drop = reducing && !self.budget.active();
+        let refine = !self.phase.fine()
+            && (final_drop || (layout.opened && problem.rules.separate_cuts && self.budget.within_sweep()));
+        self.adaptive |= layout.bridged && problem.domain.grid.support.is_some();
+        let sharpen = self.can_sharpen(change);
+        let adapt = final_drop || refine || (sharpen && self.phase.sharpness < ADAPT_LEVELS);
+        if adapt && let Some(coarse) = &self.analysis {
+            self.analysis = coarse
+                .refined(&problem.system, &initial.material, &layout.scale, &layout.response)
+                .map(Arc::new);
+        }
+        problem.weigh(&mut layout.response);
+        self.phase = self.phase.advance(
+            &problem.space,
+            &problem.system,
+            &problem.rules,
+            initial,
+            layout,
+            self.budget.mass,
+        );
+        if refine {
+            self.phase.refine(&problem.space);
+        }
+        if sharpen {
+            self.phase.sharpness += 1;
+            self.level_steps = 0;
+        }
+        self.motion = if adapt {
+            Arc::from([])
+        } else {
+            std::mem::take(&mut layout.motion).into()
+        };
+        Ok(())
+    }
+
+    /// Compare the latest two equilibria when a reference is available.
     fn change(
         &self,
         rules: &Rules,
@@ -260,20 +348,28 @@ impl Search {
             return None;
         }
         let last = last?;
-        let moved: f64 = rules
+        Some(Change {
+            refined,
+            work: (current.compliance - last.compliance) / last.compliance,
+            transfer: rules.transfer(&self.prior, samples, current.mass),
+        })
+    }
+}
+
+impl Rules {
+    /// Half the integrated absolute difference counts a transfer once
+    /// at constant mass. A net cut is included between different allowances.
+    fn transfer(&self, prior: &[f64], samples: &[f64], mass: f64) -> f64 {
+        let moved: f64 = self
             .groups
             .iter()
             .filter(|g| g.free)
             .map(|g| {
                 let i = g.cells[0];
-                g.mass * (samples[i] - self.prior[i]).abs()
+                g.mass * (samples[i] - prior[i]).abs()
             })
             .sum();
-        Some(Change {
-            refined,
-            work: (current.compliance - last.compliance) / last.compliance,
-            transfer: moved / (2.0 * current.mass),
-        })
+        moved / (2.0 * mass)
     }
 }
 
@@ -432,6 +528,8 @@ impl Study {
             phase: Phase::full(&space, start),
             analysis: Analysis::new(&system, &design.material, &domain.required).map(Arc::new),
             step: 0,
+            level_steps: 0,
+            adaptive: rules.separate_cuts,
             budget: Budget::new(start, goal),
             prior: Arc::from([]),
             settled: 0,
@@ -539,7 +637,7 @@ impl Job {
             self.history.last(),
             layout.refined,
         );
-        if search.step > FINAL_LEVEL {
+        if search.phase.sharpness == SHARPEN && search.level_steps > 0 {
             search.settled = if change.is_some_and(Change::settled) {
                 search.settled + 1
             } else {
@@ -559,7 +657,7 @@ impl Job {
         // Once the projection is fully sharp, a violated response calls for
         // a different mass. Bracket on reconstructed Bodies before further
         // removal. The penalized equilibrium cannot certify a feasible mass.
-        let bracket = response_limited && search.step >= FINAL_LEVEL;
+        let bracket = response_limited && search.phase.sharpness == SHARPEN;
         if search.settled >= INTERVAL || saturated || bracket {
             self.total = progress.iteration + 1 + FORECAST;
             progress.total = self.total + 1;
@@ -575,45 +673,11 @@ impl Job {
             self.design = Arc::new(problem.extract(&self.design, &layout.level, mass));
             self.latest = Some(Preview::Solid(self.design.clone()));
         } else {
-            if search.step >= RELAXATIONS + POLISH {
-                return Err(Failure::Convergence);
-            }
-            let reducing = search.budget.active();
-            if reducing {
-                if response_limited {
-                    search.budget.hold();
-                } else {
-                    search.budget.advance(change)?;
-                }
-            } else {
-                search.step += 1;
-            }
-            self.total =
-                progress.iteration + search.budget.estimate() + RELAXATIONS.saturating_sub(search.step) + 1 + FORECAST;
+            search.update(problem, &self.design, &mut layout, change, response_limited)?;
+            self.total = progress.iteration + search.estimate() + 1 + FORECAST;
             progress.total = self.total + 1;
-            let refine = reducing && !search.budget.active();
-            let adapt = refine || search.step == INTERVAL || search.step == 2 * INTERVAL;
-            if adapt && let Some(coarse) = &search.analysis {
-                search.analysis = coarse
-                    .refined(&problem.system, &self.design.material, &layout.scale, &layout.response)
-                    .map(Arc::new);
-            }
-            problem.weigh(&mut layout.response);
-            search.phase = search.phase.advance(
-                &problem.space,
-                &problem.system,
-                &problem.rules,
-                &self.design,
-                &layout,
-                search.budget.mass,
-            );
-            if refine {
-                search.phase.refine(&problem.space);
-            }
             let samples: Arc<[f64]> = layout.samples.into();
             search.prior = samples.clone();
-            search.motion = if adapt { Arc::from([]) } else { layout.motion.into() };
-            search.phase.sharpness = (search.step / INTERVAL).min(SHARPEN);
             self.latest = Some(if self.history.is_empty() {
                 Preview::Solid(self.design.clone())
             } else {
@@ -1121,13 +1185,58 @@ mod tests {
     use super::*;
     use crate::{Limit, design::solid};
     #[test]
+    fn each_sharper_projection_needs_a_comparable_pair_of_equilibria() {
+        let (world, mut study) = crate::tests::bar();
+        study.limits = vec![Limit::MassFraction(0.6)];
+        let job = study.start(&world).unwrap();
+        let mut search = job.search.unwrap();
+        let quiet = Change {
+            transfer: 0.0,
+            work: 0.0,
+            refined: false,
+        };
+        search.level_steps = 1;
+        assert!(!search.can_sharpen(Some(quiet)));
+        search.level_steps = 2;
+        assert!(search.can_sharpen(Some(quiet)));
+        search.level_steps = INTERVAL + 1;
+        for change in [
+            Change { transfer: 0.1, ..quiet },
+            Change { work: -0.1, ..quiet },
+            Change { refined: true, ..quiet },
+        ] {
+            assert!(!search.can_sharpen(Some(change)));
+        }
+        search.phase.sharpness = SHARPEN;
+        assert!(!search.can_sharpen(Some(quiet)));
+    }
+
+    #[test]
+    fn prescribed_material_or_support_can_require_coupled_updates() {
+        let (world, mut study) = crate::tests::bar();
+        study.limits = vec![Limit::MassFraction(0.9)];
+        let separate = |study: &Study| study.start(&world).unwrap().problem.rules.separate_cuts;
+        assert!(separate(&study));
+        study.retain = vec![crate::Region::Faces(study.fixed.clone(), 7.0)];
+        assert!(!separate(&study));
+        study.retain.clear();
+        study.shapes = vec![crate::Shape::Print(pm_numerics::Vec3::Z, 0.0)];
+        assert!(!separate(&study));
+    }
+
+    #[test]
     fn small_mass_steps_and_connected_material_throughout_the_beam_search() {
         let (world, mut study) = crate::tests::beam::beam(40.0, 30.0);
         study.limits = vec![Limit::MassFraction(0.20)];
         let mut job = study.start(&world).unwrap();
         let mut previous = job.design.mass;
         let mut held = true;
-        while job.search.is_some() {
+        let mut refined_before_target = false;
+        let mut transfer = 0.0;
+        while let Some(search) = &job.search {
+            refined_before_target |= search.phase.fine() && search.budget.active();
+            let at_target = search.step > 0;
+            let prior = search.prior.clone();
             let progress = job.advance().unwrap();
             let tolerance = previous * MEASURE_ACCURACY * 2.0;
             if progress.mass < previous - tolerance {
@@ -1138,6 +1247,9 @@ mod tests {
             }
             previous = progress.mass;
             if let Some(Preview::Field(samples, _)) = job.latest.as_ref() {
+                if at_target {
+                    transfer += job.problem.rules.transfer(&prior, samples, progress.mass);
+                }
                 let mask = samples.iter().copied().map(solid).collect();
                 assert!(
                     job.problem.rules.gap(mask).is_none(),
@@ -1146,6 +1258,10 @@ mod tests {
                 );
             }
         }
+        assert!(refined_before_target);
+        // Sharpening this web should move less than half the final mass
+        // in total, including the transfers at changes of exponent.
+        assert!(transfer < 0.5, "transferred {transfer} of the beam mass");
         let answer = job.finish().unwrap();
         assert!(answer.report.mass <= answer.report.best.original_mass * 0.20);
     }

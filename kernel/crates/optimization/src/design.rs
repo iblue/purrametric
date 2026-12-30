@@ -82,6 +82,9 @@ pub(crate) struct Design {
 #[derive(Clone, Debug)]
 pub(crate) struct Rules {
     pub(crate) groups: Vec<Group>,
+    /// Free spline support outweighs prescribed and missing support,
+    /// with no layer inequalities coupling removal and growth.
+    pub(crate) separate_cuts: bool,
     support: Vec<Vec<usize>>,
     /// Reverse links for both build support and in-plane paths.
     dependents: Vec<Vec<usize>>,
@@ -111,6 +114,7 @@ impl Rules {
         }
         let mut rules = Self {
             groups: Vec::new(),
+            separate_cuts: false,
             support,
             dependents: above,
             routes: Vec::new(),
@@ -160,6 +164,22 @@ impl Rules {
         rules.prepare(grid, &mut design)?;
         if !grid.extrude {
             rules.connect_layers(&domain.required, &design);
+        }
+        // The integral of the partition of unity over all cells is
+        // the lattice volume. Only free groups contribute to the volume
+        // derivative of the initial design.
+        if rules.support.is_empty() {
+            let free: f64 = rules
+                .groups
+                .iter()
+                .filter(|g| g.free && design.enabled(g))
+                .map(|g| g.mass)
+                .sum();
+            let total = (0..grid.count()).map(|i| structure.volume(i)).sum::<f64>() * domain.kg_per_volume;
+            rules.separate_cuts = match compare_with_tolerance(free, total - free, MEASURE_ACCURACY * total) {
+                Comparison::Greater => true,
+                Comparison::Less | Comparison::Within => false,
+            };
         }
         Ok((rules, design))
     }

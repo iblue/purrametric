@@ -35,7 +35,7 @@ impl Change {
     /// During continuation allow larger changes than at the final level.
     /// Both must be smaller than the geometric mean of the final work
     /// accuracy and an order-one change.
-    fn ready(self) -> bool {
+    pub(super) fn ready(self) -> bool {
         let accuracy = sqrt(sqrt(EQUILIBRIUM_RESIDUAL));
         Self::small(self.work, accuracy) && Self::small(self.transfer, accuracy)
     }
@@ -86,6 +86,18 @@ impl Budget {
         self.target = self.mass;
     }
 
+    /// At the start of a new plateau, compare the remaining reduction
+    /// with one control sweep of drops at the present absolute rate.
+    pub(super) fn within_sweep(&self) -> bool {
+        let span = self.rate * SWEEP as f64 * self.mass;
+        self.count != 0
+            && self.held == 0
+            && match classify(self.mass - self.target - span, MEASURE_ACCURACY * self.mass) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+    }
+
     /// Forecast two solves per remaining mass level at the current rate.
     pub(super) fn estimate(&self) -> usize {
         if !self.active() {
@@ -132,6 +144,38 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refinement_waits_for_a_new_plateau_within_a_sweep_at_the_measured_rate() {
+        let mut budget = Budget::new(1.0, 0.81);
+        let quiet = Some(Change {
+            transfer: 0.0,
+            work: 0.0,
+            refined: false,
+        });
+        assert!(!budget.within_sweep());
+        budget.advance(None).unwrap();
+        assert!(!budget.within_sweep());
+        budget.advance(quiet).unwrap();
+        assert!(!budget.within_sweep());
+        budget.advance(quiet).unwrap();
+        assert!(budget.within_sweep());
+        budget.advance(quiet).unwrap();
+        assert!(!budget.within_sweep());
+        // Several large exchanges slow the next decrease enough to
+        // put the target beyond a sweep despite reducing the mass.
+        for _ in 0..SWEEP {
+            budget
+                .advance(Some(Change {
+                    work: 0.0,
+                    transfer: 0.1,
+                    refined: false,
+                }))
+                .unwrap();
+        }
+        budget.advance(quiet).unwrap();
+        assert!(!budget.within_sweep());
+    }
+
     #[test]
     fn one_load_path_can_delay_the_next_decrease_even_at_constant_mass_and_work() {
         let mut b = Budget::new(1.0, 0.12);
