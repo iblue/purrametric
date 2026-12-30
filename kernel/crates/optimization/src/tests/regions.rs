@@ -49,14 +49,7 @@ fn stepped_beam(extrude: bool) -> (World, Study) {
     let study = Study {
         source: body,
         resolution: Resolution::Automatic(if extrude { 2 } else { 3 }),
-        material: Material {
-            density: 2700.,
-            strength: 300.,
-            elasticity: Elasticity::Isotropic {
-                young: 70000.,
-                poisson: 0.33,
-            },
-        },
+        material: aluminium(),
         retain: vec![Region::Faces(faces, if extrude { 10. } else { 4. })],
         exclude: vec![],
         shapes: if extrude { vec![Shape::Extrude(Vec3::X)] } else { vec![] },
@@ -342,14 +335,7 @@ fn mount_with_clearance(level: u32, fraction: f64, holes: [f64; 2]) -> (World, S
         )
     });
     study.source = body;
-    study.material = Material {
-        density: 2700.,
-        strength: 300.,
-        elasticity: Elasticity::Isotropic {
-            young: 70000.,
-            poisson: 0.33,
-        },
-    };
+    study.material = aluminium();
     study.resolution = Resolution::Automatic(level);
     study.fixed = fixed.to_vec();
     study.retain = vec![Region::Faces(loaded.to_vec(), 4.), Region::Faces(fixed.to_vec(), 5.)];
@@ -550,14 +536,7 @@ fn a_manual_pitch_resolves_a_shallow_seat_and_an_opposite_loaded_pin() {
     study.loads = vec![(vec![loaded], Action::Force(-Vec3::Z * 100.))];
     study.retain = vec![Region::Faces(vec![floor, rim, loaded, tip], 1.)];
     study.limits = vec![Limit::MassFraction(0.1)];
-    study.material = Material {
-        density: 2700.,
-        strength: 300.,
-        elasticity: Elasticity::Isotropic {
-            young: 70000.,
-            poisson: 0.33,
-        },
-    };
+    study.material = aluminium();
     let mut job = study.start(&world).unwrap();
     let first = job.advance().unwrap();
     assert!(first.compliance > 0.0);
@@ -571,4 +550,84 @@ fn a_manual_pitch_resolves_a_shallow_seat_and_an_opposite_loaded_pin() {
     assert!(result.best.stress < 13.0, "{:?}", result.best);
     assert!(result.best.displacement < 0.04);
     assert!(result.best.compliance < 3.5);
+}
+
+/// A pair of fixed through holes and a loaded seat at the end of a transverse arm.
+fn crossing_mount() -> (World, Study) {
+    let (mut world, mut study) = bar();
+    let (back, front, tip) = (-73.22416974169744, -58.92527675276753, 128.34409594095942);
+    let (bottom, bottom_arm, top_arm, top) = (
+        -96.03320892446595,
+        -75.9686332787095,
+        51.5682670902942,
+        72.78597926741597,
+    );
+    let profile = [
+        (back, bottom),
+        (front, bottom),
+        (front, bottom_arm),
+        (tip, bottom_arm),
+        (tip, top_arm),
+        (front, top_arm),
+        (front, top),
+        (back, top),
+    ];
+    let corners: Vec<_> = profile.iter().map(|&(y, z)| Vec3::new(-20., y, z)).collect();
+    let frame = Frame::new(corners[0], Vec3::X, Vec3::Y).unwrap();
+    let blank = polygon(&mut world, corners, frame, 40.);
+    let rt = 6.156825227340022;
+    let rb = 6.430795124930261;
+    let r = 13.068697806717248;
+    let hole = 7.354855744751049;
+    let origin = Vec3::new(0., 107.88975785011395, top_arm);
+    let tools = [(62.079044715551895, rt), (-86.26069643527954, rb)]
+        .map(|(z, r)| bore(&mut world, Vec3::new(0., front + 1., z), Vec3::Y, -Vec3::X, r, -20.));
+    let body = world.boolean(blank, &tools, BoolOp::Subtract).unwrap().bodies[0];
+    let tool = bore(&mut world, origin, Vec3::Z, Vec3::X, r, -10.);
+    let body = world.boolean(body, &[tool], BoolOp::Subtract).unwrap().bodies[0];
+    let tool = bore(&mut world, origin, Vec3::Z, Vec3::X, hole, -150.);
+    let body = world.boolean(body, &[tool], BoolOp::Subtract).unwrap().bodies[0];
+    let topwall = with_area(&world, body, 40. * (top - top_arm) - TAU * rt * rt / 2.);
+    let botwall = with_area(&world, body, 40. * (bottom_arm - bottom) - TAU * rb * rb / 2.);
+    let bore1 = with_area(&world, body, (front - back) * TAU * rt);
+    let bore2 = with_area(&world, body, (front - back) * TAU * rb);
+    let loaded = with_area(&world, body, TAU * (r * r - hole * hole) / 2.);
+    let side = with_area(&world, body, TAU * r * 10.);
+    study.source = body;
+    study.material = aluminium();
+    study.resolution = Resolution::Volume(10.);
+    study.fixed = vec![bore1, bore2];
+    study.loads = vec![(vec![loaded], Action::Force(-Vec3::Z * 100.))];
+    study.retain = vec![Region::Faces(vec![bore1, bore2, loaded, side, topwall, botwall], 5.)];
+    study.shapes = vec![Shape::Mirror(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap())];
+    study.limits = vec![Limit::MassFraction(0.10)];
+    (world, study)
+}
+
+#[test]
+fn the_rounded_slot_carries_load_through_both_side_walls() {
+    let (world, study) = crossing_mount();
+    let solution = study.solve(&world, None).unwrap();
+    let best = solution.report.best;
+    assert!(best.mass <= best.original_mass * 0.1);
+    assert!(best.compliance < 0.61, "{best:?}");
+    assert!(solution.report.thickness.is_some());
+    let mut walls = [0.0f64; 2];
+    let mut bridge = 0.0f64;
+    let centre = Vec3::new(0., -67.16, -73.68);
+    // Inspect the lower bend where the two walls diverge, then the
+    // central bridge within the depth of the preserved seat.
+    check_stress(&world, &study, &solution, |p, s| {
+        if (-45.0..-15.0).contains(&p.y) && p.z < -40.0 {
+            let wall = &mut walls[usize::from(p.x > 0.)];
+            *wall = wall.max(s);
+        }
+        if (p - centre).length() < 5. {
+            bridge = bridge.max(s);
+        }
+    });
+    for stress in walls {
+        assert!(stress > 0. && stress < 1.6, "{stress}");
+    }
+    assert!(bridge > 0. && bridge < 0.7, "{bridge}");
 }

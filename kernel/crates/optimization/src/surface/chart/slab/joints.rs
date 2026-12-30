@@ -51,9 +51,19 @@ impl Sample {
         }
     }
 
-    fn knots(spans: usize) -> KnotVector {
+    /// Uniform cubic basis over the requested number of complete spans.
+    pub(super) fn knots(spans: usize) -> KnotVector {
         KnotVector::new(DEGREE, (0..=spans + DEGREE).map(|k| k as f64).collect(), true)
             .expect("simple uniform knots spanning at least one full cubic support")
+    }
+
+    /// Evaluate a uniform cubic lattice at an offset in control intervals
+    /// from the start of its first full span.
+    ///
+    /// # Preconditions
+    /// The knots are those of `Sample::knots` and the offset lies within them.
+    pub(super) fn uniform(knots: &KnotVector, offset: f64) -> Self {
+        Self::basis(knots, DEGREE as f64 + offset)
     }
 
     /// Uniform spacing makes the map from the cubic parameter to the
@@ -62,7 +72,7 @@ impl Sample {
         let spans = cells.div_ceil(stride);
         let knots = Self::knots(spans);
         (0..cells)
-            .map(|i| Self::basis(&knots, DEGREE as f64 + (i as f64 + 0.5) * spans as f64 / cells as f64))
+            .map(|i| Self::uniform(&knots, (i as f64 + 0.5) * spans as f64 / cells as f64))
             .collect()
     }
 
@@ -250,6 +260,24 @@ mod tests {
                     assert!((t * cells as f64 / spans as f64 - (i as f64 + 0.5)).abs() < 1e-12);
                     assert!(sample.first + WIDTH <= spans + DEGREE);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn uniform_support_includes_the_first_and_last_complete_spans() {
+        for spans in [1, 3, 37] {
+            let knots = Sample::knots(spans);
+            for (offset, start) in [(0.0, 0), (spans as f64, spans - 1)] {
+                let sample = Sample::uniform(&knots, offset);
+                assert_eq!(sample.first, start);
+                let centre = sample
+                    .weights
+                    .iter()
+                    .enumerate()
+                    .map(|(i, weight)| (sample.first + i) as f64 * weight)
+                    .sum::<f64>();
+                assert!((centre - (offset + 1.0)).abs() < 1e-12);
             }
         }
     }

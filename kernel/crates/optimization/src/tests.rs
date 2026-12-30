@@ -94,6 +94,33 @@ fn planar(world: &World, body: BodyId, d: Vec3) -> FaceId {
         .id()
 }
 
+fn aluminium() -> Material {
+    Material {
+        density: 2700.0,
+        strength: 300.0,
+        elasticity: Elasticity::Isotropic {
+            young: 70000.0,
+            poisson: 0.33,
+        },
+    }
+}
+
+/// The same uniform mesh is used for the search and final check on these
+/// prints. Check the peak cells before display recovery.
+fn check_stress(world: &World, study: &Study, solution: &Solution, mut visit: impl FnMut(Vec3, f64)) {
+    let domain = Domain::new(world, study).unwrap();
+    let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+    let (cut, occupied) = system.clipped(&domain, solution.prepared.body(solution.body)).unwrap();
+    let response = cut.solve(&occupied).unwrap();
+    let peak = solution.report.best.stress;
+    assert_eq!(response.peak_stress(), peak);
+    for (i, &stress) in response.stress.iter().enumerate() {
+        if occupied[i] {
+            visit(domain.centers[i], stress);
+        }
+    }
+}
+
 pub(crate) fn bar() -> (World, Study) {
     let mut world = World::new();
     let source = block(&mut world, Vec3::new(0.0, -2.0, -2.0), Vec3::new(12.0, 4.0, 4.0));
@@ -648,14 +675,7 @@ fn a_bore_with_an_off_grid_offset_survives_without_a_repetition_constraint() {
 #[test]
 fn coarse_and_medium_profiles_still_carry_bending_and_torque_at_low_mass() {
     let (world, mut study) = bar();
-    study.material = Material {
-        density: 2700.0,
-        strength: 300.0,
-        elasticity: Elasticity::Isotropic {
-            young: 70000.0,
-            poisson: 0.33,
-        },
-    };
+    study.material = aluminium();
     study.loads[0].1 = Action::Force(-Vec3::Z * 100.0);
     study.shapes.push(Shape::Extrude(Vec3::Y));
     let (wheel, mut annular) = annulus();
@@ -855,14 +875,7 @@ pub(crate) fn drilled_bracket() -> (World, Study) {
         Region::Faces(kept, 2.),
         Region::Faces(vec![planar(&world, body, -Vec3::Y)], 5.),
     ];
-    study.material = Material {
-        density: 2700.0,
-        strength: 300.0,
-        elasticity: Elasticity::Isotropic {
-            young: 70000.0,
-            poisson: 0.33,
-        },
-    };
+    study.material = aluminium();
     study.limits = vec![Limit::MassFraction(0.30)];
     study.shapes = vec![Shape::Extrude(Vec3::X)];
     study.resolution = Resolution::Automatic(3);

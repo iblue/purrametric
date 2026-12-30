@@ -11,14 +11,7 @@ pub(crate) fn beam(width: f64, volume: f64) -> (World, Study) {
     );
     let (_, mut study) = bar();
     study.source = b;
-    study.material = Material {
-        density: 2700.,
-        strength: 300.,
-        elasticity: Elasticity::Isotropic {
-            young: 70000.,
-            poisson: 0.33,
-        },
-    };
+    study.material = aluminium();
     study.fixed = vec![planar(&world, b, -Vec3::Y)];
     study.loads = vec![(vec![planar(&world, b, Vec3::Z)], Action::Force(-Vec3::Z * 1000.))];
     study.resolution = Resolution::Volume(volume);

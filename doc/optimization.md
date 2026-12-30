@@ -131,7 +131,19 @@ On each projected axis the strip follows the widest continuous interval of empty
 
 The tip curves and the distance between walls are fitted with a bending penalty on the control lattice. The tip bounds are checked at the original sample centres with the cubic basis. A row approaching a turn continues around the opening and back along the opposite wall. Each interior control there has four neighbours. The two sides share a tangent at the turn. The caps lie beyond the stock. Rebuilding an edited thickness cage unites the outward components and then subtracts the inward components before intersecting with the profile. A sharp rim at the intersection remains a selectable Edge.
 
-The fit takes linear work and storage in the projected samples and sheet controls, followed by ordered insertion of the cage Edges, subdivision and solid operations. Smoothing changes the local material distribution. The final mass and equilibrium checks use the trimmed Body.
+The periodic strip uses one correction of the distance between its walls. At each projected column the cubic interpolation of the two tips gives the local span. The column centre maps into that span. Each residual is the observed half-gap minus the fitted half-gap. Both wall positions move by equal and opposite amounts, so the centre plane stays fixed. The surface fit adds no control points in this step.
+
+| Observation | Use in the correction |
+|---|---|
+| Empty column or a single interval crossing the centre | No measurement of the central gap |
+| Column within two control spans of a tip | Keep the fitted turn and its tangent controls. The transverse coordinate is nonlinear here. |
+| Two opposed walls on the regular part | Distribute their half-gap residual to the sixteen neighbouring controls with the same cubic weights used for evaluation. |
+| Total weight below one at a control | Use the accumulated residual directly so a nearly unsupported control receives only a small motion. |
+| Total weight at least one | Use the weighted mean residual. |
+
+The nonnegative cubic basis sums to one. Its weighted sum of squared control movements bounds the squared surface movement at the observation. This gives a diagonal bound on the least-squares curvature. One step using these diagonal weights recovers thickness lost in smoothing without iterating towards a fit of every individual cell. The half-gap stays at least half a layer from the centre and the stock planes on the corrected controls.
+
+The fit uses linear storage in the projected samples and sheet controls. Evaluating a cubic support takes a knot lookup logarithmic in the span count and constant work on the local weights. Ordered insertion of cage Edges, subdivision and solid operations follow the fit. Smoothing changes the local material distribution. The final mass and equilibrium checks use the trimmed Body.
 
 ### Checking the finished Body
 

@@ -20,16 +20,17 @@ const BEND: f64 = RIM_WEIGHT / (STRIDE * STRIDE * STRIDE * STRIDE) as f64;
 
 /// One continuous interval of free midplane samples per axial station.
 /// The two possible choices of axis exchange the order of the coordinates.
-struct Strip {
+struct Strip<'a> {
+    columns: &'a Columns,
     bounds: Vec<[usize; 2]>,
     split: usize,
     swap: bool,
 }
 
-impl Strip {
+impl<'a> Strip<'a> {
     /// At each station choose the widest open interval, then the most
     /// observations on opposed walls, then the larger starting coordinate.
-    fn new(chart: &Chart, columns: &Columns, swap: bool) -> Option<Self> {
+    fn new(chart: &Chart, columns: &'a Columns, swap: bool) -> Option<Self> {
         let [nx, ny, _] = chart.frame.count;
         let [n, m] = if swap { [ny, nx] } else { [nx, ny] };
         let mut bounds = Vec::with_capacity(n);
@@ -89,7 +90,12 @@ impl Strip {
         if bounds.iter().any(|&[a, b]| a + CLEARANCE > b) {
             return None;
         }
-        Some(Self { bounds, split, swap })
+        Some(Self {
+            bounds,
+            split,
+            swap,
+            columns,
+        })
     }
 
     /// Reject a single strip when it would seal a separate resolved opening.
@@ -226,6 +232,92 @@ impl Strip {
         Some(widths)
     }
 
+    /// One weighted residual correction on the regular walls of a fitted slot.
+    /// The two control spans next to a turn have a non-affine transverse
+    /// coordinate. Leave their tip and tangent controls at the fair fit.
+    ///
+    /// # Preconditions
+    /// The widths are the paired half-gaps in depth layers, with one
+    /// row per tip pair and one ordinate per transverse knot.
+    ///
+    /// # Cost
+    /// One cubic tensor support per observed pair of walls. Two extra
+    /// scalars per width, plus the two univariate sampling lattices.
+    fn correct(&self, section: &Section, tips: &[[f64; 2]], widths: &mut [f64]) {
+        // The cubic central ordinate has a support radius of two spans.
+        const RADIUS: usize = 2;
+        let spans = section.spans;
+        if spans <= 2 * RADIUS {
+            return;
+        }
+        let stride = spans + 1;
+        let rows = self.bounds.len();
+        let nx = self.orient(rows, section.cells)[0];
+        let knots = Sample::knots(spans - 2);
+        let mut delta = vec![[0.0; 2]; widths.len()];
+        for (i, axial) in Sample::axis(rows, STRIDE).into_iter().enumerate() {
+            let start = axial.first + PADDING - 1;
+            let [low, high] = std::array::from_fn(|k| {
+                axial
+                    .weights
+                    .iter()
+                    .enumerate()
+                    .map(|(r, w)| w * tips[start + r][k])
+                    .sum::<f64>()
+            });
+            for j in self.bounds[i][0]..self.bounds[i][1] {
+                let [x, y] = self.orient(i, j);
+                let intervals = self.columns.at(y * nx + x);
+                let count = intervals.len();
+                if count == 0 || !count.is_multiple_of(2) {
+                    continue;
+                }
+                let u = (j as f64 + 0.5 - low) * spans as f64 / (high - low);
+                let border = RADIUS as f64;
+                let edge = (spans - RADIUS) as f64;
+                match compare_parameters(u, border) {
+                    Comparison::Greater => {}
+                    Comparison::Less | Comparison::Within => continue,
+                }
+                match compare_parameters(u, edge) {
+                    Comparison::Less => {}
+                    Comparison::Greater | Comparison::Within => continue,
+                }
+                // Width index zero is the first control next to the transverse
+                // tip. The first regular span starts one knot farther in.
+                let cross = Sample::uniform(&knots, u - 1.0);
+                let support = axial.weights.iter().enumerate().flat_map(|(r, wr)| {
+                    let at = (start + r) * stride + cross.first;
+                    cross.weights.iter().enumerate().map(move |(c, wc)| (at + c, wr * wc))
+                });
+                let fitted = support
+                    .clone()
+                    .map(|(index, weight)| widths[index] * weight)
+                    .sum::<f64>();
+                let observed = (intervals[count / 2][0] - intervals[count / 2 - 1][1]) * 0.5;
+                for (index, weight) in support {
+                    delta[index][0] += weight * (observed - fitted);
+                    delta[index][1] += weight;
+                }
+            }
+        }
+        for (width, [residual, sum]) in widths.iter_mut().zip(delta) {
+            match compare_parameters(sum, 0.0) {
+                Comparison::Within | Comparison::Less => continue,
+                Comparison::Greater => {}
+            }
+            // A total basis weight below one represents less than one
+            // complete observation. Keep its influence proportional.
+            let weight = larger_exact(1.0, sum, "minimum of one observation per control");
+            *width = clamp_exact(
+                *width + residual / weight,
+                JOINT_LAP,
+                section.mid - JOINT_LAP,
+                "leave half a layer at the midplane and each stock plane",
+            );
+        }
+    }
+
     /// Each ring lies in a plane normal to the selected axis. Its two
     /// triangular ends lie outside the source, behind the regular collar.
     fn remesh(
@@ -253,7 +345,8 @@ impl Strip {
         };
         let rows = Row::rows(grid, a, PADDING, STRIDE);
         let tips = self.tips(&rows)?;
-        let widths = self.widths(&section, &tips, layers, points)?;
+        let mut widths = self.widths(&section, &tips, layers, points)?;
+        self.correct(&section, &tips, &mut widths);
         let side = section.spans + 2;
         let ring = side * 2;
         out.reserve(rows.len() * ring);

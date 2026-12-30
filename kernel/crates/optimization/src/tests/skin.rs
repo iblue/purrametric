@@ -4,31 +4,12 @@ use super::*;
 use crate::design::Rules;
 use crate::printing::Printing;
 
-fn print_material() -> Material {
-    Material {
-        density: 2700.0,
-        strength: 300.0,
-        elasticity: Elasticity::Isotropic {
-            young: 70000.0,
-            poisson: 0.33,
-        },
-    }
-}
-
-/// The same uniform mesh is used for the search and final check on these
-/// prints. Check the peak cells before display recovery.
 fn check_peak(world: &World, study: &Study, solution: &Solution, near: impl Fn(Vec3) -> bool) {
-    let domain = Domain::new(world, study).unwrap();
-    let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
-    let (cut, occupied) = system.clipped(&domain, solution.prepared.body(solution.body)).unwrap();
-    let response = cut.solve(&occupied).unwrap();
-    let peak = solution.report.best.stress;
-    assert_eq!(response.peak_stress(), peak);
-    for (i, &stress) in response.stress.iter().enumerate() {
-        if stress == peak {
-            assert!(near(domain.centers[i]), "unexpected peak at {:?}", domain.centers[i]);
+    check_stress(world, study, solution, |p, stress| {
+        if stress == solution.report.best.stress {
+            assert!(near(p), "unexpected peak at {p:?}");
         }
-    }
+    });
 }
 
 #[test]
@@ -48,7 +29,7 @@ fn the_printed_return_keeps_the_stress_peak_at_the_fixture() {
     study.loads = vec![(vec![planar(&world, source, Vec3::Z)], Action::Force(-Vec3::Z * 1000.))];
     study.shapes = vec![Shape::Print(Vec3::X, 20.0f64.to_radians())];
     study.resolution = Resolution::Volume(12.0);
-    study.material = print_material();
+    study.material = aluminium();
     study.limits = vec![Limit::MassFraction(0.43)];
     let solution = study.start(&world).unwrap().finish().unwrap();
     let report = &solution.report;
@@ -66,7 +47,7 @@ fn a_printed_cantilever_has_regular_sheets_a_flat_bed_and_two_exact_end_faces() 
     study.source = b;
     study.loads = vec![(vec![planar(&world, b, Vec3::X)], Action::Force(-Vec3::Z * 100.0))];
     study.fixed = vec![planar(&world, b, -Vec3::X)];
-    study.material = print_material();
+    study.material = aluminium();
     study.limits = vec![Limit::MassFraction(0.60)];
     let angle = 10.0f64.to_radians();
     study.shapes = vec![Shape::Print(Vec3::Z, angle)];
@@ -132,7 +113,7 @@ fn a_free_cantilever_keeps_its_openings_within_the_measured_mass() {
     let (mut world, mut study) = bar();
     let source = block(&mut world, Vec3::ZERO, Vec3::new(20., 10., 10.));
     study.source = source;
-    study.material = print_material();
+    study.material = aluminium();
     study.fixed = vec![planar(&world, source, -Vec3::X)];
     study.loads = vec![(vec![planar(&world, source, Vec3::X)], Action::Force(-Vec3::Z * 100.))];
     study.limits = vec![Limit::MassFraction(0.60)];
@@ -413,7 +394,7 @@ fn the_printed_plate_connects_each_layer_to_the_loaded_flange() {
     study.shapes = vec![Shape::Print(Vec3::X, 10.0f64.to_radians())];
     study.resolution = Resolution::Volume(6.0);
     study.limits = vec![Limit::MassFraction(0.10)];
-    study.material = print_material();
+    study.material = aluminium();
     let solution = study.start(&world).unwrap().finish().unwrap();
     let report = &solution.report;
     assert!(report.mass <= report.best.original_mass * 0.10);
@@ -469,14 +450,7 @@ fn an_extrusion_across_a_bent_arm_converges_with_a_thin_web() {
     study.shapes = vec![Shape::Extrude(Vec3::Z)];
     study.resolution = Resolution::Automatic(4);
     study.limits = vec![Limit::MassFraction(0.30)];
-    study.material = Material {
-        density: 2700.0,
-        strength: 300.0,
-        elasticity: Elasticity::Isotropic {
-            young: 70000.0,
-            poisson: 0.33,
-        },
-    };
+    study.material = aluminium();
     let solution = study.start(&world).unwrap().finish().unwrap();
     let report = &solution.report;
     assert!(report.mass <= report.best.original_mass * 0.30);
@@ -527,14 +501,7 @@ fn periodic_web_keeps_both_complete_annular_contacts() {
     study.shapes.clear();
     study.retain = vec![Region::Faces(walls.to_vec(), 4.0)];
     study.resolution = Resolution::Automatic(4);
-    study.material = Material {
-        density: 2700.,
-        strength: 300.,
-        elasticity: Elasticity::Isotropic {
-            young: 70000.,
-            poisson: 0.33,
-        },
-    };
+    study.material = aluminium();
     study.limits = vec![Limit::MassFraction(0.30)];
     let solution = study.start(&world).unwrap().finish().unwrap();
     let (w, id) = verify(&world, &solution);
