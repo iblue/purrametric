@@ -45,6 +45,9 @@ const STRIDE: usize = 2;
 const WIDE_STRIDE: usize = STRIDE + 1;
 /// The cubic basis extends two control intervals from each ordinate.
 pub(super) const FIT_REACH: usize = 2 * STRIDE;
+/// Two turns separated by a straight span occupy three full cubic supports.
+/// Taller steps get explicit control rows along the wall.
+const WALL_HEIGHT: usize = 3 * 2 * FIT_REACH;
 /// A contact sample overreaches its stock plane by half a layer. At the
 /// midpoint to an absent layer the source therefore cuts across the sheet.
 const OVERREACH: f64 = 0.5;
@@ -402,10 +405,6 @@ impl Chart {
         } else {
             2 * crate::grid::SAMPLES
         };
-        // The middle of a cubic support can bridge a shoulder. Reserve
-        // explicit walls for steps longer than three full supports, two
-        // turns with a straight run between them.
-        const WALL_HEIGHT: usize = 3 * 2 * FIT_REACH;
         // Two pairs of control rows centred on the transition.
         const OFFSETS: [usize; 2] = [1, 3];
         let mut rows = Row::rows(grid, axis, padding, stride);
@@ -579,16 +578,47 @@ impl Chart {
         // field and neighbouring sections admit a single interval.
         let combine = fit.compact || !domain.grid.uniform();
         let columns = Columns::new(self, domain, fit.design, combine, fit.masks.is_some());
-        let mut result = self.trim(fit, &columns)?;
         let limit = if fit.compact && domain.grid.block {
             Some(fit.design.mass)
         } else {
             fit.masks.and_then(|(_, cap)| cap)
         };
+        if let Some(cap) = limit
+            && let Some((corners, _)) = columns.raised(self, domain, |i, hi| self.corner_rise(i, hi))
+            && let Some(mut candidate) = self.trim(fit, &corners)
+        {
+            self.balance(fit, &corners, cap, &mut candidate);
+            if let Some(mass) = candidate.mass(domain) {
+                match compare_with_tolerance(mass, cap, MEASURE_ACCURACY * domain.mass) {
+                    Comparison::Less | Comparison::Within => return Some(candidate),
+                    Comparison::Greater => {}
+                }
+            }
+        }
+        let mut result = self.trim(fit, &columns)?;
         if let Some(cap) = limit {
             self.balance(fit, &columns, cap, &mut result);
         }
         Some(result)
+    }
+
+    /// At a reentrant rim a shallow column can lie below two transverse
+    /// walls. Support the turn up to one cubic radius below their common
+    /// height. Closely spaced levels already share a smoothing stencil
+    /// and an explicit wall already has its own control rows.
+    fn corner_rise(&self, i: usize, hi: usize) -> usize {
+        let sides = self.frame.neighbors(i).map(|p| p.map_or(0, |j| self.spans[j].ends[1]));
+        if !sides.contains(&0) {
+            return 0;
+        }
+        let [a, b, c, d] = sides;
+        let x = a.max(b).saturating_sub(hi);
+        let y = c.max(d).saturating_sub(hi);
+        if x.min(y) > 2 * FIT_REACH && x.max(y) <= WALL_HEIGHT {
+            x.min(y) - FIT_REACH
+        } else {
+            0
+        }
     }
 
     /// A roof within the reach of one cubic fit from the bed can lose
@@ -597,9 +627,6 @@ impl Chart {
     /// estimated cost and the measured solid must both fit the budget.
     fn reinforce(&self, fit: &Fit<'_>, columns: &Columns, mass: f64, cap: f64, cell: f64) -> Option<Trim> {
         let domain = fit.domain;
-        if !self.refine || domain.grid.support.is_none() || !domain.grid.block {
-            return None;
-        }
         let ceiling = smaller_exact(cap, fit.design.mass, "replace only the mass lost in fitting");
         let tolerance = MEASURE_ACCURACY * domain.mass;
         let available = ceiling - mass;
@@ -607,10 +634,7 @@ impl Chart {
             Comparison::Less => return None,
             Comparison::Within | Comparison::Greater => {}
         }
-        if domain.excluded.iter().any(|&v| v) {
-            return None;
-        }
-        let (raised, count) = columns.reinforced(self, domain)?;
+        let (raised, count) = columns.raised(self, domain, |_, _| 1)?;
         match compare_with_tolerance(count as f64 * cell, available, tolerance) {
             Comparison::Greater => return None,
             Comparison::Less | Comparison::Within => {}
@@ -859,6 +883,38 @@ impl Domain {
 mod tests {
     use super::*;
     use crate::surface::chart::{Projection, Span};
+
+    #[test]
+    fn only_a_rim_corner_between_two_unresolved_walls_needs_a_return() {
+        let rise = |sides: [usize; 4]| {
+            let mut chart = Chart {
+                frame: Projection {
+                    axes: [0, 1, 2],
+                    count: [3, 3, 32],
+                    periodic: false,
+                },
+                spans: vec![Span::default(); 9],
+                cost: 0,
+                extra: 0,
+                bands: 1,
+                opposing: false,
+                refine: true,
+            };
+            let middle = 4;
+            chart.spans[middle].ends[1] = 1;
+            for (j, z) in chart.frame.neighbors(middle).into_iter().zip(sides) {
+                chart.spans[j.unwrap()].ends[1] = z;
+            }
+            chart.corner_rise(middle, 1)
+        };
+        let expected = 16 - FIT_REACH;
+        assert_eq!(rise([0, 17, 18, 1]), expected);
+        assert_eq!(rise([1, 18, 17, 0]), expected);
+        assert_eq!(rise([1, 17, 18, 1]), 0);
+        assert_eq!(rise([0, 17, 1, 1]), 0);
+        assert_eq!(rise([0, 17, 1 + 2 * FIT_REACH, 1]), 0);
+        assert_eq!(rise([0, 17, 2 + WALL_HEIGHT, 1]), 0);
+    }
 
     #[test]
     fn inserted_rows_reproduce_a_plane_and_do_not_mix_across_a_steep_wall() {

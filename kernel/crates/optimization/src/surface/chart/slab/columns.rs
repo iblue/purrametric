@@ -269,29 +269,43 @@ impl Columns {
         }
     }
 
-    /// Raise every thin web by one free layer and count the added cells.
-    /// Returns None if no column can grow without touching a stock plane.
+    /// Raise free ends of thin printed webs and count the added cells.
+    /// Returns None outside a uniform block print without exclusions or
+    /// if no column can grow without touching a stock plane.
     ///
     /// # Preconditions
-    /// These intervals describe a single sheet pair on a uniform block
-    /// with a level bed, without exclusions.
+    /// These intervals belong to this chart and domain. The callback
+    /// gives a rise in layers for each column index and upper endpoint.
     ///
     /// # Cost
-    /// Linear in the footprint. One copy of the intervals if any change.
-    pub(super) fn reinforced(&self, chart: &Chart, domain: &Domain) -> Option<(Self, usize)> {
+    /// One scan of the exclusions and one of the footprint. One copy of
+    /// the intervals if any change.
+    pub(super) fn raised(
+        &self,
+        chart: &Chart,
+        domain: &Domain,
+        rise: impl Fn(usize, usize) -> usize,
+    ) -> Option<(Self, usize)> {
+        if !chart.refine || domain.grid.support.is_none() || !domain.grid.block || domain.excluded.iter().any(|&v| v) {
+            return None;
+        }
         let mut raised = None;
         let mut count = 0;
         for (i, span) in chart.spans.iter().enumerate() {
             let [_, hi] = span.ends;
-            if !span.present() || span.locked[1] || hi > super::FIT_REACH || hi + 1 >= chart.frame.count[2] {
+            if !span.present() || span.locked[1] || hi > super::FIT_REACH {
                 continue;
             }
             if domain.required[chart.frame.index(&domain.grid, i, hi - 1)] {
                 continue;
             }
+            let layers = rise(i, hi);
+            if layers == 0 || layers >= chart.frame.count[2] - hi {
+                continue;
+            }
             let columns = raised.get_or_insert_with(|| self.clone());
-            columns.intervals[self.offsets[i]][1] += 1.0;
-            count += 1;
+            columns.intervals[self.offsets[i]][1] += layers as f64;
+            count += layers;
         }
         Some((raised?, count))
     }
@@ -605,7 +619,7 @@ mod tests {
         let design = rules.restore(grid, &initial, &cells).unwrap();
         let mut chart = Chart::find(&domain, &design, 2, false).unwrap();
         let columns = Columns::new(&chart, &domain, &design, false, false);
-        let (raised, count) = columns.reinforced(&chart, &domain).unwrap();
+        let (raised, count) = columns.raised(&chart, &domain, |_, _| 1).unwrap();
         assert_eq!(count, 1);
         assert_eq!(raised.at(i), &[[0., depth as f64 + 1.]]);
         assert_eq!(columns.at(i), &[[0., depth as f64]]);
@@ -625,10 +639,10 @@ mod tests {
                 .is_none()
         );
         chart.spans[i].locked[1] = true;
-        assert!(columns.reinforced(&chart, &domain).is_none());
+        assert!(columns.raised(&chart, &domain, |_, _| 1).is_none());
         chart.spans[i].locked[1] = false;
         domain.required[chart.frame.index(grid, i, depth - 1)] = true;
-        assert!(columns.reinforced(&chart, &domain).is_none());
+        assert!(columns.raised(&chart, &domain, |_, _| 1).is_none());
     }
 
     #[test]
