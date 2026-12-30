@@ -631,8 +631,7 @@ fn the_rounded_slot_carries_load_through_both_side_walls() {
 }
 
 /// Three open bearings through the thickness of a rectangular plate.
-/// The sleeve around the rightmost bore reaches the side of the stock.
-fn bearing_plate() -> (World, Study) {
+fn bearing_plate(offset: f64) -> (World, Study, [FaceId; 3]) {
     let (mut world, mut study) = bar();
     let half = Vec3::new(92.13560885608857, 30., 73.93911579878129);
     let blank = block(&mut world, -half, half * 2.);
@@ -655,18 +654,19 @@ fn bearing_plate() -> (World, Study) {
     let walls = holes.map(|(_, _, radius)| with_area(&world, body, TAU * radius * 2. * half.y));
     study.source = body;
     study.material = aluminium();
-    // A little over two cell widths through each required sleeve.
-    study.resolution = Resolution::Volume(80.);
-    study.fixed = vec![walls[1], walls[0]];
-    study.loads = vec![(vec![walls[2]], Action::Force(-Vec3::Z * 100.))];
-    study.retain = vec![Region::Faces(walls.to_vec(), 10.)];
+    study.retain = vec![Region::Faces(walls.to_vec(), offset)];
     study.limits = vec![Limit::MassFraction(0.20)];
-    (world, study)
+    (world, study, walls)
 }
 
 #[test]
 fn three_retained_bores_share_one_smooth_subdivision_web() {
-    let (world, study) = bearing_plate();
+    // At this offset the sleeve around the rightmost bore reaches the side of the stock.
+    let (world, mut study, walls) = bearing_plate(10.);
+    // A little over two cell widths through each required sleeve.
+    study.resolution = Resolution::Volume(80.);
+    study.fixed = vec![walls[1], walls[0]];
+    study.loads = vec![(vec![walls[2]], Action::Force(-Vec3::Z * 100.))];
     let solution = study.solve(&world, None).unwrap();
     check_interfaces(&world, &study, &solution);
     let best = solution.report.best;
@@ -674,4 +674,29 @@ fn three_retained_bores_share_one_smooth_subdivision_web() {
     assert!(best.stress < 0.6 && best.compliance < 0.11, "{best:?}");
     let restored = study.restore(&world, &solution.report.checkpoint).unwrap();
     assert_eq!(restored.report.cage.positions(), solution.report.cage.positions());
+}
+
+#[test]
+fn the_printed_plate_settles_with_two_loaded_sleeves() {
+    let (world, mut study, walls) = bearing_plate(6.);
+    study.resolution = Resolution::Automatic(3);
+    study.shapes = vec![Shape::Print(-Vec3::Y, 20.0f64.to_radians())];
+    study.fixed = vec![walls[0]];
+    study.loads = vec![(vec![walls[2], walls[1]], Action::Force(-Vec3::Z * 100.))];
+    let solution = study.solve(&world, None).unwrap();
+    let report = &solution.report;
+    let best = report.best;
+    let limit = report.mass_limit.unwrap();
+    // Allow two further mass ramps for sharpening and checking the finished print.
+    let bound = limit * (1.0 + MEASURE_ACCURACY);
+    let at_cap = report.history.iter().position(|p| p.mass <= bound).unwrap();
+    assert!(report.history.len() <= 3 * (at_cap + 1), "{best:?}");
+    for step in &report.history[at_cap..] {
+        assert!(step.mass <= bound, "{step:?}");
+    }
+    assert!(best.done && best.mass <= limit && best.mass >= 0.99 * limit, "{best:?}");
+    assert!(best.stress < 1.0 && best.compliance < 0.15, "{best:?}");
+    let (built, id) = verify(&world, &solution);
+    let domain = crate::domain::Domain::new(&world, &study).unwrap();
+    domain.grid.support.unwrap().check(built.body(id)).unwrap();
 }

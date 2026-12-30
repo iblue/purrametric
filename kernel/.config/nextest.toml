@@ -25,9 +25,23 @@ test(=every_part_test_of_the_repository_passes)
 test-group = 'large'
 threads-required = 12
 
-# The mirrored return builds and checks several full-resolution trims of a
-# large surface. Reserve the 32 threads of the gate during this memory peak.
+# Full-resolution trims of large subdivision surfaces can keep more than
+# half of the 8 GiB gate budget live. Reserve the entire 32-thread runner.
 [[profile.default.overrides]]
-filter = 'test(=tests::skin::the_mirrored_return_closes_after_mass_correction)'
+filter = '''
+test(=tests::skin::the_mirrored_return_closes_after_mass_correction)
+| test(=tests::regions::the_cross_drilled_mount_keeps_analytic_bores_and_an_editable_cage_at_low_mass)
+| test(=tests::regions::the_rounded_slot_carries_load_through_both_side_walls)
+'''
 test-group = 'large'
 threads-required = 32
+
+# Keep at most two of the smaller volume reconstructions live together.
+[[profile.default.overrides]]
+filter = '''
+test(=tests::regions::a_manual_pitch_resolves_a_shallow_seat_and_an_opposite_loaded_pin)
+| test(=tests::regions::the_lightly_loaded_mount_can_remove_material_under_a_strength_limit)
+| test(=tests::regions::three_retained_bores_share_one_smooth_subdivision_web)
+| test(=tests::skin::mirrored_thick_offsets_restore_the_support_and_the_stepped_holes)
+'''
+threads-required = 16
