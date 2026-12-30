@@ -57,6 +57,19 @@ fn manifold(mask: u8) -> bool {
     true
 }
 
+impl Grid {
+    /// A cell toggles its octant at each node. A polar axis has no angular boundary.
+    fn toggle_octants(&self, i: usize, octants: &mut [u8]) {
+        let nodes = self.nodes(i);
+        let pole = nodes[0] == nodes[2];
+        for (j, node) in nodes.into_iter().enumerate() {
+            if !pole || j % 2 == 1 {
+                octants[node] ^= 1 << j;
+            }
+        }
+    }
+}
+
 /// A single independent binary variable shared by every image and layer in its orbit.
 #[derive(Clone, Debug)]
 pub(crate) struct Group {
@@ -96,6 +109,28 @@ pub(crate) struct Rules {
 }
 
 impl Rules {
+    /// Find non-manifold nodes after grouping Cartesian cells. Each octant is
+    /// marked with the same corner ordering as in an individual design move.
+    ///
+    /// # Preconditions
+    /// The occupancy has one entry per cell of the given grid.
+    ///
+    /// # Cost
+    /// One byte per node and a linear scan of the cells and nodes.
+    pub(crate) fn pinches<'a>(&'a self, grid: &'a Grid, material: &[bool]) -> impl Iterator<Item = [usize; 3]> + 'a {
+        let mut octants = vec![0; grid.node_count()];
+        for (i, &solid) in material.iter().enumerate() {
+            if solid {
+                grid.toggle_octants(i, &mut octants);
+            }
+        }
+        octants
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, mask)| !self.legal[mask as usize])
+            .map(|(i, _)| grid.node_coordinates(i))
+    }
+
     /// Initializes a design with all admissible groups. A keep-out wins over optional material.
     /// No choice is made between contradictory requirements.
     pub(crate) fn new(domain: &mut Domain, structure: &Structure) -> Result<(Self, Design), Failure> {
@@ -520,13 +555,7 @@ impl Design {
             self.material[i] = value;
         }
         for &i in group.cells.iter().chain(&group.missing) {
-            let nodes = grid.nodes(i);
-            let pole = nodes[0] == nodes[2];
-            for (j, node) in nodes.into_iter().enumerate() {
-                if !pole || j % 2 == 1 {
-                    self.octants[node] ^= 1 << j;
-                }
-            }
+            grid.toggle_octants(i, &mut self.octants);
         }
     }
 

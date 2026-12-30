@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
-use pm_subd::{Cage, CageBuilder, CageVertexId, Complex, FACE_SIDES_MAX, Sharpness, SubdError, VALENCE_MAX};
+use pm_subd::{
+    Cage, CageBuilder, CageFaceId, CageVertexId, Complex, FACE_SIDES_MAX, Sharpness, SubdError, VALENCE_MAX,
+};
 use pm_topology::{BodyId, FaceId, World};
 
 use crate::Failure;
@@ -167,6 +169,9 @@ pub(crate) struct Boundary {
     pub(crate) cage: Cage,
     pub(crate) sources: BTreeMap<u32, FaceId>,
     original: Vec<(CageVertexId, Vec3)>,
+    /// Generated volume nets can retreat locally. Every mirror image
+    /// has a link to the same representative in dense vertex order.
+    local: Option<Vec<(usize, usize)>>,
     /// Free controls and their projection bounds, empty on all other boundaries.
     before_projection: Vec<(CageVertexId, fairing::Projection)>,
 }
@@ -174,6 +179,9 @@ pub(crate) struct Boundary {
 /// A displacement down to one eighth of the proposed smoothing step, followed by
 /// the control hull itself. The limit surface stays smooth even at zero displacement.
 const BISECTIONS: usize = 3;
+/// The patch and its one-ring take the entire correction, then two
+/// more rings carry the transition in quarter steps to the untouched net.
+const TAPER: [f64; 4] = [1.0, 1.0, 0.75, 0.25];
 
 impl Boundary {
     /// Convert a closed profile, including any analytic contacts and the print bed.
@@ -189,16 +197,56 @@ impl Boundary {
             cage: cage.clone(),
             sources: BTreeMap::new(),
             original: Vec::new(),
+            local: None,
             before_projection: Vec::new(),
         }
     }
 
-    /// Finds the fullest step that leaves every limit patch regular and oriented.
-    /// Opposing extensions into a stock cut can collapse on the same line.
-    /// Scaling is global so linked vertices stay symmetric and sections identical.
+    /// Distance from a folded or collapsed patch through the cage Edges.
+    /// Reflection copies are seeded before the simultaneous outward passes.
+    /// A cubic patch occupies one ring beyond its corners. The next two
+    /// rings taper the correction to zero by quarters of the requested step.
+    fn retreat_depth(&self, faces: &[CageFaceId], images: &[(usize, usize)]) -> Vec<usize> {
+        let topology = self.cage.topology();
+        let at = |id| {
+            topology
+                .vertex_index(id)
+                .expect("a cage vertex has a topology index")
+                .at()
+        };
+        let mut depth = vec![TAPER.len(); self.cage.vertex_count()];
+        for &face in faces {
+            for &id in self.cage.face(face).corners() {
+                depth[at(id)] = 0;
+            }
+        }
+        for &(i, first) in images {
+            depth[first] = depth[first].min(depth[i]);
+        }
+        for &(i, first) in images {
+            depth[i] = depth[first];
+        }
+        for layer in 0..TAPER.len() - 1 {
+            for (_, edge) in self.cage.edges() {
+                let [a, b] = edge.vertices().map(at);
+                if depth[a] == layer {
+                    depth[b] = depth[b].min(layer + 1);
+                }
+                if depth[b] == layer {
+                    depth[a] = depth[a].min(layer + 1);
+                }
+            }
+        }
+        depth
+    }
+
+    /// Finds a step that leaves every limit patch regular and oriented.
+    /// A Cartesian volume retracts only the patch and its support. A
+    /// constrained section takes the same step across every linked row.
     pub(crate) fn limit(&mut self) -> Result<Complex, Failure> {
         let layout = self.cage.compact_layout().map_err(|_| Failure::Surface)?;
-        for attempt in 0..=BISECTIONS + 1 {
+        let mut attempts = Vec::new();
+        loop {
             match layout.surface(&self.cage.positions()) {
                 Ok(complex)
                     if complex.components().iter().all(|c| c.closed)
@@ -211,32 +259,38 @@ impl Boundary {
                 {
                     return Ok(complex);
                 }
-                Err(SubdError::Fold { .. } | SubdError::Degenerate { .. }) if attempt <= BISECTIONS => {
-                    if self
-                        .original
-                        .iter()
-                        .all(|&(i, p)| p.coincides(self.cage.vertex(i).position(), LINEAR_RESOLUTION))
-                    {
-                        return Err(Failure::Surface);
-                    }
+                Err(SubdError::Fold { faces } | SubdError::Degenerate { faces }) => {
+                    // A conversion can report just the first fold. Independent
+                    // patches have separate budgets, even on a single sheet.
+                    attempts.resize(self.cage.vertex_count(), 0);
+                    let depth = self.local.as_ref().map(|links| self.retreat_depth(&faces, links));
+                    let topology = self.cage.topology();
                     let mut builder = CageBuilder::new(&self.cage);
+                    let mut moved = false;
                     for &(id, target) in &self.original {
+                        let at = topology.vertex_index(id).expect("original cage vertex").at();
+                        let d = depth.as_ref().map_or(0, |values| values[at]);
+                        if d == TAPER.len() || attempts[at] > BISECTIONS {
+                            continue;
+                        }
                         let p = self.cage.vertex(id).position();
-                        builder.set_position(
-                            id,
-                            if attempt == BISECTIONS {
-                                target
-                            } else {
-                                (p + target) * 0.5
-                            },
-                        );
+                        let step = if attempts[at] == BISECTIONS {
+                            TAPER[d]
+                        } else {
+                            TAPER[d] * 0.5
+                        };
+                        attempts[at] += 1;
+                        moved |= !p.coincides(target, LINEAR_RESOLUTION);
+                        builder.set_position(id, p * (1.0 - step) + target * step);
+                    }
+                    if !moved {
+                        return Err(Failure::Surface);
                     }
                     self.cage = builder.finish().cage;
                 }
                 Ok(_) | Err(_) => return Err(Failure::Surface),
             }
         }
-        Err(Failure::Surface)
     }
 }
 
@@ -311,6 +365,8 @@ impl Grid {
 /// always share an index. The sources identify CAD Faces used by the control polygons.
 #[derive(Default)]
 struct Net {
+    /// A Cartesian contour has one node on the control grid per cage vertex.
+    contour: bool,
     faces: Vec<(Vec<usize>, Patch)>,
     edges: BTreeMap<[usize; 2], Seam>,
     source_faces: BTreeMap<usize, FaceId>,
@@ -406,6 +462,31 @@ impl Net {
         if cage.topology().half_edge_count() != 2 * cage.edge_count() {
             return Err(Failure::Surface);
         }
+        let local = self.contour.then(|| {
+            let mut links = Vec::new();
+            if grid.mirror.contains(&true) {
+                let topology = cage.topology();
+                let mut first = BTreeMap::new();
+                for (i, &id) in ids.iter().enumerate() {
+                    let Some(v) = id else { continue };
+                    let mut p = grid.node_coordinates(i);
+                    for (axis, k) in p.iter_mut().enumerate() {
+                        if grid.mirror[axis] {
+                            *k = (*k).min(grid.n[axis] - *k);
+                        }
+                    }
+                    let at = topology
+                        .vertex_index(v)
+                        .expect("the generated node is in the cage")
+                        .at();
+                    let origin = *first.entry(p).or_insert(at);
+                    if origin != at {
+                        links.push((at, origin));
+                    }
+                }
+            }
+            links
+        });
         let before_projection = before
             .into_iter()
             .map(|(i, p)| Ok((id(i)?, p)))
@@ -419,6 +500,7 @@ impl Net {
             cage,
             sources,
             original,
+            local,
             before_projection,
         })
     }

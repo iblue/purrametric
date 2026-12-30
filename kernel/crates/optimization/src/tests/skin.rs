@@ -212,6 +212,10 @@ fn the_volume_fit_keeps_resolved_slots_between_paired_intervals() {
             .unwrap();
         let cage = &solid.cage;
         assert_eq!(cage.vertex_count() + cage.face_count(), cage.edge_count());
+        // Opening the slot should refine its normal intervals only. The
+        // paired exterior and slot need fewer quads than the fine box alone.
+        let [x, y, z] = grid.n;
+        assert!(cage.face_count() < 2 * (x * y + x * z + y * z), "{}", cage.face_count());
         let y = (grid.at(1, slot.start) + grid.at(1, slot.end)) * 0.5;
         let gap = grid
             .frame

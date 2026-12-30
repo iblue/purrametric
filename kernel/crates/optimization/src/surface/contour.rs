@@ -2,7 +2,7 @@
 //! vertices, including at a change of dominant direction or a branching web.
 //! The net runs past stock contacts so the source Faces trim the limit surface.
 
-use std::{array, borrow::Cow, sync::Arc};
+use std::{array, sync::Arc};
 
 use pm_analysis::AnalysisWorld;
 use pm_numerics::{
@@ -106,29 +106,40 @@ impl Lattice<'_> {
         }
     }
 
-    /// The identity fit keeps every design cell. With paired intervals,
-    /// even a strut one fine cell thick contributes to the union.
-    fn occupancy<'d>(&self, fine: &Grid, design: &'d Design) -> Result<Cow<'d, [bool]>, Failure> {
-        if self.map.is_none() {
-            return Ok(Cow::Borrowed(&design.material));
-        }
+    /// With paired intervals even a strut one fine cell thick contributes to the union.
+    fn occupancy(&self, fine: &Grid, design: &Design) -> Vec<bool> {
         let mut material = vec![false; self.grid.count()];
         for (i, &solid) in design.material.iter().enumerate() {
             if solid {
                 material[self.cell(fine, i)] = true;
             }
         }
-        if self.erases_opening(fine, &design.material, &material) {
-            return Err(Failure::Surface);
+        material
+    }
+
+    /// A pinch requires the original neighbourhood of the offending node.
+    /// Restore the planes on each side so every incident cell there is fine.
+    fn splits(&self, rules: &Rules, fine: &Grid, solid: &[bool], material: &[bool]) -> [Vec<bool>; 3] {
+        let mut split = self.grid.n.map(|n| vec![false; n]);
+        for node in rules.pinches(self.grid, material) {
+            for (marks, i) in split.iter_mut().zip(node) {
+                if i > 0 {
+                    marks[i - 1] = true;
+                }
+                if i < marks.len() {
+                    marks[i] = true;
+                }
+            }
         }
-        Ok(Cow::Owned(material))
+        self.mark_openings(fine, solid, material, &mut split);
+        split
     }
 
     /// A void with a full stencil of air must still have air within one
     /// fine interval. A thinner slot has a resolved interior when the
     /// same gap separates its two walls at all four lateral neighbours.
     /// Pairing can swallow at most two consecutive empty intervals.
-    fn erases_opening(&self, fine: &Grid, solid: &[bool], material: &[bool]) -> bool {
+    fn mark_openings(&self, fine: &Grid, solid: &[bool], material: &[bool], split: &mut [Vec<bool>; 3]) {
         let covered = |i| material[self.cell(fine, i)];
         for (i, &on) in solid.iter().enumerate() {
             if on || !covered(i) {
@@ -136,9 +147,13 @@ impl Lattice<'_> {
             }
             let neighbors = fine.neighbors(i);
             if neighbors.iter().all(|n| n.is_some_and(|j| !solid[j] && covered(j))) {
-                return true;
+                let cell = self.grid.coordinates(self.cell(fine, i));
+                for (marks, j) in split.iter_mut().zip(cell) {
+                    marks[j] = true;
+                }
+                continue;
             }
-            for axis in 0..fine.n.len() {
+            for (axis, marks) in split.iter_mut().enumerate() {
                 let low = 2 * axis;
                 if !neighbors[low].is_some_and(|j| solid[j]) {
                     continue;
@@ -163,11 +178,14 @@ impl Lattice<'_> {
                         .enumerate()
                         .all(|(s, n)| s / 2 == axis || n.and_then(gap) == Some(width))
                 {
-                    return true;
+                    let mark = |j| self.grid.coordinates(self.cell(fine, j))[axis];
+                    marks[mark(i)] = true;
+                    if width == 2 {
+                        marks[mark(neighbors[low + 1].expect("the second interval of the slot"))] = true;
+                    }
                 }
             }
         }
-        false
     }
 
     /// Measure from the common fine cell side towards the air. Crossing
@@ -204,12 +222,21 @@ impl Lattice<'_> {
 
     /// Fit each exposed side from the fine samples facing it. All observations
     /// at a shared corner contribute before the fairing starts.
-    fn fit(&self, domain: &Domain, design: &Design, inside: &[bool], contacts: &[u8]) -> Result<Boundary, Failure> {
+    fn fit(
+        &self,
+        domain: &Domain,
+        design: &Design,
+        inside: &[bool],
+        contacts: &[u8],
+        material: &[bool],
+    ) -> Result<Boundary, Failure> {
         let fine = &domain.grid;
         let grid = self.grid;
-        let material = self.occupancy(fine, design)?;
-        let mut net = Net::default();
-        for (i, s, _) in grid.exposed(&material) {
+        let mut net = Net {
+            contour: true,
+            ..Net::default()
+        };
+        for (i, s, _) in grid.exposed(material) {
             net.add(grid.polygon(i, s)?, Patch::Free, None)?;
         }
         let mut samples = vec![Samples::default(); grid.node_count()];
@@ -273,7 +300,7 @@ impl Lattice<'_> {
             stock: &stock,
             paired,
         };
-        let positions = net.fair(grid, &original, &material, &locked, fit)?;
+        let positions = net.fair(grid, &original, material, &locked, fit)?;
         net.finish(grid, original, positions, &locked, false)
     }
 }
@@ -442,19 +469,35 @@ impl Domain {
         } else {
             Vec::new()
         };
-        let build = |lattice: Lattice<'_>| lattice.fit(self, design, &inside, &contacts)?.trim(self, masks, target);
-        if let Some((grid, map)) = self.grid.paired()
-            && let Ok(result) = build(Lattice {
+        let build = |lattice: Lattice<'_>, material: &[bool]| {
+            lattice
+                .fit(self, design, &inside, &contacts, material)?
+                .trim(self, masks, target)
+        };
+        let mut paired = self.grid.paired();
+        while let Some((grid, map)) = paired {
+            let lattice = Lattice {
                 grid: &grid,
                 map: Some(&map),
-            })
-        {
-            return Ok(result);
+            };
+            let material = lattice.occupancy(&self.grid, design);
+            let split = lattice.splits(rules, &self.grid, &design.material, &material);
+            if split.iter().any(|axis| axis.contains(&true)) {
+                paired = grid.split_pairs(&self.grid, &split);
+                continue;
+            }
+            if let Ok(result) = build(lattice, &material) {
+                return Ok(result);
+            }
+            break;
         }
-        build(Lattice {
-            grid: &self.grid,
-            map: None,
-        })
+        build(
+            Lattice {
+                grid: &self.grid,
+                map: None,
+            },
+            &design.material,
+        )
     }
 }
 
@@ -468,6 +511,58 @@ mod tests {
     // Eight samples per millimetre leave several rings on each side of
     // the middle third even at twice the pitch.
     const PITCH: f64 = 0.125;
+
+    #[test]
+    fn grouped_cells_must_share_a_side_to_meet() {
+        let (world, study) = bar();
+        let mut domain = Domain::new(&world, &study).unwrap();
+        let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+        let (rules, _) = Rules::new(&mut domain, &system).unwrap();
+        let grid = &domain.grid;
+        for (neighbour, count) in [([1, 0, 0], 0), ([1, 1, 0], 2), ([1, 1, 1], 1)] {
+            let mut material = vec![false; grid.count()];
+            material[0] = true;
+            material[grid.index(neighbour)] = true;
+            assert_eq!(rules.pinches(grid, &material).count(), count);
+        }
+    }
+
+    #[test]
+    fn a_local_collapse_retracts_both_images_and_leaves_distant_controls_untouched() {
+        let (world, mut study) = bar();
+        study.resolution = Resolution::Volume(0.125);
+        let mut domain = Domain::new(&world, &study).unwrap();
+        let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+        let (_, initial) = Rules::new(&mut domain, &system).unwrap();
+        domain.grid.mirror[1] = true;
+        let grid = &domain.grid;
+        let lattice = Lattice { grid, map: None };
+        let mut net = lattice
+            .fit(&domain, &initial, &domain.inside, &[], &initial.material)
+            .unwrap();
+        let images = net.local.as_ref().unwrap();
+        assert!(!images.is_empty());
+        let (face, quad) = net.cage.faces().next().unwrap();
+        let depth = net.retreat_depth(&[face], images);
+        assert!(images.iter().any(|&(i, first)| depth[i] == 0 && depth[first] == 0));
+        for &(i, first) in images {
+            assert_eq!(depth[i], depth[first]);
+        }
+        let mut builder = CageBuilder::new(&net.cage);
+        let [a, b, _, _] = *quad.corners() else {
+            panic!("a Cartesian quad")
+        };
+        builder.set_position(a, net.cage.vertex(b).position());
+        net.cage = builder.finish().cage;
+        let previous = net.cage.clone();
+        let far = previous.vertices().filter(|(_, v)| v.position().x > 10.).count();
+        assert!(far > 0);
+        net.limit().unwrap();
+        assert_ne!(net.cage.vertex(a).position(), previous.vertex(a).position());
+        for (id, vertex) in previous.vertices().filter(|(_, v)| v.position().x > 10.) {
+            assert_eq!(net.cage.vertex(id).position(), vertex.position());
+        }
+    }
 
     #[test]
     fn opposing_contact_pads_share_the_clearance_and_leave_half_the_slot_open() {
@@ -536,7 +631,8 @@ mod tests {
                 map: Some(&map),
             },
         ] {
-            let mut boundary = lattice.fit(&domain, &design, &domain.inside, &[]).unwrap();
+            let material = lattice.occupancy(grid, &design);
+            let mut boundary = lattice.fit(&domain, &design, &domain.inside, &[], &material).unwrap();
             let surface = boundary.limit().unwrap();
             let cage = &boundary.cage;
             let layout = cage.compact_layout().unwrap();

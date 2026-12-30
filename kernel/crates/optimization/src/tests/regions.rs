@@ -701,6 +701,85 @@ fn the_printed_plate_settles_with_two_loaded_sleeves() {
     domain.grid.support.unwrap().check(built.body(id)).unwrap();
 }
 
+/// A plate drilled on an inclined axis. Three shallow pads on the front
+/// are clamped, a fourth pad on top carries the load.
+fn three_pad_mount() -> (World, Study) {
+    let (mut world, mut study) = bar();
+    let x = 46.47140221402214;
+    let z = 43.035056758190876;
+    let blank = block(&mut world, Vec3::new(-x, -100., -z), Vec3::new(2. * x, 100., 2. * z));
+    let (s, c) = pm_numerics::sin_cos(20.0f64.to_radians());
+    let axis = Vec3::new(s, 0., c);
+    let centre = Vec3::new(-6.679035378141561 / c, -71.3432858299667, 0.);
+    let tool = bore(&mut world, centre - axis * 100., axis, Vec3::Y, 8.752767059607757, 200.);
+    let drilled = world.boolean(blank, &[tool], BoolOp::Subtract).unwrap().bodies[0];
+    let pads = [
+        (33.89407746466324, 29.834728822110705, 5.103449657690765),
+        (-34.7873328004816, 25.26920155015021, 6.403009521240366),
+        (26.847285370985087, -31.303636385012453, 5.856626025574607),
+    ];
+    let feet = pads.map(|(x, z, r)| bore(&mut world, Vec3::new(x, 0., z), Vec3::Y, -Vec3::X, r, 4.));
+    let backed = world.boolean(drilled, &feet, BoolOp::Unite).unwrap().bodies[0];
+    let centre = Vec3::new(-13.731549815498155, -79.10885535658946, z);
+    let radius = 6.357219839449502;
+    let pin = bore(&mut world, centre, Vec3::Z, Vec3::X, radius, 10.);
+    let body = world.boolean(backed, &[pin], BoolOp::Unite).unwrap().bodies[0];
+    let end = |r| with_area(&world, body, TAU * r * r / 2.);
+    study.source = body;
+    study.material = aluminium();
+    study.fixed = pads.map(|(_, _, r)| end(r)).to_vec();
+    study.loads = vec![(vec![end(radius)], Action::Force(-Vec3::Z * 100.))];
+    study.limits = vec![Limit::MassFraction(0.20)];
+    study.resolution = Resolution::Automatic(4);
+    (world, study)
+}
+
+#[test]
+fn the_three_pad_mount_keeps_a_smooth_compact_web() {
+    use pm_subd::{EdgeIndex, VertexIndex};
+    let (world, study) = three_pad_mount();
+    let solution = study.solve(&world, None).unwrap();
+    let best = solution.report.best;
+    let cage = &solution.report.cage;
+    assert!(
+        best.mass <= best.original_mass * 0.20 && best.mass >= best.original_mass * 0.19,
+        "{best:?}"
+    );
+    assert!(best.stress < 3.5 && best.compliance < 0.15, "{best:?}");
+    check_volume_cage(&solution);
+    // At most one control per four occupied analysis cells.
+    assert!(4 * cage.vertex_count() < best.cells, "{} controls", cage.vertex_count());
+    // In the free span between pads and bore, compare the limit normal
+    // to the mean direction across each ring. A smooth bend has nearly
+    // equal turns on both sides. A staircase reverses at each step.
+    let topology = cage.topology();
+    let layout = cage.compact_layout().unwrap();
+    let positions = cage.positions();
+    let surface = layout.surface(&positions).unwrap();
+    let normals: Vec<_> = (0..positions.len())
+        .map(|i| layout.limit_normal(&surface, VertexIndex::from_at(i)).unwrap())
+        .collect();
+    let mut sum = vec![Vec3::ZERO; positions.len()];
+    for i in 0..cage.edge_count() {
+        let [a, b] = topology.edge_ends(EdgeIndex::from_at(i)).map(|v| v.at());
+        sum[a] = sum[a] + normals[b];
+        sum[b] = sum[b] + normals[a];
+    }
+    let mut squared = 0.0;
+    let mut count = 0;
+    for (i, &normal) in normals.iter().enumerate() {
+        let p = layout.limit_position(VertexIndex::from_at(i), &positions);
+        if (-65.0..-35.0).contains(&p.y) && p.z.abs() < 20.0 {
+            let difference = normal - sum[i].normalized().unwrap();
+            squared += difference.dot(difference);
+            count += 1;
+        }
+    }
+    assert!(count > 100);
+    let rms = pm_numerics::sqrt(squared / count as f64);
+    assert!(rms < 3.0f64.to_radians(), "normal ripple {rms}");
+}
+
 /// A through channel with two shallow fixture seats across the bottom.
 fn channel_beam() -> (World, Study) {
     let (mut world, mut study) = bar();

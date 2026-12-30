@@ -194,6 +194,42 @@ impl Grid {
             let fixed = if keep_ends { &ends[..] } else { &[] };
             self.group_intervals(axis, PAIR, fixed.iter().copied())
         });
+        Some(self.control_grid(axes))
+    }
+
+    /// Put the original plane back inside each marked pair and its
+    /// reflected image. Other intervals keep both of their end planes.
+    /// Returns none when none of the marks lies on a pair.
+    ///
+    /// # Preconditions
+    /// `self` is a control grid over `fine`, with one mark per control interval.
+    ///
+    /// # Cost
+    /// One scan over the axes and a new template index per resulting cell.
+    pub(crate) fn split_pairs(&self, fine: &Self, split: &[Vec<bool>; 3]) -> Option<(Self, [Vec<usize>; 3])> {
+        let prior = &self.refinement.as_ref().expect("a control grid has a partition").axes;
+        let axes = array::from_fn(|axis| {
+            let mut cursor = 0;
+            let mut widths = Vec::new();
+            let mut coordinates = vec![fine.at(axis, 0)];
+            for (i, &width) in prior[axis].widths.iter().enumerate() {
+                let reflected = self.n[axis] - i - 1;
+                let divide = width > TICKS && (split[axis][i] || self.mirror[axis] && split[axis][reflected]);
+                let copies = if divide { 2 } else { 1 };
+                for _ in 0..copies {
+                    let part = width / copies;
+                    cursor += part / TICKS;
+                    widths.push(part);
+                    coordinates.push(fine.at(axis, cursor));
+                }
+            }
+            Partition { coordinates, widths }
+        });
+        (axes.each_ref().map(|axis| axis.widths.len()) != self.n).then(|| fine.control_grid(axes))
+    }
+
+    /// A Cartesian control grid and the containing interval of every sample along each axis.
+    fn control_grid(&self, axes: [Partition; 3]) -> (Self, [Vec<usize>; 3]) {
         let map = axes.each_ref().map(|p| {
             p.widths
                 .iter()
@@ -204,7 +240,7 @@ impl Grid {
         let mut paired = self.clone();
         let n = axes.each_ref().map(|p| p.widths.len());
         paired.install(axes, n);
-        Some((paired, map))
+        (paired, map)
     }
 
     fn graded_axis(&self, axis: usize, step: usize, boxes: &[Box3]) -> Partition {
@@ -315,6 +351,34 @@ mod tests {
                 }
                 for j in 0..paired.n[a] {
                     assert!((1..=2).contains(&cells.iter().filter(|&&c| c == j).count()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn splitting_a_pair_preserves_remote_spans_and_reflects_only_on_constraint_axes() {
+        let (world, study) = bar();
+        let mut fine = Grid::new(world.body(study.source), study.resolution, &[]).unwrap();
+        fine.n = [12; 3];
+        fine.mirror = [true, false, false];
+        let (coarse, before) = fine.paired().unwrap();
+        let mut split = coarse.n.map(|n| vec![false; n]);
+        split[0][0] = true;
+        assert!(coarse.split_pairs(&fine, &split).is_none());
+        split[0][1] = true;
+        split[1][1] = true;
+        let (grid, after) = coarse.split_pairs(&fine, &split).unwrap();
+        assert_eq!(grid.n, [9, 8, 7]);
+        assert_eq!(after[2], before[2]);
+        for axis in 0..3 {
+            for i in 0..fine.n[axis] - 1 {
+                let expected =
+                    before[axis][i] != before[axis][i + 1] || i == 1 && axis != 2 || i == fine.n[axis] - 3 && axis == 0;
+                let j = after[axis][i + 1];
+                assert_eq!(j != after[axis][i], expected);
+                if expected {
+                    assert_eq!(grid.at(axis, j), fine.at(axis, i + 1));
                 }
             }
         }

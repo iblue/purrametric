@@ -17,7 +17,7 @@ use pm_topology::World;
 const VERSION: u8 = 8;
 /// The fit occupies the high bits of the problem tag. Zero denotes the
 /// constrained construction. The low bit records a verification grid.
-const CONTOUR_VERSION: u8 = 5;
+const CONTOUR_VERSION: u8 = 6;
 /// The small work history is bounded by the number of cycles and mass corrections.
 const SUPPORT_RELATIONS: [Support; 3] = [Support::Cone, Support::Direct, Support::Stack];
 const MOST_STEPS: usize = SUPPORT_RELATIONS.len()
