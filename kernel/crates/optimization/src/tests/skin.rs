@@ -12,8 +12,7 @@ fn check_peak(world: &World, study: &Study, solution: &Solution, near: impl Fn(V
     });
 }
 
-#[test]
-fn the_printed_return_keeps_the_stress_peak_at_the_fixture() {
+fn return_plate() -> (World, Study) {
     let (mut world, mut study) = bar();
     let frame = Frame::new(-Vec3::X * 20., Vec3::X, Vec3::Y).unwrap();
     // Keep the small angular offset of the sketch relative to the build frame.
@@ -27,9 +26,32 @@ fn the_printed_return_keeps_the_stress_peak_at_the_fixture() {
     study.source = source;
     study.fixed = vec![planar(&world, source, -Vec3::Y)];
     study.loads = vec![(vec![planar(&world, source, Vec3::Z)], Action::Force(-Vec3::Z * 1000.))];
+    study.material = aluminium();
+    (world, study)
+}
+
+#[test]
+fn the_mirrored_return_closes_after_mass_correction() {
+    let (world, mut study) = return_plate();
+    study.shapes = vec![Shape::Mirror(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap())];
+    study.resolution = Resolution::Volume(10.);
+    study.limits = vec![Limit::MassFraction(0.30)];
+    let solution = study.start(&world).unwrap().finish().unwrap();
+    let report = &solution.report;
+    assert!(report.mass <= 0.30 * report.best.original_mass);
+    assert!(report.thickness.is_none());
+    // Each mass correction cuts new curves across the chart boundaries.
+    // The final trim must leave every Edge long enough for its tolerances.
+    let world = &solution.prepared;
+    let faces: Vec<_> = world.body(solution.body).faces().map(|f| f.id()).collect();
+    assert!(world.check_faces(&faces).is_empty());
+}
+
+#[test]
+fn the_printed_return_keeps_the_stress_peak_at_the_fixture() {
+    let (world, mut study) = return_plate();
     study.shapes = vec![Shape::Print(Vec3::X, 20.0f64.to_radians())];
     study.resolution = Resolution::Volume(12.0);
-    study.material = aluminium();
     study.limits = vec![Limit::MassFraction(0.43)];
     let solution = study.start(&world).unwrap().finish().unwrap();
     let report = &solution.report;

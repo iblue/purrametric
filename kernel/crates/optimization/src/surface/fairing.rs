@@ -49,6 +49,22 @@ pub(super) enum Fit<'a> {
     },
 }
 
+/// Control positions and the free controls' starting points for the
+/// final projection, both in grid node numbering. Other fits have no step.
+pub(super) struct Fitted {
+    pub(super) positions: Vec<Vec3>,
+    pub(super) before: Vec<(usize, Vec3)>,
+}
+
+impl From<Vec<Vec3>> for Fitted {
+    fn from(positions: Vec<Vec3>) -> Self {
+        Self {
+            positions,
+            before: Vec::new(),
+        }
+    }
+}
+
 /// Two opposite sides of a single layer, paired across the material of a
 /// thin web or the air of a narrow slot. The direction is unit length.
 struct Tie {
@@ -181,7 +197,7 @@ impl Net {
         material: &[bool],
         locked: &[bool],
         fit: Fit<'_>,
-    ) -> Result<Vec<Vec3>, Failure> {
+    ) -> Result<Fitted, Failure> {
         let (pairs, reverse, ties) = if grid.extrude {
             (SECTION_PAIRS, -RELAX, Vec::new())
         } else {
@@ -243,12 +259,13 @@ impl Net {
             }
         }
         if let Fit::Contour { stock, .. } = fit {
-            self.diffuse(&rings, &mut positions, &mut next, &ties, stock, grid.pitch);
+            let before = self.diffuse(&rings, &mut positions, &mut next, &ties, stock, grid.pitch);
+            Ok(Fitted { positions, before })
         } else {
             for ring in rings {
                 positions[ring.at] = grid.confine(positions[ring.at], ring.cap);
             }
+            Ok(positions.into())
         }
-        Ok(positions)
     }
 }

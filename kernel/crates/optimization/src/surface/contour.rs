@@ -6,7 +6,7 @@ use std::{array, borrow::Cow};
 
 use pm_analysis::AnalysisWorld;
 use pm_numerics::{Vec3, clamp_exact};
-use pm_subd::Cage;
+use pm_subd::{Cage, CageBuilder};
 use pm_topology::{BodyId, World};
 
 use super::fairing::Fit;
@@ -227,6 +227,46 @@ impl Lattice<'_> {
     }
 }
 
+impl Boundary {
+    /// Each trial starts in a fresh World. A curve grazing a chart corner
+    /// at the trim can leave an Edge shorter than its minimum size.
+    fn trim_trial(&mut self, domain: &Domain, masks: &Masks) -> Result<(World, BodyId), Failure> {
+        let mut world = masks.world.clone();
+        let skin = self.build_profile(domain, &mut world)?;
+        let body = masks.finish(&mut world, skin, domain, true, Some(&self.cage))?;
+        let faces: Vec<_> = world.body(body).faces().map(|f| f.id()).collect();
+        if !world.check_faces(&faces).is_empty() {
+            return Err(Failure::Surface);
+        }
+        Ok((world, body))
+    }
+
+    /// Keep the greatest tested projection that admits a checked trim.
+    /// A small retreat retains seven eighths of the smoothing, a half
+    /// step bisects the interval, and the final trial uses diffusion alone.
+    fn trim(mut self, domain: &Domain, masks: &Masks) -> Result<(World, BodyId, Cage), Failure> {
+        const SMALL_RETREAT: f64 = 1.0 / 8.0;
+        const HALF_STEP: f64 = 0.5;
+        let projected = self.cage.clone();
+        let mut trial = self.trim_trial(domain, masks);
+        if !self.before_projection.is_empty() {
+            for retreat in [SMALL_RETREAT, HALF_STEP, 1.0] {
+                if trial.is_ok() {
+                    break;
+                }
+                let mut builder = CageBuilder::new(&projected);
+                for &(id, start) in &self.before_projection {
+                    let end = projected.vertex(id).position();
+                    builder.set_position(id, start * retreat + end * (1.0 - retreat));
+                }
+                self.cage = builder.finish().cage;
+                trial = self.trim_trial(domain, masks);
+            }
+        }
+        trial.map(|(world, body)| (world, body, self.cage))
+    }
+}
+
 impl Domain {
     /// Build and trim a free volume in a private World. A paired lattice can
     /// pinch at a diagonal or produce a sliver at the trim. Retry the full
@@ -241,7 +281,7 @@ impl Domain {
     ///
     /// # Cost
     /// Linear storage in the grid, a sorted boundary edge map and at most
-    /// two limit conversions and stock intersections.
+    /// four checked stock intersections per lattice with projection, one without.
     pub(crate) fn contour(
         &self,
         design: &Design,
@@ -256,17 +296,7 @@ impl Domain {
                 inside[i] = true;
             }
         }
-        let build = |lattice: Lattice<'_>| {
-            let mut boundary = lattice.fit(self, design, &inside)?;
-            let mut world = masks.world.clone();
-            let skin = boundary.build_profile(self, &mut world)?;
-            let body = masks.finish(&mut world, skin, self, true, Some(&boundary.cage))?;
-            let faces: Vec<_> = world.body(body).faces().map(|f| f.id()).collect();
-            if !world.check_faces(&faces).is_empty() {
-                return Err(Failure::Surface);
-            }
-            Ok((world, body, boundary.cage))
-        };
+        let build = |lattice: Lattice<'_>| lattice.fit(self, design, &inside)?.trim(self, masks);
         if let Some((grid, map)) = self.grid.paired()
             && let Ok(result) = build(Lattice {
                 grid: &grid,

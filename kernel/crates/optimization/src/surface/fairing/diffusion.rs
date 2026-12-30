@@ -165,6 +165,8 @@ impl Net {
     /// Smooth signed curvature along the free skin and along its extensions
     /// into the stock. Both sets retain the positions of protected controls.
     /// The area vectors and metric are those of the fit before diffusion.
+    /// Return the free control origins for reducing the projection step
+    /// if the resulting stock intersection cannot be resolved.
     ///
     /// # Preconditions
     /// The contour is a closed quad net. All slices have the grid's node
@@ -184,7 +186,7 @@ impl Net {
         ties: &[Tie],
         stock: &[bool],
         pitch: f64,
-    ) {
+    ) -> Vec<(usize, Vec3)> {
         normals.fill(Vec3::ZERO);
         for (corners, _) in &self.faces {
             let origin = positions[corners[0]];
@@ -243,6 +245,13 @@ impl Net {
         }
         Control::limit_travel(&mut controls, &index, positions, ties);
         self.fit_limits(&controls, &index, positions, normals, pitch);
+        if controls
+            .iter()
+            .all(|c| c.origin.coincides(positions[c.ring.at], LINEAR_RESOLUTION))
+        {
+            return Vec::new();
+        }
+        controls.iter().map(|c| (c.ring.at, c.origin)).collect()
     }
 }
 
@@ -286,10 +295,16 @@ mod tests {
         let mut normals = [Vec3::ZERO; 8];
         // The free endpoint has a singular patch by itself. Neither
         // the clearance nor the locked neighbours may pull it.
-        net.diffuse(&rings, &mut points, &mut normals, &[], &stock, 1.0);
+        assert!(
+            net.diffuse(&rings, &mut points, &mut normals, &[], &stock, 1.0)
+                .is_empty()
+        );
         assert_eq!(points, original);
         stock[1] = true;
-        net.diffuse(&rings, &mut points, &mut normals, &[], &stock, 1.0);
+        assert!(
+            net.diffuse(&rings, &mut points, &mut normals, &[], &stock, 1.0)
+                .is_empty()
+        );
         assert_ne!(points[0], original[0]);
         assert_ne!(points[1], original[1]);
         assert_eq!(&points[2..], &original[2..]);

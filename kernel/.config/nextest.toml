@@ -24,3 +24,10 @@ test(=every_part_test_of_the_repository_passes)
 '''
 test-group = 'large'
 threads-required = 12
+
+# The mirrored return builds and checks several full-resolution trims of a
+# large surface. Reserve the 32 threads of the gate during this memory peak.
+[[profile.default.overrides]]
+filter = 'test(=tests::skin::the_mirrored_return_closes_after_mass_correction)'
+test-group = 'large'
+threads-required = 32

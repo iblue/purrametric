@@ -122,6 +122,8 @@ pub(crate) struct Boundary {
     pub(crate) cage: Cage,
     pub(crate) sources: BTreeMap<u32, FaceId>,
     original: Vec<(CageVertexId, Vec3)>,
+    /// Free controls before limit projection, empty on all other boundaries.
+    before_projection: Vec<(CageVertexId, Vec3)>,
 }
 
 /// A displacement down to one eighth of the proposed smoothing step, followed by
@@ -142,6 +144,7 @@ impl Boundary {
             cage: cage.clone(),
             sources: BTreeMap::new(),
             original: Vec::new(),
+            before_projection: Vec::new(),
         }
     }
 
@@ -296,10 +299,11 @@ impl Net {
         self,
         grid: &Grid,
         mut original: Vec<Vec3>,
-        mut positions: Vec<Vec3>,
+        fitted: impl Into<fairing::Fitted>,
         locked: &[bool],
         collar: bool,
     ) -> Result<Boundary, Failure> {
+        let fairing::Fitted { mut positions, before } = fitted.into();
         let Self {
             mut faces,
             edges,
@@ -356,6 +360,10 @@ impl Net {
         if cage.topology().half_edge_count() != 2 * cage.edge_count() {
             return Err(Failure::Surface);
         }
+        let before_projection = before
+            .into_iter()
+            .map(|(i, p)| Ok((id(i)?, p)))
+            .collect::<Result<_, Failure>>()?;
         let original = ids
             .into_iter()
             .zip(original)
@@ -365,6 +373,7 @@ impl Net {
             cage,
             sources,
             original,
+            before_projection,
         })
     }
 }
