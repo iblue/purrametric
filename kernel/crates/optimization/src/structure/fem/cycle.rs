@@ -48,41 +48,45 @@ impl Link {
             parents.dedup();
             let coarse = Basis::new(grid, &parents);
             let mut transpose = vec![Vec::new(); coarse.masters.len()];
-            let mut p = Vec::with_capacity(masters.len());
-            let mut terms = Vec::new();
-            for (i, &node) in masters.iter().enumerate() {
-                // Prolong only into free rows. Interior supports need
-                // not coincide with a coarse corner. Their zero motion
-                // must still contribute to the Galerkin strain energy.
-                terms.clear();
-                if !fixed[node] {
-                    coarse.terms(grid, &parents, node, &mut terms);
-                }
-                for &(j, w) in &terms {
+            let threads = super::threads(masters.len());
+            let p = super::joined(&super::parts(masters.len(), threads), threads, |range| {
+                let mut terms = Vec::new();
+                let row = |&node: &usize| {
+                    // Prolong only into free rows. Interior supports need
+                    // not coincide with a coarse corner. Their zero motion
+                    // must still contribute to the Galerkin strain energy.
+                    terms.clear();
+                    if !fixed[node] {
+                        coarse.terms(grid, &parents, node, &mut terms);
+                    }
+                    terms.clone()
+                };
+                masters[range.clone()].iter().map(row).collect()
+            });
+            for (i, row) in p.iter().enumerate() {
+                for &(j, w) in row {
                     transpose[j].push((i, w));
                 }
-                p.push(terms.clone());
             }
             let fine = levels.last().map_or(pattern, |t| &t.pattern);
-            let mut output = Pattern::with_capacity(transpose.len());
-            let mut marker = vec![usize::MAX; transpose.len()];
-            let mut columns = Vec::new();
-            for (i, row) in transpose.iter().enumerate() {
-                columns.push(i);
-                marker[i] = i;
-                for &(j, _) in row {
-                    for &q in &fine.columns[fine.rows[j].clone()] {
-                        for &(k, _) in &p[q] {
-                            if marker[k] != i {
-                                columns.push(k);
-                                marker[k] = i;
+            let output = Pattern::new(transpose.len(), |range, rows| {
+                let mut marker = vec![usize::MAX; transpose.len()];
+                for i in range {
+                    rows.add([i]);
+                    marker[i] = i;
+                    for &(j, _) in &transpose[i] {
+                        for &q in &fine.columns[fine.rows[j].clone()] {
+                            for &(k, _) in &p[q] {
+                                if marker[k] != i {
+                                    rows.add([k]);
+                                    marker[k] = i;
+                                }
                             }
                         }
                     }
+                    rows.finish();
                 }
-                output.append(&mut columns);
-            }
-            output.divide();
+            });
             masters = coarse.masters;
             let locked: Vec<_> = masters
                 .iter()
@@ -102,16 +106,33 @@ impl Link {
         levels
     }
 
+    #[cfg(test)]
+    pub(super) fn rows(&self) -> usize {
+        self.transpose.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn pattern(&self) -> &Pattern {
+        &self.pattern
+    }
+
+    /// The Galerkin blocks of the coarse level, its rows divided among threads.
+    pub(super) fn aggregate(&self, fine: &Pattern, matrix: &[Block]) -> Vec<Block> {
+        let threads = super::threads(fine.rows.len());
+        let rows = super::parts(self.transpose.len(), threads);
+        super::joined(&rows, threads, |rows| self.reduce(fine, matrix, rows.clone()))
+    }
+
     /// The two sparse products are taken one row at a time. Temporary
     /// accumulators are cleared only at columns touched by this row.
-    fn aggregate(&self, fine: &Pattern, matrix: &[Block]) -> Vec<Block> {
+    pub(super) fn reduce(&self, fine: &Pattern, matrix: &[Block], rows: Range<usize>) -> Vec<Block> {
         let mut work = vec![Mat3::ZERO; fine.rows.len()];
         let mut sums = vec![Mat3::ZERO; self.transpose.len()];
         let mut stamp = vec![usize::MAX; fine.rows.len()];
         let mut touched = Vec::new();
-        let mut values = Vec::with_capacity(self.pattern.columns.len());
-        for (i, row) in self.transpose.iter().enumerate() {
-            for &(j, w) in row {
+        let mut values = Vec::new();
+        for i in rows {
+            for &(j, w) in &self.transpose[i] {
                 for k in fine.rows[j].clone() {
                     let col = fine.columns[k];
                     if stamp[col] != i {

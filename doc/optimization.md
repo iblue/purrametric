@@ -52,6 +52,8 @@ The mesh is an octree over the address lattice, a grid that only names positions
 
 A solve runs on up to eight threads and has the bits of a solve on one. The block Gauss–Seidel sweeps of the preconditioner read the new values of the rows before them, so their rows are divided into chunks that end where a row is not coupled to its predecessor. Each chunk waits for the chunks whose rows it reads. The threads take the chunks by the earliest time at which enough threads could start them. On an adaptive mesh these dependencies let about eight chunks run side by side. Restriction and the finest product add at each node in the order of the rows and elements, and one thread adds each scalar product in the order of the components.
 
+The density filter runs on the same threads. The element matrices, the coarse matrices of the preconditioner and the parts of a new mesh are divided into ranges of rows, elements or lattice planes. Each range is computed as on one thread and the ranges are joined in their order. The number of threads follows from the size of the mesh, up to eight.
+
 The computing time is a budget of work. It counts seconds of a reference processor that runs one thread, computed from the elements and solver rounds of each step, and no clock is read. The same study therefore takes the same steps on the same meshes on every machine and under any load, and a faster machine finishes sooner.
 
 | Work | Reference time |

@@ -17,11 +17,11 @@ use cycle::{Cycle, Link};
 use incidence::Incidence;
 use pm_numerics::{Comparison, MEASURE_ACCURACY, compare_with_tolerance, larger_exact, sqrt};
 use pm_trace::Member;
-use shared::{Triples, dots};
+use shared::{Sums, Triples, dot};
 use sparse::Assembly;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 use tree::{Basis, Cube, Tree};
 
 /// Relative allowance for retaining a warm start after a change of
@@ -35,6 +35,32 @@ const NODES_PER_THREAD: usize = 2048;
 /// The most threads of a solve. The dependencies between the rows of an adaptive mesh let
 /// hardly more of them work at the same time in a sweep.
 const THREADS: usize = 8;
+
+/// The threads that work on a level with the given number of independent nodes.
+fn threads(nodes: usize) -> usize {
+    (1 + nodes / NODES_PER_THREAD).min(THREADS)
+}
+
+/// Parts of a list per thread. Threads that finish early take over from slower ones.
+const PARTS_PER_THREAD: usize = 2;
+
+/// Consecutive ranges that together cover `0..items`, for the given number of threads. A
+/// single thread gets one range.
+fn parts(items: usize, threads: usize) -> Vec<Range<usize>> {
+    let count = if threads == 1 { 1 } else { threads * PARTS_PER_THREAD };
+    let bound = |k: usize| k * items / count;
+    (0..count).map(|k| bound(k)..bound(k + 1)).collect()
+}
+
+/// The lists of all items, computed on several threads and joined in the order of the items.
+fn joined<I: Sync, T: Send>(items: &[I], threads: usize, list: impl Fn(&I) -> Vec<T> + Sync) -> Vec<T> {
+    let lists = pm_trace::map_parallel(items, threads, |_, item| list(item));
+    let mut lists = lists.into_iter();
+    let mut out = lists.next().unwrap_or_default();
+    out.reserve(lists.as_slice().iter().map(Vec::len).sum());
+    lists.for_each(|list| out.extend(list));
+    out
+}
 
 /// Lattice cells that need more than a coarse average, one entry per cell or none at all.
 #[derive(Clone, Debug, Default)]
@@ -281,9 +307,9 @@ impl Fem {
             load[3 * i..3 * i + 3].fill(0.0);
         }
         let walls: Vec<_> = tree.cubes.iter().map(|cube| cube.wall(grid, &borders.open)).collect();
-        let assembly = Assembly::new(&basis, &cells, &elements, &walls, radius)?;
-        let links = Link::hierarchy(system, &tree.cubes, &basis, &assembly.pattern);
         let incidence = Incidence::new(&basis, &cells);
+        let assembly = Assembly::new(&basis, &incidence, &cells, &elements, &walls, radius)?;
+        let links = Link::hierarchy(system, &tree.cubes, &basis, &assembly.pattern);
         Ok(Self {
             active: active.to_vec(),
             locked,
@@ -330,7 +356,7 @@ impl Fem {
     /// The solution replaces the warm start in independent node order.
     pub(crate) fn filter(&self, sites: &Sites, values: &[f64], warm: &mut Arc<[f32]>) -> Result<Vec<f64>, Failure> {
         let rhs = self.integrate(sites, values);
-        self.assembly.solve(&self.basis, &self.cells, &rhs, warm)?;
+        self.assembly.solve(&self.incidence, &rhs, warm, self.threads())?;
         let corners: Vec<f64> = (0..self.basis.corners())
             .map(|c| self.basis.row(c).iter().map(|&(i, w)| f64::from(warm[i]) * w).sum())
             .collect();
@@ -406,7 +432,7 @@ impl Fem {
                 return Err(Failure::Equilibrium);
             }
         }
-        let values = self.assembly.stiffness(&cells, &self.elements);
+        let values = self.assembly.stiffness(&cells, &self.elements, self.threads());
         let cycle = Cycle::new(&self.assembly.pattern, values, &self.fixed, &self.links)?;
         let (u, rounds) = self.iterate(&cells, previous, (tol, maxit), &cycle, self.threads())?;
         let full = self.expand(&u);
@@ -489,9 +515,9 @@ impl Fem {
         self.constrain(member, out);
     }
 
-    /// The threads that a solve on this mesh is worth.
+    /// The threads that a pass over this mesh is worth.
     fn threads(&self) -> usize {
-        (1 + self.basis.masters.len() / NODES_PER_THREAD).min(THREADS)
+        threads(self.basis.masters.len())
     }
 
     /// Flexible conjugate gradients on up to `threads` threads. The preconditioned
@@ -546,8 +572,8 @@ impl Fem {
             forces,
             sums,
         } = work;
-        let norm = |a| {
-            let [square] = dots(member, sums, [(a, a)]);
+        let norm = |a: &Triples<f64>| {
+            let [square] = sums.of(member, [&|| dot(a, a)]);
             sqrt(square)
         };
         let size = norm(load);
@@ -582,7 +608,7 @@ impl Fem {
             cycle.apply(member, rhs, correction);
             z.fill(member, |i| correction.get(i).map(f64::from));
             self.constrain(member, z);
-            let [next, last] = dots(member, sums, [(r, z), (old, z)]);
+            let [next, last] = sums.of(member, [&|| dot(r, z), &|| dot(old, z)]);
             if !positive(next) {
                 return Err(Failure::Equilibrium);
             }
@@ -597,7 +623,7 @@ impl Fem {
                 array::from_fn(|a| z[a] + beta * p[a])
             });
             self.apply(member, cells, p, forces, q);
-            let [curvature] = dots(member, sums, [(p, q)]);
+            let [curvature] = sums.of(member, [&|| dot(p, q)]);
             if !positive(curvature) {
                 return Err(Failure::Equilibrium);
             }
@@ -635,7 +661,7 @@ struct Work {
     correction: Triples<f32>,
     /// Three components per corner of every element.
     forces: Triples<f64>,
-    sums: [AtomicU64; 2],
+    sums: Sums,
 }
 
 impl Work {
@@ -651,7 +677,7 @@ impl Work {
             rhs: Triples::new(nodes),
             correction: Triples::new(nodes),
             forces: Triples::new(CORNERS * elements),
-            sums: Default::default(),
+            sums: Sums::default(),
         }
     }
 }

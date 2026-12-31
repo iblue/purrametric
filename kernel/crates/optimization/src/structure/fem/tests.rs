@@ -443,7 +443,7 @@ fn a_solve_on_several_threads_has_the_bits_of_a_single_one() {
     for (e, cell) in cells.iter_mut().enumerate() {
         cell.scale = if e % 5 == 0 { 1.0e-3 } else { 1.0 };
     }
-    let values = mesh.assembly.stiffness(&cells, &mesh.elements);
+    let values = mesh.assembly.stiffness(&cells, &mesh.elements, 1);
     let cycle = Cycle::new(&mesh.assembly.pattern, values, &mesh.fixed, &mesh.links).unwrap();
     let solve = |previous: &[f64], tol, threads| {
         let (u, rounds) = mesh.iterate(&cells, previous, (tol, 150), &cycle, threads).unwrap();
@@ -458,4 +458,160 @@ fn a_solve_on_several_threads_has_the_bits_of_a_single_one() {
         assert_eq!(solve(&[], 1e-4, threads), cold, "{threads}");
         assert_eq!(solve(&start, 1e-7, threads), warm, "{threads}");
     }
+}
+
+#[test]
+fn parts_cover_all_items_once_in_order() {
+    assert_eq!(parts(7, 1).len(), 1);
+    for (items, threads) in [(7, 1), (0, 3), (2, 8), (1000, 8)] {
+        let all: Vec<_> = parts(items, threads).into_iter().flatten().collect();
+        assert_eq!(all, (0..items).collect::<Vec<_>>());
+        assert_eq!(joined(&parts(items, threads), threads, |r| r.clone().collect()), all);
+    }
+}
+
+#[test]
+fn the_operators_on_several_threads_have_the_bits_of_plain_loops() {
+    let (_, mesh) = graded_mesh();
+    let mut cells = mesh.cells.clone();
+    for (e, cell) in cells.iter_mut().enumerate() {
+        cell.scale = 1.0 / (1 + e % 7) as f64;
+    }
+    let bits = |blocks: &[sparse::Block]| blocks.iter().map(|b| b.0.map(f32::to_bits)).collect::<Vec<_>>();
+    // Each element adds its blocks in turn.
+    let pattern = &mesh.assembly.pattern;
+    let mut plain = vec![sparse::Block::default(); pattern.columns.len()];
+    for cell in &cells {
+        let k = &mesh.elements[cell.template].stiffness.0;
+        let hanging = cell.nodes.iter().any(|&node| mesh.basis.row(node).len() > 1);
+        for (a, &row) in cell.nodes.iter().enumerate() {
+            for &(i, wi) in mesh.basis.row(row) {
+                for (b, &column) in cell.nodes.iter().enumerate() {
+                    for &(j, wj) in mesh.basis.row(column) {
+                        let range = pattern.rows[i].clone();
+                        let slot = range.start + pattern.columns[range].binary_search(&j).unwrap();
+                        let weight = if hanging {
+                            (wi * wj) as f32 * cell.scale as f32
+                        } else {
+                            cell.scale as f32
+                        };
+                        for (at, v) in plain[slot].0.iter_mut().enumerate() {
+                            *v += k[3 * a + at / 3][3 * b + at % 3] as f32 * weight;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let threads = mesh.threads();
+    assert!(threads > 1);
+    for threads in [1, threads] {
+        assert_eq!(
+            bits(&mesh.assembly.stiffness(&cells, &mesh.elements, threads)),
+            bits(&plain)
+        );
+    }
+    // The coarse matrices in one part and in several.
+    let mut fine = (pattern, plain);
+    for link in &mesh.links {
+        let n = link.rows();
+        let whole = link.reduce(fine.0, &fine.1, 0..n);
+        let split = joined(&parts(n, 5), 5, |rows| link.reduce(fine.0, &fine.1, rows.clone()));
+        assert_eq!(bits(&split), bits(&whole));
+        assert_eq!(bits(&link.aggregate(fine.0, &fine.1)), bits(&whole));
+        fine = (link.pattern(), whole);
+    }
+}
+
+#[test]
+fn the_filter_on_several_threads_has_the_bits_of_a_single_one() {
+    let (_, mesh) = graded_mesh();
+    let integrals: Vec<_> = (0..mesh.count())
+        .map(|e| f64::from(u8::from(e % 3 == 0)) / (1 + e % 11) as f64)
+        .collect();
+    let solve = |start: &Arc<[f32]>, threads| {
+        let mut x = start.clone();
+        mesh.assembly
+            .solve(&mesh.incidence, &integrals, &mut x, threads)
+            .unwrap();
+        x
+    };
+    let bits = |x: &[f32]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    let none = Arc::from([]);
+    let cold = solve(&none, 1);
+    assert!(cold.iter().any(|v| v.is_normal()));
+    let start: Arc<[f32]> = cold.iter().map(|v| 0.5 * v).collect();
+    let warm = solve(&start, 1);
+    for threads in [2, 5, 8] {
+        assert_eq!(bits(&solve(&none, threads)), bits(&cold));
+        assert_eq!(bits(&solve(&start, threads)), bits(&warm));
+    }
+}
+
+#[test]
+fn the_tree_joins_every_group_of_balanced_siblings_and_no_other() {
+    let (domain, system, mesh) = bar_mesh(Resolution::Volume(0.008));
+    let grid = &domain.grid;
+    assert!(threads(grid.count()) > 1);
+    let depth = mesh.tree.depth;
+    // Wanted levels that change from one block of cells to the next, and a hole.
+    let want: Vec<_> = (0..grid.count())
+        .map(|i| {
+            let block = grid.coordinates(i).map(|x| x / 6);
+            depth - (block[0] + 2 * block[1] + 3 * block[2]) % (depth + 1)
+        })
+        .collect();
+    let active: Vec<_> = (0..grid.count())
+        .map(|i| {
+            let [x, y, _] = grid.coordinates(i);
+            !(20..31).contains(&x) || !(5..12).contains(&y)
+        })
+        .collect();
+    let tree = Tree::build(&system, &active, &mesh.locked, &[], &want);
+    // Every cube in turn, with the smallest neighbor found among all cells around it.
+    let mut width = vec![1; grid.count()];
+    for l in (0..depth).rev() {
+        let step = 1 << (depth - l);
+        let old = width.clone();
+        for low in (0..grid.count()).map(|i| grid.coordinates(i)) {
+            let cube = Cube { low, size: step };
+            if (0..3).any(|a| !low[a].is_multiple_of(step) || low[a] + step > grid.n[a]) {
+                continue;
+            }
+            let near = |p: usize| {
+                let at = grid.coordinates(p);
+                let around = |a: usize| at[a].saturating_sub(1)..(at[a] + 2).min(grid.n[a]);
+                around(2).all(|z| {
+                    around(1).all(|y| {
+                        around(0).all(|x| {
+                            let i = grid.index([x, y, z]);
+                            !active[i] || old[i] >= step / 2
+                        })
+                    })
+                })
+            };
+            let supported = cube
+                .cells(grid)
+                .any(|p| system.cells[p].nodes.iter().any(|&i| mesh.locked[i]));
+            let partial = depth > tree::INITIAL + 1 && step == 2;
+            if cube
+                .cells(grid)
+                .all(|p| (active[p] && want[p] <= l || !active[p] && partial) && old[p] == step / 2 && near(p))
+                && cube.cells(grid).any(|p| active[p])
+                && (!supported || cube.clamps(grid, &mesh.locked))
+            {
+                cube.cells(grid).for_each(|p| width[p] = step);
+            }
+        }
+    }
+    let sizes: Vec<_> = tree
+        .leaves
+        .iter()
+        .map(|&leaf| tree.cubes.get(leaf).map(|cube| cube.size))
+        .collect();
+    assert!((0..grid.count()).all(|p| !active[p] || sizes[p] == Some(width[p])));
+    let mut distinct: Vec<_> = tree.cubes.iter().map(|cube| cube.size).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert!(distinct.len() > 2);
 }

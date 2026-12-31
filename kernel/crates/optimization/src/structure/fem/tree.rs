@@ -70,7 +70,7 @@ impl Cube {
     /// Whether interpolation from the corners alone clamps precisely the
     /// clamped lattice nodes of this cube. A coarse corner then stands for
     /// the support around it without extending or shortening it.
-    fn clamps(self, grid: &Grid, locked: &[bool]) -> bool {
+    pub(super) fn clamps(self, grid: &Grid, locked: &[bool]) -> bool {
         let corners = self.nodes(grid).map(|i| locked[i]);
         let high = self.high(grid);
         (self.low[2]..=high[2]).all(|z| {
@@ -172,45 +172,60 @@ impl Tree {
             .iter()
             .map(|c| c.nodes.iter().any(|&i| locked[i]))
             .collect();
-        let mut touch = vec![usize::MAX; grid.node_count()];
+        let threads = super::threads(grid.count());
+        // The smallest width of the active cells at each lattice node, one plane of nodes
+        // after the other. A plane meets the cells on both of its sides.
+        let [columns, rows, layers] = grid.n;
+        let plane = grid.node([0, 0, 1]);
+        let nodes = super::parts(layers + 1, threads);
+        let touching = |width: &[usize]| {
+            super::joined(&nodes, threads, |planes| {
+                let first = planes.start * plane;
+                let mut touch = vec![usize::MAX; planes.len() * plane];
+                for i in grid.index([0, 0, planes.start.saturating_sub(1)])..grid.index([0, 0, planes.end.min(layers)])
+                {
+                    if active[i] {
+                        for j in system.cells[i].nodes {
+                            if let Some(least) = j.checked_sub(first).and_then(|j| touch.get_mut(j)) {
+                                *least = width[i].min(*least);
+                            }
+                        }
+                    }
+                }
+                touch
+            })
+        };
         // Polar chords are distinct physical edges. Merging angular
         // intervals would change the domain and nodal load moment.
         if !grid.polar() {
             for l in (0..depth).rev() {
                 let step = 1 << (depth - l);
-                touch.fill(usize::MAX);
-                for (i, &size) in width.iter().enumerate() {
-                    if active[i] {
-                        for j in system.cells[i].nodes {
-                            touch[j] = touch[j].min(size);
-                        }
-                    }
-                }
-                for k in (0..grid.n[2]).step_by(step) {
-                    for j in (0..grid.n[1]).step_by(step) {
-                        for i in (0..grid.n[0]).step_by(step) {
-                            let cube = Cube {
-                                low: [i, j, k],
-                                size: step,
-                            };
-                            if (0..3).any(|a| cube.low[a] + step > grid.n[a]) {
-                                continue;
-                            }
-                            let whole = |p: usize| {
-                                (active[p] && want[p] <= l || !active[p] && partial(depth, step))
-                                    && resolved.get(p) != Some(&true)
-                                    && width[p] == step / 2
-                                    && system.cells[p].nodes.iter().all(|&q| touch[q] >= step / 2)
-                            };
-                            if cube.cells(grid).all(whole)
-                                && cube.cells(grid).any(|p| active[p])
-                                && (!cube.cells(grid).any(|p| supported[p]) || cube.clamps(grid, locked))
-                            {
-                                for p in cube.cells(grid) {
-                                    width[p] = step;
-                                }
-                            }
-                        }
+                let touch = touching(&width);
+                // Whether a cube joins depends on its own cells and on the nodes, not on
+                // the other cubes of this size.
+                let joins = |cube: &Cube| {
+                    let whole = |p: usize| {
+                        (active[p] && want[p] <= l || !active[p] && partial(depth, step))
+                            && resolved.get(p) != Some(&true)
+                            && width[p] == step / 2
+                            && system.cells[p].nodes.iter().all(|&q| touch[q] >= step / 2)
+                    };
+                    cube.cells(grid).all(whole)
+                        && cube.cells(grid).any(|p| active[p])
+                        && (!cube.cells(grid).any(|p| supported[p]) || cube.clamps(grid, locked))
+                };
+                // The cubes that fit into the lattice.
+                let slabs = super::parts(layers / step, threads);
+                let cubes = super::joined(&slabs, threads, |slab| {
+                    let low = slab.clone().flat_map(|k| {
+                        (0..rows / step)
+                            .flat_map(move |j| (0..columns / step).map(move |i| [i, j, k].map(|a| a * step)))
+                    });
+                    low.map(|low| Cube { low, size: step }).filter(joins).collect()
+                });
+                for cube in cubes {
+                    for p in cube.cells(grid) {
+                        width[p] = step;
                     }
                 }
             }
