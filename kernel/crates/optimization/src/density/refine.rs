@@ -30,8 +30,8 @@ const RETAINED: f64 = 0.9;
 /// leaves, and the blurred regions of a layout with eight times as many.
 const BORDER_GROWTH: f64 = 4.0;
 const LAYOUT_GROWTH: f64 = 8.0;
-/// A mesh keeps its finest level as long as the minimum number of steps fits the time, so
-/// one slow solve does not discard the refinement. The same holds for the first level
+/// A mesh keeps its finest level as long as the minimum number of steps fits the budget, so
+/// one solve with many rounds does not discard the refinement. The same holds for the first level
 /// beyond the layout, without which a sharp field has no resolved border.
 const KEEP: f64 = FINE_FORECAST / MIN_FORECAST;
 /// A layout refines further only if half of its time suffices. Load paths need many steps

@@ -66,18 +66,18 @@ pub(crate) struct Layout {
 
 impl Topo {
     /// Forecast of the elements that the finest mesh of a search can have in the given
-    /// seconds. The border between solid and void needs most of them.
+    /// reference seconds. The border between solid and void needs most of them.
     pub(crate) fn capacity(seconds: f64) -> f64 {
         Schedule::capacity(seconds)
     }
 
     /// Initialize the free material uniformly from the mass after subtracting
-    /// the cells at fixed density. The clock starts on the first step.
+    /// the cells at fixed density.
     ///
     /// # Preconditions
     /// The domain, structural operator, rules and initial material refer to
-    /// the same study. The mass in kg, filter radius in mm and time in seconds
-    /// are positive. All prescribed cells are initially present.
+    /// the same study. The mass in kg, filter radius in mm and work budget
+    /// in reference seconds are positive. All prescribed cells are initially present.
     ///
     /// # Errors
     /// Returns the octree construction error if the initial domain cannot
@@ -133,6 +133,11 @@ impl Topo {
             target,
             schedule: Schedule::new(seconds, domain.grid.free_volume()),
         })
+    }
+
+    /// Reference time used by the steps so far in seconds.
+    pub(crate) fn elapsed(&self) -> f64 {
+        self.schedule.elapsed()
     }
 
     /// The mesh of the next equilibrium.
@@ -212,7 +217,7 @@ impl Topo {
         }
     }
 
-    /// Advance the timed continuation by one equilibrium and one optimality
+    /// Advance the continuation by one equilibrium and one optimality
     /// criteria step. A zero estimate means the final sharp field is ready.
     ///
     /// # Preconditions
@@ -234,9 +239,8 @@ impl Topo {
         rules: &Rules,
         initial: &Design,
     ) -> Result<Layout, Failure> {
-        let before = crate::clock::seconds();
         let leaves = self.fem.count();
-        let step = self.schedule.begin(before);
+        let step = self.schedule.begin();
         let mut field = self.physical(system, rules, initial, step.beta, false)?;
         let scale: Vec<_> = field.samples.iter().map(|&rho| Self::stiffness(rho, step.p)).collect();
         let (response, motion) = self.fem.solve(
@@ -250,10 +254,7 @@ impl Topo {
         self.motion = motion.into();
         let (dc, dv) = self.adjoints(&field, system, &response, step.p)?;
         self.update(domain, step.movement, (&dc, &dv))?;
-        let after = crate::clock::seconds();
-        let (remaining, budget) = self
-            .schedule
-            .finish(step, response.compliance, self.fem.count(), before, after);
+        let (remaining, budget) = self.schedule.finish(step, response.compliance, leaves, response.rounds);
         let mut adaptation = (0, 0);
         let mut nodal = Vec::new();
         let mut samples = Vec::new();
@@ -269,6 +270,7 @@ impl Topo {
             let grid = &domain.grid;
             let (want, deepest) = budget.levels(&self.fem, grid, &self.samples, &field.samples, &response.sensitivity);
             let next = self.fem.adapt(system, &want, deepest)?;
+            self.schedule.refit(next.count());
             adaptation = self.fem.changes(&next, grid);
             let sites = Samples::new(&next, system, domain, rules, initial, Some(&self.samples));
             self.motion = next.carry(grid, &self.fem, &self.motion).into();
@@ -360,6 +362,32 @@ mod tests {
             let at = samples[group.cells[0]];
             assert!(group.cells.iter().all(|&i| samples[i] == at));
         }
+    }
+
+    #[test]
+    fn a_repeated_search_takes_the_same_steps_to_the_same_design() {
+        let (world, mut study) = bar();
+        study.resolution = Resolution::Volume(0.125);
+        let mut domain = Domain::new(&world, &study).unwrap();
+        let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+        let (rules, initial) = Rules::new(&mut domain, &system).unwrap();
+        let target = 0.5 * initial.mass;
+        let first = Topo::new(&system, &domain, &rules, &initial, target, 1.0, 0.25).unwrap();
+        let run = |mut topo: Topo, pause: std::time::Duration| {
+            let mut steps = Vec::new();
+            loop {
+                std::thread::sleep(pause);
+                let layout = topo.step(&system, &domain, &rules, &initial).unwrap();
+                steps.push((layout.remaining, layout.leaves, layout.response.compliance));
+                if layout.remaining == 0 {
+                    return (steps, layout.samples, layout.nodal, topo.elapsed());
+                }
+            }
+        };
+        let quick = run(first.clone(), std::time::Duration::ZERO);
+        let slow = run(first, std::time::Duration::from_millis(5));
+        assert!(quick.0.len() > 1 && quick.3 > 0.0);
+        assert_eq!(quick, slow);
     }
 
     #[test]

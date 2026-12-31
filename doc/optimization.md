@@ -50,6 +50,15 @@ The first equilibrium gives a reference for the plots. All loads enter one right
 
 The mesh is an octree over the address lattice, a grid that only names positions. Eight root cubes span the longest side and the search starts at a quarter of a root. Each occupied leaf is a trilinear brick with internal bending modes eliminated by static condensation. Hanging nodes interpolate from the adjacent coarse brick and adjacent leaves differ by at most a factor of two. The tree resolves fixtures, prescribed regions and the boundary of the stock from the start. An elastic solve uses flexible conjugate gradients with a multigrid preconditioner whose finest product acts on element data.
 
+The computing time is a budget of work. It counts seconds of a reference processor that runs one thread, computed from the elements and solver rounds of each step, and no clock is read. The same study therefore takes the same steps on the same meshes on every machine and under any load, and a faster machine finishes sooner.
+
+| Work | Reference time |
+|---|---|
+| Density step | 3 µs per element, and 0.41 µs per element for each round of the equilibrium solver |
+| Preview of a step with its transfer and drawing | 30 ms |
+| New mesh | 3 µs per element |
+| Net fitted to the layout | 5 s for each net that is measured |
+
 The computing time decides how fine the lattice is, because the border between solid and air needs most of the leaves. The lattice is bisected as long as a border of the area of a cube of the same volume, two leaves thick, fits the forecast of leaves for the sharp phase. On a bracket of 181 × 181 × 62 mm this gives the following sizes.
 
 | Computing time | Intervals on the longest side | Finest element | Elements in the sharp phase | Memory |
@@ -64,7 +73,7 @@ The computing time decides how fine the lattice is, because the border between s
 | Which leaves merge | Uniform air down to one level below the initial mesh, and solid with little change in energy. |
 | Deepest level of the layout | One level beyond the initial mesh, or two if half of the layout's time suffices. The density is still blurred there, so finer leaves would fill whole regions. |
 | Deepest level of the sharp phase | The finest level at which the whole border fits the forecast. A border resolved evenly has no steps between fine and coarse patches. |
-| When a level is given up | Only if the minimum number of steps no longer fits. One slow solve does not discard the refinement. |
+| When a level is given up | Only if the minimum number of steps no longer fits. One solve with many rounds does not discard the refinement. |
 
 A free volume has one design variable per leaf. A section, a sector or a print keeps one per lattice cell, because its constraints relate single cells. Its mesh therefore follows other rules.
 
@@ -72,7 +81,7 @@ A free volume has one design variable per leaf. A section, a sector or a print k
 |---|---|
 | Prescribed cells | Stay leaves of their own. Supports hang on them, and a leaf that averages them with free cells hides the layout there. |
 | Border | Splits leaf by leaf in the order of importance within the forecast, because no variable lives on a leaf. |
-| Steps | At least 120, even beyond the computing time. A load path moves by about one cell per step, and a design cut short on a busy machine ends as a weaker layout. |
+| Steps | At least 120, even beyond the computing time. A load path moves by about one cell per step, and a design cut short ends as a weaker layout. |
 
 ### Density steps
 
@@ -93,7 +102,7 @@ A scalar Helmholtz solve smooths the variables. In a free volume the filter cont
 | Mesh adaptation | Every ten coarse or seven sharp steps. Balance the tree and transfer density by volume. |
 | End of layout | Filter the updated variables once more at full sharpness. Use the resulting nodal values and threshold for the volume surface. |
 
-With N lattice cells, L leaves and K nonzero nodal couplings, the field arrays occupy O(N) space and the hierarchy O(L + K) plus the small dense root. An elapsed-time budget can yield a different number of iterations on different runs, and with it a slightly different design. A checkpoint stores the chosen net, history and solved motion so reopening a part does not depend on repeating that search.
+With N lattice cells, L leaves and K nonzero nodal couplings, the field arrays occupy O(N) space and the hierarchy O(L + K) plus the small dense root. A repeated run gives the same design. A checkpoint stores the chosen net, history and solved motion so reopening a part does not depend on repeating that search.
 
 ### Watching a run
 

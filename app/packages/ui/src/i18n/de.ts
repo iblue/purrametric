@@ -31,7 +31,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'opt.time': 'Rechenzeit',
   'opt.seconds': '{value} s',
   'opt.minutes': '{value} min',
-  'opt.timeHelp': 'Zeit für Materialverteilung und Käfiganpassung. Zuschnitt und Prüfung benötigen zusätzliche Zeit.',
+  'opt.timeHelp':
+    'Rechenaufwand für Materialverteilung und Käfiganpassung, angegeben als Zeit auf einem typischen Rechner. Dieselbe Einstellung ergibt immer dasselbe Ergebnis, ein schnellerer Rechner ist früher fertig. Zuschnitt und Prüfung benötigen zusätzliche Zeit.',
   'opt.loss': 'Steifigkeitsverlust durch Glätten',
   'opt.lossHelp':
     'Zulässige Zunahme der Nachgiebigkeit für eine glattere Oberfläche. Kleinere Werte folgen der Materialverteilung genauer.',

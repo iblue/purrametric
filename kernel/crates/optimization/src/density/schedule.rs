@@ -1,5 +1,9 @@
-//! CPU budget for the two continuations. Compliance stabilizes on the coarse
+//! Work budget for the two continuations. Compliance stabilizes on the coarse
 //! layout before the projection sharpens and finer meshes follow the interface.
+//!
+//! The budget is given in seconds of a reference processor. The time used is computed from
+//! the leaves and solver rounds of each step and never read from a clock, so the same study
+//! takes the same steps on the same meshes on every machine and under any load.
 
 use std::cmp::Ordering;
 
@@ -34,9 +38,21 @@ const LAYOUT_FACTOR: f64 = 3.0;
 /// permit an early transition to the sharp phase.
 const SETTLED: usize = 6;
 const WORK_FACTOR: f64 = 4.0;
-/// Forecast from twelve microseconds per leaf until equilibrium timings are
-/// available. Use two fifths of each new measurement to follow changing costs.
-const INITIAL_COST: f64 = 1.2e-5;
+/// Reference seconds per leaf for the assembly, the filters, the projection and the design
+/// update of one step, on a single thread of a desktop processor.
+const LEAF_COST: f64 = 3.0e-6;
+/// Reference seconds per leaf for one conjugate gradient round with its V-cycle.
+const ROUND_COST: f64 = 4.1e-7;
+/// Reference seconds per step for its preview, the transfer to the viewer and the drawing. On a
+/// small mesh they take as long as the step itself.
+const STEP_COST: f64 = 0.03;
+/// Reference seconds per leaf of the new mesh for its tree, interpolation and hierarchy.
+const REFIT_COST: f64 = 3.0e-6;
+/// Rounds of a typical step, for the forecast before the first equilibrium.
+const TYPICAL_ROUNDS: f64 = 22.0;
+/// Forecast of about twelve microseconds per leaf until the rounds of a step are known.
+/// Use two fifths of each new step to follow changing costs.
+const INITIAL_COST: f64 = LEAF_COST + TYPICAL_ROUNDS * ROUND_COST;
 const UPDATE_WEIGHT: f64 = 0.4;
 /// Reserve one fifth of the latest step cost for work fluctuations.
 const RESERVE: f64 = 1.2;
@@ -62,7 +78,7 @@ const MIN_SHARE: f64 = 0.02;
 pub(super) const FINE_FORECAST: f64 = 34.0;
 pub(super) const MIN_FORECAST: f64 = 12.0;
 /// At most two million leaves, about four gigabytes for the matrices of all levels.
-/// Even at a slow measured rate permit a little growth from the initial four thousand.
+/// Even at a high cost per leaf permit a little growth from the initial four thousand.
 const CAP: usize = 2_000_000;
 const MIN_CAP: usize = 4_500;
 /// The layout has at least one subdivision beyond the initial level and another one if its
@@ -101,8 +117,8 @@ struct Start {
     step: usize,
 }
 
-/// Time is measured from the first equilibrium request. Work changes are
-/// counted only at the full exponent, with a new rate after each refit.
+/// Time is the reference time of the steps and refits since the first equilibrium. Work
+/// changes are counted only at the full exponent, with a new rate after each refit.
 #[derive(Clone, Debug)]
 pub(super) struct Schedule {
     /// The time asked for and the time that the minimum number of steps needs beyond it.
@@ -112,7 +128,8 @@ pub(super) struct Schedule {
     fraction: f64,
     /// Whether every leaf is a design variable, as in a free volume.
     free: bool,
-    start: Option<f64>,
+    /// Reference time used so far.
+    elapsed: f64,
     steps: usize,
     sharp: Option<Start>,
     last_adapt: usize,
@@ -131,7 +148,7 @@ impl Schedule {
         )
     }
 
-    /// Start a run of the given length in seconds. In a free volume every leaf of the
+    /// Start a run of the given length in reference seconds. In a free volume every leaf of the
     /// mesh is a design variable.
     pub(super) fn new(seconds: f64, free: bool) -> Self {
         Self {
@@ -139,7 +156,7 @@ impl Schedule {
             seconds,
             fraction: 0.0,
             free,
-            start: None,
+            elapsed: 0.0,
             steps: 0,
             sharp: None,
             last_adapt: 0,
@@ -150,10 +167,9 @@ impl Schedule {
     }
 
     /// The slower of the time and iteration ramps sets each continuation.
-    pub(super) fn begin(&mut self, now: f64) -> Step {
-        let start = *self.start.get_or_insert(now);
+    pub(super) fn begin(&mut self) -> Step {
         let fraction = clamp_exact(
-            (now - start) / self.seconds,
+            self.elapsed / self.seconds,
             self.fraction,
             1.0,
             "elapsed fraction of the budget",
@@ -194,18 +210,23 @@ impl Schedule {
         }
     }
 
-    /// Complete one step and estimate how many more fit, with zero signalling
-    /// that the last design update should be projected for cage construction.
-    pub(super) fn finish(
-        &mut self,
-        step: Step,
-        work: f64,
-        leaves: usize,
-        before: f64,
-        after: f64,
-    ) -> (usize, Option<Budget>) {
-        let dt = after - before;
-        let cost = dt / leaves as f64;
+    /// Reference time used by the steps and refits so far.
+    pub(super) fn elapsed(&self) -> f64 {
+        self.elapsed
+    }
+
+    /// Account for a new mesh with the given number of leaves.
+    pub(super) fn refit(&mut self, leaves: usize) {
+        self.elapsed += REFIT_COST * leaves as f64;
+    }
+
+    /// Complete one step of the given compliance and solver rounds and estimate how many
+    /// more fit, with zero signalling that the last design update should be projected for
+    /// cage construction.
+    pub(super) fn finish(&mut self, step: Step, work: f64, leaves: usize, rounds: usize) -> (usize, Option<Budget>) {
+        let cost = LEAF_COST + ROUND_COST * rounds as f64;
+        let dt = cost * leaves as f64;
+        self.elapsed += dt + STEP_COST;
         self.rate = if self.steps != 0 && self.steps == self.last_adapt {
             cost
         } else {
@@ -221,8 +242,8 @@ impl Schedule {
             };
         }
         self.work = work;
-        let elapsed = after - self.start.expect("the first request starts both clocks");
-        let per_step = self.rate * leaves as f64;
+        let elapsed = self.elapsed;
+        let per_step = self.rate * leaves as f64 + STEP_COST;
         let missing = if self.free {
             0
         } else {
@@ -234,7 +255,8 @@ impl Schedule {
             "time of the run",
         );
         let left = self.seconds - elapsed;
-        let expired = compare_exact(left, RESERVE * dt, "remaining clock budget for a complete step") == Ordering::Less
+        let expired = compare_exact(left, RESERVE * (dt + STEP_COST), "remaining budget for a complete step")
+            == Ordering::Less
             || !super::positive(left);
         if expired && missing == 0 {
             return (0, None);
@@ -267,7 +289,7 @@ impl Schedule {
         (forecast.max(1), budget)
     }
 
-    /// Match the next mesh to the time per leaf measured on this one.
+    /// Match the next mesh to the reference time per leaf on this one.
     fn budget(&self, step: Step, left: f64) -> Budget {
         let seconds = if let Some(sharp) = self.sharp {
             let fraction = 1.0 - (step.fraction - sharp.at) / (1.0 - sharp.at);
@@ -276,7 +298,11 @@ impl Schedule {
             let forecast = if self.free { COARSE_FORECAST } else { TIED_FORECAST };
             larger_exact(MIN_SHARE, LAYOUT - step.fraction, "minimum coarse time") * self.seconds / forecast
         };
-        let room = smaller_exact(CAP as f64, seconds / self.rate, "leaf count within the mesh budget");
+        let room = smaller_exact(
+            CAP as f64,
+            (seconds - STEP_COST) / self.rate,
+            "leaf count within the mesh budget",
+        );
         let level = if self.sharp.is_none() {
             LAYOUT_LEVEL + 1
         } else {
@@ -298,34 +324,43 @@ mod tests {
     #[test]
     fn the_iteration_and_time_ramps_each_bound_the_exponent() {
         let mut schedule = Schedule::new(100.0, true);
-        let first = schedule.begin(0.0);
+        let first = schedule.begin();
         assert_eq!((first.p, first.beta, first.movement), (1.0, 1.0, 0.2));
+        let at = |schedule: &mut Schedule, elapsed: f64| {
+            schedule.elapsed = elapsed;
+            schedule.begin()
+        };
         schedule.steps = 12;
-        assert_eq!(schedule.begin(6.0).p, 1.5);
-        assert_eq!(schedule.begin(24.0).p, 2.0);
+        assert_eq!(at(&mut schedule, 6.0).p, 1.5);
+        assert_eq!(at(&mut schedule, 24.0).p, 2.0);
         schedule.steps = 24;
-        let coarse = schedule.begin(40.0);
+        let coarse = at(&mut schedule, 40.0);
         assert_eq!(coarse.p, 3.0);
-        let (_, budget) = schedule.finish(coarse, 1.0, 4096, 40.0, 40.1);
+        let (_, budget) = schedule.finish(coarse, 1.0, 4096, TYPICAL_ROUNDS as usize);
         assert_eq!(budget.unwrap().level, usize::MAX);
-        assert_eq!(schedule.begin(40.1).beta, 1.0);
+        assert_eq!(schedule.begin().beta, 1.0);
         schedule.steps += 12;
-        assert_eq!(schedule.begin(90.0).beta, 4.0);
+        assert_eq!(at(&mut schedule, 90.0).beta, 4.0);
         schedule.steps += 12;
-        let sharp = schedule.begin(90.0);
+        let sharp = at(&mut schedule, 90.0);
         assert_eq!(sharp.beta, 16.0);
         assert_eq!(sharp.movement, 0.12);
         assert!((sharp.residual - 0.0003).abs() < 1e-15);
-        assert!(matches!(schedule.finish(sharp, 1.0, 4096, 90.0, 96.0), (0, None)));
+        // A step of six seconds leaves less than its own time and the reserve.
+        let leaves = (6.0 / INITIAL_COST) as usize;
+        assert!(matches!(
+            schedule.finish(sharp, 1.0, leaves, TYPICAL_ROUNDS as usize),
+            (0, None)
+        ));
     }
 
     #[test]
     fn six_quiet_full_penalty_steps_start_sharpening_early() {
         let mut schedule = Schedule::new(100.0, true);
         for i in 0..31 {
-            let before = i as f64;
-            let step = schedule.begin(before);
-            let (left, adapt) = schedule.finish(step, 10.0, 4096, before, before + 0.2);
+            schedule.elapsed = f64::from(i);
+            let step = schedule.begin();
+            let (left, adapt) = schedule.finish(step, 10.0, 4096, TYPICAL_ROUNDS as usize);
             assert!(left > 0);
             assert_eq!(schedule.sharp.is_some(), i >= 29);
             assert_eq!(adapt.is_some(), (i + 1) % 10 == 0);
@@ -336,10 +371,10 @@ mod tests {
     #[test]
     fn the_last_tenth_of_the_budget_allows_no_more_refinement() {
         let mut schedule = Schedule::new(100.0, true);
-        schedule.begin(0.0);
         schedule.steps = 9;
-        let phase = schedule.begin(90.0);
-        let (remaining, adapt) = schedule.finish(phase, 1.0, 4096, 90.0, 90.1);
+        schedule.elapsed = 90.0;
+        let phase = schedule.begin();
+        let (remaining, adapt) = schedule.finish(phase, 1.0, 4096, TYPICAL_ROUNDS as usize);
         assert!(adapt.is_none() && remaining > 0);
     }
 
@@ -347,28 +382,43 @@ mod tests {
     fn a_constrained_layout_has_room_for_more_steps_on_fewer_leaves() {
         let [free, tied] = [true, false].map(|free| {
             let mut schedule = Schedule::new(100.0, free);
-            let step = schedule.begin(0.0);
+            let step = schedule.begin();
             schedule.budget(step, 100.0)
         });
         assert!(free.even && !tied.even);
-        assert!((free.leaves * COARSE_FORECAST - tied.leaves * TIED_FORECAST).abs() < 1e-6 * free.leaves);
+        let period = |budget: &Budget, steps: f64| (budget.leaves * INITIAL_COST + STEP_COST) * steps;
+        assert!((period(&free, COARSE_FORECAST) - period(&tied, TIED_FORECAST)).abs() < 1e-9);
     }
 
     #[test]
     fn a_constrained_run_takes_its_minimum_of_steps_beyond_the_time() {
         for (free, steps) in [(true, 1), (false, TIED_STEPS)] {
             let mut schedule = Schedule::new(1.0, free);
+            let leaves = (1.0 / INITIAL_COST) as usize;
             let mut count = 0;
             let last = loop {
-                let now = f64::from(count);
-                let step = schedule.begin(now);
+                let step = schedule.begin();
                 count += 1;
-                if schedule.finish(step, 1.0 + now, 1000, now, now + 1.0).0 == 0 {
+                if schedule.finish(step, count as f64, leaves, TYPICAL_ROUNDS as usize).0 == 0 {
                     break step.beta;
                 }
             };
-            assert_eq!(count as usize, steps);
+            assert_eq!(count, steps);
             assert_eq!(last, if free { 1.0 } else { SHARP });
         }
+    }
+
+    #[test]
+    fn the_time_of_a_run_grows_with_its_leaves_rounds_and_refits() {
+        let mut schedule = Schedule::new(100.0, true);
+        let step = schedule.begin();
+        schedule.finish(step, 1.0, 1_000_000, 10);
+        assert!((schedule.elapsed() - 7.13).abs() < 1e-9);
+        schedule.refit(200_000);
+        assert!((schedule.elapsed() - 7.73).abs() < 1e-9);
+        assert!(
+            (schedule.begin().p - (1.0 + 2.0 / 24.0)).abs() < 1e-12,
+            "one of the ramp's steps"
+        );
     }
 }

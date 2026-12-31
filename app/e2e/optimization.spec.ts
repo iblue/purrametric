@@ -30,7 +30,14 @@ async function pickEnd(page: Page, sign: -1 | 1): Promise<void> {
   await page.mouse.click(at.x, at.y);
 }
 
-// The shortest explicit budget keeps the two full solves within the browser test timeout.
+/**
+ * How long a test that runs a whole study may take, in ms. A study does a fixed amount of work, so a loaded machine
+ * makes it longer and not coarser: the shortest one ends after half a minute on an idle machine, and this leaves it
+ * six times as long.
+ */
+const STUDY_TEST = 180_000;
+
+/** Chooses the shortest explicit budget, which still runs every stage of a study. */
 async function setBudget(page: Page) {
   const time = page.getByRole('slider', { name: 'Computing time' });
   await expect(time).toHaveAttribute('aria-valuetext', '2 min');
@@ -47,6 +54,7 @@ test('a topology study builds a second solid, plots both results and retains its
   page,
   kernel,
 }, info) => {
+  test.setTimeout(STUDY_TEST);
   await page.goto(appUrl(kernel));
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   await openFile(page, { name: 'box.purr', mimeType: 'application/json', buffer: await readFile(BOX) });
@@ -189,6 +197,7 @@ async function wheelView(page: Page): Promise<void> {
 }
 
 test('rotational guides show the six sectors of a wheel under a moment', async ({ page, kernel }, info) => {
+  test.setTimeout(STUDY_TEST);
   const part: { features: [{ hidden: boolean }, unknown, unknown]; rollback: number } = JSON.parse(
     await readFile(RING, 'utf8'),
   );
@@ -291,6 +300,7 @@ test('an unfinished setup stays editable after reload, and a failed study can be
   page,
   kernel,
 }, info) => {
+  test.setTimeout(STUDY_TEST);
   await page.goto(appUrl(kernel));
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   await openFile(page, { name: 'box.purr', mimeType: 'application/json', buffer: await readFile(BOX) });

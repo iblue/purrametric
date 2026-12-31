@@ -28,7 +28,8 @@ export const en = {
   'opt.time': 'Computing time',
   'opt.seconds': '{value} s',
   'opt.minutes': '{value} min',
-  'opt.timeHelp': 'Time for layout and cage fitting. Final trimming and verification take additional time.',
+  'opt.timeHelp':
+    'Amount of computation for layout and cage fitting, given as the time on a typical computer. The same setting always gives the same result, and a faster computer finishes sooner. Final trimming and verification take additional time.',
   'opt.loss': 'Smoothing stiffness loss',
   'opt.lossHelp':
     'Allow this much extra compliance for a smoother surface. A lower value follows the material layout more closely.',

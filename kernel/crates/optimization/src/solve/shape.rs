@@ -7,7 +7,6 @@ mod coverage;
 
 use super::{Candidate, Job, Problem, Progress, Response, Stage};
 use crate::{
-    clock::seconds,
     domain::Domain,
     positive,
     surface::{
@@ -50,6 +49,8 @@ const THICKENING: usize = 3;
 /// step on the measured CAD surface.
 const MASS_MARGIN: f64 = 0.001;
 const PERCENT: f64 = 100.0;
+/// Reference seconds of the work budget for one net with its fit, trims and equilibrium.
+const NET_COST: f64 = 5.0;
 
 fn below(a: f64, b: f64) -> bool {
     matches!(
@@ -76,7 +77,9 @@ pub(super) struct Fitting {
     grown: usize,
     volume: f64,
     work: f64,
-    deadline: f64,
+    /// What the layout leaves of the budget in reference seconds. Every measured net uses
+    /// its share, and the search ends with the next accepted one once nothing is left.
+    left: f64,
     /// Index of the radius and the rounded layout at this radius.
     rung: usize,
     target: Option<Arc<Sdf>>,
@@ -92,13 +95,14 @@ impl Fitting {
     /// falls apart under the least rounding, the least thickening that joins it and the skins
     /// along the walls or the connected material
     /// of the design replaces it.
-    /// `work` is the compliance of the layout and `started` the start of the time budget.
+    /// `work` is the compliance of the layout and `elapsed` its share of the budget in
+    /// reference seconds.
     pub(super) fn new(
         p: &Problem,
         density: (&[f64], f64),
         material: &[bool],
         mass: f64,
-        started: f64,
+        elapsed: f64,
         work: f64,
     ) -> Self {
         let loss = p.study.stiffness_loss;
@@ -121,7 +125,7 @@ impl Fitting {
             grown: 0,
             volume,
             work,
-            deadline: started + p.seconds,
+            left: p.seconds - elapsed,
             rung: 0,
             target: None,
             intervals: Self::first(&p.domain),
@@ -369,10 +373,8 @@ impl Job {
                     progress,
                 })
             });
-        let late = matches!(
-            compare_with_tolerance(seconds(), fitting.deadline, MEASURE_ACCURACY),
-            Comparison::Greater
-        );
+        fitting.left -= NET_COST;
+        let late = !positive(fitting.left);
         if let Some(trial) = trial {
             let loss = 1.0 + p.study.stiffness_loss / PERCENT;
             let close = !below(fitting.work * loss, trial.progress.compliance);

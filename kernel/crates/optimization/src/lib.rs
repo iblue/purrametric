@@ -4,7 +4,6 @@
 //! the boundary cage and the fields on its surface. Dimensions are mm, N and kg.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
-mod clock;
 mod density;
 mod element;
 mod elements;

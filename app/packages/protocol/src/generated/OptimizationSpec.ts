@@ -24,7 +24,7 @@ source: NameId | null,
  */
 resolution: VoxelResolution, 
 /**
- * Time budget in seconds, or automatic sizing from the grid.
+ * Work budget in seconds of a reference processor, or automatic sizing from the grid.
  */
 timeSeconds: number | null, 
 /**

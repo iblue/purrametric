@@ -121,7 +121,7 @@ pub struct Parameters {
     pub source: Option<Reference>,
     /// Voxel sizing mode and value.
     pub resolution: Resolution,
-    /// Time budget in seconds, or automatic sizing from the grid.
+    /// Work budget in seconds of a reference processor, or automatic sizing from the grid.
     pub time_seconds: Option<u32>,
     /// Allowed compliance increase in percent during cage reduction.
     pub stiffness_loss: f64,

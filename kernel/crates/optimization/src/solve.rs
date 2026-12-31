@@ -30,7 +30,7 @@ use crate::{Failure, Limit, Study, positive};
 /// scale with the largest extent of the selected design space.
 const FILTER_RADIUS: f64 = 16.0;
 /// The coarse reference block has eight layers of 32 × 32 bricks.
-/// Its short run takes 15 seconds. At the fourth level the box has
+/// Its short run takes 15 reference seconds. At the fourth level the box has
 /// 64 times as many sites and gets the two-minute budget.
 const COARSE_SIDE: usize = 32;
 const COARSE_CELLS: usize = COARSE_SIDE * COARSE_SIDE * 8;
@@ -39,7 +39,8 @@ const COARSE_CELLS: usize = COARSE_SIDE * COARSE_SIDE * 8;
 /// pitch to resolve that thickness. Limit smoothing to that support.
 const FILTER_INTERVALS: f64 = FILTER_RADIUS * COARSE_SIDE as f64 / crate::grid::Grid::REFERENCE_LENGTH;
 const COARSE_SECONDS: f64 = 15.0;
-/// Explicit budgets span the interactive presets from 15 seconds to 30 minutes.
+/// Explicit budgets span the interactive presets from 15 seconds to 30 minutes of the
+/// reference processor.
 const TIME_RANGE: std::ops::RangeInclusive<u32> = 15..=1800;
 /// The fit admits at most ten percent additional compliance.
 const MAX_LOSS_PERCENT: f64 = 10.0;
@@ -277,13 +278,12 @@ struct Candidate {
     material: Vec<bool>,
 }
 
-/// The first step measures the available material. Only the time of the
+/// The first step measures the available material. Only the work of the
 /// subsequent optimization belongs to the layout and fitting budget.
 #[derive(Clone, Debug)]
 struct Search {
     target: f64,
     topo: Option<Topo>,
-    started: f64,
 }
 
 /// A material distribution for the preview. Extraction of the contour is
@@ -364,7 +364,7 @@ impl crate::grid::Grid {
         self.addresses(study, Topo::capacity(LAYOUT_SHARE * seconds))
     }
 
-    /// Time available for a run at this sampling. Below the base
+    /// Reference seconds available for a run at this sampling. Below the base
     /// resolution all sites enter the first solve. Above it the adaptive
     /// hierarchy makes the work grow sublinearly with the number of sites.
     pub(crate) fn runtime(&self) -> f64 {
@@ -502,7 +502,6 @@ impl Study {
         let search = design.above(goal).then_some(Search {
             target: goal,
             topo: None,
-            started: 0.0,
         });
         let total = if search.is_some() { FIXED_STEPS + 1 } else { 1 };
         let seconds = self.time_seconds.map_or_else(|| domain.grid.runtime(), f64::from);
@@ -599,7 +598,7 @@ impl Job {
         result
     }
 
-    /// The reference load case for the plots precedes the timed density steps.
+    /// The reference load case for the plots precedes the budgeted density steps.
     /// The projected material drives the preview and the final nodal filter
     /// provides the zero contour for the subdivision fit.
     fn relax(&mut self, mut search: Search) -> Result<Progress, Failure> {
@@ -626,7 +625,7 @@ impl Job {
                         (&layout.nodal, layout.eta),
                         &design.material,
                         target,
-                        search.started,
+                        topo.elapsed(),
                         step.compliance,
                     )));
                 }
@@ -638,8 +637,8 @@ impl Job {
             }
             step
         } else {
-            // The profile builders have no timed surface search. Their
-            // layout can use the whole budget.
+            // The profile builders have no surface search. Their layout can
+            // use the whole budget.
             let fraction = if p.smooth { LAYOUT_SHARE } else { 1.0 };
             let topo = Topo::new(
                 &p.system,
@@ -655,7 +654,6 @@ impl Job {
             } else {
                 (p.system.solve(&self.design.material)?, p.domain.grid.count())
             };
-            search.started = crate::clock::seconds();
             search.topo = Some(topo);
             self.latest = Some(Preview::Solid(self.design.clone()));
             self.search = Some(search);

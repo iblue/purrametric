@@ -30,7 +30,7 @@ pub struct OptimizationSpec<R = NameId, N = NameId> {
     /// Adaptive mesh or an existing definition with a prescribed lattice.
     #[serde(default)]
     pub resolution: VoxelResolution,
-    /// Time budget in seconds, or automatic sizing from the grid.
+    /// Work budget in seconds of a reference processor, or automatic sizing from the grid.
     #[serde(default)]
     pub time_seconds: Option<u32>,
     /// Allowed compliance increase in percent during cage reduction.
