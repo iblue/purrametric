@@ -5,11 +5,12 @@ use std::borrow::Cow;
 use pm_features::optimization::{
     Direction, Load, Loading, MaterialRegion, Maximum, Measure, OptimizationCages, OptimizationReport, Parameters,
     Selection, ShapeConstraint, Unit,
-    solver::{Elasticity, Material, Progress, Resolution},
+    solver::{Elasticity, Material, Progress, Resolution, Section, Side},
 };
 use pm_features::{Feature, Part, State, SubdDefinition};
 use pm_naming::Reference;
 use pm_protocol::NameId;
+use pm_protocol::envelope::EnvelopeWriter;
 use pm_protocol::optimization::*;
 
 use crate::errors::Refusal;
@@ -123,7 +124,12 @@ pub(crate) fn spec<O: WriteObjects>(p: &Parameters, to: &mut O) -> OptimizationS
     OptimizationSpec {
         deferred: p.deferred,
         source: p.source.as_ref().map(|r| to.reference(r)),
+        time_seconds: p.time_seconds,
+        stiffness_loss: p.stiffness_loss,
+        minimum_feature: p.minimum_feature,
+        legacy_load_offset: 0.0,
         resolution: match p.resolution {
+            Resolution::Adaptive => VoxelResolution::Adaptive,
             Resolution::Automatic(level) => VoxelResolution::Automatic { level },
             Resolution::Volume(volume) => VoxelResolution::Manual { volume },
         },
@@ -218,10 +224,17 @@ pub(crate) fn parameters<O: ReadObjects>(
     s: &OptimizationSpec<O::Reference, O::Name>,
     read: &mut O,
 ) -> Result<Parameters, Refusal> {
-    Ok(Parameters {
+    let mut parameters = Parameters {
         deferred: s.deferred,
         source: s.source.as_ref().map(|r| read.reference(r)).transpose()?,
+        time_seconds: s.time_seconds,
+        stiffness_loss: s.stiffness_loss,
+        minimum_feature: s.minimum_feature,
         resolution: match s.resolution {
+            VoxelResolution::Adaptive => Resolution::Adaptive,
+            VoxelResolution::Automatic { .. } | VoxelResolution::Manual { .. } if s.time_seconds.is_some() => {
+                Resolution::Adaptive
+            }
             VoxelResolution::Automatic { level } => Resolution::Automatic(level),
             VoxelResolution::Manual { volume } => Resolution::Volume(volume),
         },
@@ -292,7 +305,19 @@ pub(crate) fn parameters<O: ReadObjects>(
                 OptimizationLimit::Displacement { maximum } => Maximum::Displacement(measure(maximum)),
             })
             .collect(),
-    })
+    };
+    if !pm_numerics::equal_exact(&s.legacy_load_offset, &0.0, "zero disables an imported offset") {
+        let faces = parameters
+            .loads
+            .iter()
+            .flat_map(|load| load.faces.iter().cloned())
+            .collect();
+        parameters.regions.push(MaterialRegion {
+            keep: true,
+            selection: Selection::Faces(faces, s.legacy_load_offset),
+        });
+    }
+    Ok(parameters)
 }
 
 /// Records the referenced names in the order of the study, before duplicate removal.
@@ -329,6 +354,77 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).expect("the element budget and iteration bounds fit in a u32")
 }
 
+/// The displayed net and current stage belong to the same snapshot.
+pub(crate) fn stage(run: &pm_features::optimization::OptimizationRun) -> (OptimizationStage, Option<OptimizationNet>) {
+    use pm_features::optimization::solver::Stage;
+    let (stage, net) = run.preview_stage();
+    let stage = match stage {
+        Stage::Layout => OptimizationStage::Layout,
+        Stage::Sharpen => OptimizationStage::Sharpen,
+        Stage::Fit => OptimizationStage::Fit,
+        Stage::Trim => OptimizationStage::Trim,
+        Stage::Size => OptimizationStage::Size,
+        Stage::Verify => OptimizationStage::Verify,
+        Stage::Build => OptimizationStage::Build,
+    };
+    (
+        stage,
+        net.map(|cage| {
+            let topology = cage.topology();
+            OptimizationNet {
+                points: cage.positions().into_iter().map(Into::into).collect(),
+                edges: (0..cage.edge_count())
+                    .map(|i| {
+                        topology
+                            .edge_ends(pm_subd::EdgeIndex::from_at(i))
+                            .map(|v| count(v.at()))
+                    })
+                    .collect(),
+            }
+        }),
+    )
+}
+
+/// The plane of a request through the elements.
+///
+/// # Errors
+/// `BadRequest` if its position does not lie between zero and one.
+pub(crate) fn section(view: Option<ElementSection>) -> Result<Option<Section>, Refusal> {
+    let Some(ElementSection { side, position }) = view else {
+        return Ok(None);
+    };
+    let side = match side {
+        ElementSide::Shortest => Side::Shortest,
+        ElementSide::Middle => Side::Middle,
+        ElementSide::Longest => Side::Longest,
+    };
+    Section::new(side, position)
+        .map(Some)
+        .ok_or_else(|| Refusal::BadRequest(format!("a section lies between 0 and 1, got {position}")))
+}
+
+/// The elements of a running search, with their tiles in the envelope.
+pub(crate) fn elements(
+    run: &pm_features::optimization::OptimizationRun,
+    section: Option<Section>,
+    writer: &mut EnvelopeWriter,
+) -> Option<Vec<ElementSizeView>> {
+    let mut tiles =
+        |m: &pm_subd::FaceMesh| crate::views::region_mesh(&m.positions, &m.normals, m.triangles.as_flattened(), writer);
+    let groups = run.elements(section)?;
+    Some(
+        groups
+            .iter()
+            .map(|group| ElementSizeView {
+                size: group.size,
+                count: count(group.count),
+                solid: tiles(&group.solid),
+                void: tiles(&group.void),
+            })
+            .collect(),
+    )
+}
+
 /// The measurements of one completed step.
 pub(crate) fn progress(p: Progress) -> OptimizationProgress {
     OptimizationProgress {
@@ -336,6 +432,8 @@ pub(crate) fn progress(p: Progress) -> OptimizationProgress {
         total: count(p.total),
         rounds: count(p.rounds),
         cells: count(p.cells),
+        splits: count(p.splits),
+        merges: count(p.merges),
         compliance: p.compliance,
         original_mass: p.original_mass,
         mass: p.mass,
@@ -396,6 +494,13 @@ pub(crate) fn report(part: &Part, at: usize, names: &mut NameTable) -> Option<Bo
     Some(Box::new(OptimizationReportView {
         body: names.id(state.world().body(report.body).name()),
         mass: result.mass,
+        control_points: count(result.control_points),
+        volume: result.volume,
+        density_iteration: result.density_iteration.map(count),
+        stress_999: result.stress_999,
+        fixture_area: result.fixture_area,
+        fixture_pull: result.fixture_pull,
+        load_displacement: result.load_displacement,
         best: progress(result.best),
         history: result.history.iter().copied().map(progress).collect(),
         dimensions: result.dimensions.map(count),
@@ -425,6 +530,8 @@ pub(crate) fn guides(g: pm_features::optimization::solver::Guides) -> Optimizati
         .collect();
     OptimizationGuidesView {
         pitch: g.pitch,
+        suggested_radius: g.suggested_radius,
+        least_feature: g.least_feature,
         dimensions: g.dimensions.map(count),
         lines,
     }

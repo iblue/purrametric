@@ -42,24 +42,30 @@ enum Move {
 /// patterns give a four-way boundary edge. Across the body diagonal, isolated opposite corners
 /// give a pinched vertex in the solid or in its complement.
 fn manifold(mask: u8) -> bool {
+    repairs(mask) == 0
+}
+
+/// Empty octants that can eliminate the first ambiguous Edge or Vertex.
+/// An isolated body diagonal can require a second pass after the first fill.
+pub(crate) fn repairs(mask: u8) -> u8 {
     for [a, b, c, d] in SIDES {
         let has = |bit| mask & (1u8 << bit) != 0;
         if has(a) == has(c) && has(b) == has(d) && has(a) != has(b) {
-            return false;
+            return !mask & ((1 << a) | (1 << b) | (1 << c) | (1 << d));
         }
     }
     for i in 0..4 {
         let pair = (1u8 << i) | (1u8 << (7 - i));
         if mask == pair || !mask == pair {
-            return false;
+            return !mask;
         }
     }
-    true
+    0
 }
 
 impl Grid {
     /// A cell toggles its octant at each node. A polar axis has no angular boundary.
-    fn toggle_octants(&self, i: usize, octants: &mut [u8]) {
+    pub(crate) fn toggle_octants(&self, i: usize, octants: &mut [u8]) {
         let nodes = self.nodes(i);
         let pole = nodes[0] == nodes[2];
         for (j, node) in nodes.into_iter().enumerate() {
@@ -86,7 +92,7 @@ pub(crate) struct Group {
 pub(crate) struct Design {
     pub(crate) material: Vec<bool>,
     pub(crate) mass: f64,
-    /// Values of the implicit spline before sharpening. An empty field denotes a full blank.
+    /// Density observations on the design grid. An empty field denotes a full blank.
     level: std::sync::Arc<[f64]>,
     octants: Vec<u8>,
 }
@@ -95,9 +101,6 @@ pub(crate) struct Design {
 #[derive(Clone, Debug)]
 pub(crate) struct Rules {
     pub(crate) groups: Vec<Group>,
-    /// Free spline support outweighs prescribed and missing support,
-    /// with no layer inequalities coupling removal and growth.
-    pub(crate) separate_cuts: bool,
     support: Vec<Vec<usize>>,
     /// Reverse links for both build support and in-plane paths.
     dependents: Vec<Vec<usize>>,
@@ -106,6 +109,8 @@ pub(crate) struct Rules {
     distance: Vec<usize>,
     neighbors: Vec<[Option<usize>; 6]>,
     legal: [bool; 256],
+    /// Sites at the optional contacts. Material needs at least one of them.
+    anchors: Vec<usize>,
 }
 
 impl Rules {
@@ -149,13 +154,13 @@ impl Rules {
         }
         let mut rules = Self {
             groups: Vec::new(),
-            separate_cuts: false,
             support,
             dependents: above,
             routes: Vec::new(),
             distance: Vec::new(),
             neighbors: (0..grid.count()).map(|i| grid.neighbors(i)).collect(),
             legal: std::array::from_fn(|m| manifold(m as u8)),
+            anchors: domain.contacts.iter().filter(|c| c.optional).map(|c| c.cell).collect(),
         };
         let mut design = Design {
             material: vec![false; grid.count()],
@@ -199,22 +204,6 @@ impl Rules {
         rules.prepare(grid, &mut design)?;
         if !grid.extrude {
             rules.connect_layers(&domain.required, &design);
-        }
-        // The integral of the partition of unity over all cells is
-        // the lattice volume. Only free groups contribute to the volume
-        // derivative of the initial design.
-        if rules.support.is_empty() {
-            let free: f64 = rules
-                .groups
-                .iter()
-                .filter(|g| g.free && design.enabled(g))
-                .map(|g| g.mass)
-                .sum();
-            let total = (0..grid.count()).map(|i| structure.volume(i)).sum::<f64>() * domain.kg_per_volume;
-            rules.separate_cuts = match compare_with_tolerance(free, total - free, MEASURE_ACCURACY * total) {
-                Comparison::Greater => true,
-                Comparison::Less | Comparison::Within => false,
-            };
         }
         Ok((rules, design))
     }
@@ -289,13 +278,18 @@ impl Rules {
         })
     }
 
-    /// Whether all material is connected by full sides. In particular no transfer of
-    /// bending through a single node or a hinge along a single line can satisfy this test.
+    /// Whether all material is connected by full sides and reaches a support. In particular no
+    /// transfer of bending through a single node or a hinge along a single line can satisfy this test.
     fn connected(&self, design: &Design) -> bool {
         let Some(start) = design.material.iter().position(|&b| b) else {
             return false;
         };
-        self.reachable(design, start) == design.material
+        self.anchored(&design.material) && self.reachable(design, start) == design.material
+    }
+
+    /// Whether material lies at one of the optional supports, if there are any.
+    fn anchored(&self, material: &[bool]) -> bool {
+        self.anchors.is_empty() || self.anchors.iter().any(|&i| material[i])
     }
 
     /// The material component reached by complete sides from a material site.
@@ -374,11 +368,38 @@ impl Rules {
         samples: &[f64],
         target: f64,
     ) -> Design {
+        if let Some(mut design) = self.threshold(grid, initial, order, samples, INTERFACE, target) {
+            let rest: Vec<_> = order
+                .iter()
+                .copied()
+                .filter(|&j| design.enabled(&self.groups[j]))
+                .collect();
+            self.erode(grid, &mut design, &rest, target, 0);
+            self.grow(grid, &mut design, order, target);
+            return design;
+        }
+        let mut design = initial.clone();
+        self.reduce(grid, &mut design, order, target, Move::Nucleate);
+        design
+    }
+
+    /// Cut the constrained density field, restoring the strongest
+    /// adjacent cells until every meeting of surface patches is manifold.
+    /// No cell outside the initial admissible groups can be added.
+    pub(crate) fn threshold(
+        &self,
+        grid: &Grid,
+        initial: &Design,
+        order: &[usize],
+        samples: &[f64],
+        cut: f64,
+        target: f64,
+    ) -> Option<Design> {
         let mut design = initial.clone();
         let mut end = 0;
-        while design.above(target) && end < order.len() {
+        while (grid.support.is_some() || design.above(target)) && end < order.len() {
             let group = &self.groups[order[end]];
-            match compare_with_tolerance(samples[group.cells[0]], 0.5, MEASURE_ACCURACY) {
+            match compare_with_tolerance(samples[group.cells[0]], cut, MEASURE_ACCURACY) {
                 Comparison::Less => {}
                 Comparison::Within | Comparison::Greater => break,
             }
@@ -403,19 +424,10 @@ impl Rules {
                 }
             }
             if self.valid(&design) && (grid.sectors == 1 || order.iter().all(|&i| design.web(grid, &self.groups[i]))) {
-                let rest: Vec<_> = order
-                    .iter()
-                    .copied()
-                    .filter(|&j| design.enabled(&self.groups[j]))
-                    .collect();
-                self.erode(grid, &mut design, &rest, target, 0);
-                self.grow(grid, &mut design, order, target);
-                return design;
+                return Some(design);
             }
         }
-        let mut design = initial.clone();
-        self.reduce(grid, &mut design, order, target, Move::Nucleate);
-        design
+        None
     }
 
     fn reduce(&self, grid: &Grid, design: &mut Design, order: &[usize], target: f64, action: Move) {
@@ -594,20 +606,39 @@ impl Design {
                 }
                 last = on;
             }
-            if cut == 1 && self.material[grid.index([x, period / 2, z])] {
+            // The first cut of a ring continues the opening of an adjacent ring. All places for
+            // a new opening are alike, and it starts in the middle of the sector.
+            let continues = [x.checked_sub(1), Some(x + 1).filter(|&a| a < grid.n[0])]
+                .into_iter()
+                .flatten()
+                .any(|a| {
+                    (0..period).any(|k| !self.material[grid.index([a, k, z])] && !self.material[grid.index([x, k, z])])
+                });
+            if cut == 1 && !continues && self.material[grid.index([x, period / 2, z])] {
                 return false;
             }
             // A through opening in a repeated annular section grows from either
             // end. Keep it a single opening across the radial layers of the sector.
-            if grid.extrude && grid.cylinder && !grid.pole && cut <= 1 {
+            if grid.extrude && grid.cylinder && !grid.pole {
                 let open = |a| (0..period).any(|b| !self.material[grid.index([a, b, z])]);
-                let left = x > 0 && open(x - 1);
-                let right = x + 1 < grid.n[0] && open(x + 1);
-                if cut == 1 && !left && !right && (0..grid.n[0]).any(|a| a != x && open(a)) {
-                    return false;
-                }
-                if cut == 0 && left && right {
-                    return false;
+                let left = (0..x).rev().find(|&a| open(a));
+                let right = (x + 1..grid.n[0]).find(|&a| open(a));
+                if cut == 0 {
+                    if left.is_some() && right.is_some() {
+                        return false;
+                    }
+                } else {
+                    // Adjacent rings must share some air as well as solid.
+                    // Otherwise the same angular cut makes two separate holes.
+                    for neighbor in [left, right].into_iter().flatten() {
+                        if x.abs_diff(neighbor) > 1
+                            || !(0..period).any(|k| {
+                                !self.material[grid.index([neighbor, k, z])] && !self.material[grid.index([x, k, z])]
+                            })
+                        {
+                            return false;
+                        }
+                    }
                 }
             }
         }

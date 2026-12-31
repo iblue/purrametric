@@ -121,6 +121,12 @@ pub struct Parameters {
     pub source: Option<Reference>,
     /// Voxel sizing mode and value.
     pub resolution: Resolution,
+    /// Time budget in seconds, or automatic sizing from the grid.
+    pub time_seconds: Option<u32>,
+    /// Allowed compliance increase in percent during cage reduction.
+    pub stiffness_loss: f64,
+    /// Filter length in mm. Absent for a length scaled to the stock and grid.
+    pub minimum_feature: Option<f64>,
     /// The material throughout the solid, in its model axes.
     pub material: Material,
     /// All material conditions.
@@ -219,6 +225,31 @@ impl OptimizationRun {
     /// One [`Job::preview_mesh`].
     pub fn preview_mesh(&self) -> Option<pm_subd::FaceMesh> {
         self.job.preview_mesh()
+    }
+
+    /// Current operation and borrowed preview net, as in [`Job::preview_stage`].
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Errors
+    /// None. A density field has no control net.
+    pub fn preview_stage(&self) -> (solver::Stage, Option<&pm_subd::Cage>) {
+        self.job.preview_stage()
+    }
+
+    /// The finite elements by size, as in [`Job::elements`].
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Errors
+    /// None outside of the density search.
+    ///
+    /// # Cost
+    /// One [`Job::elements`].
+    pub fn elements(&self, section: Option<solver::Section>) -> Option<Vec<solver::Elements>> {
+        self.job.elements(section)
     }
 
     /// Computes the next equilibrium. A completed run repeats its last sample.
@@ -580,6 +611,9 @@ impl Parameters {
             Study {
                 source,
                 resolution: self.resolution,
+                time_seconds: self.time_seconds,
+                stiffness_loss: self.stiffness_loss,
+                minimum_feature: self.minimum_feature,
                 material: self.material,
                 retain,
                 exclude,

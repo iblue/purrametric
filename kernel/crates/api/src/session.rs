@@ -588,9 +588,14 @@ impl SessionState {
                 self.closed()?;
                 self.optimization_guides(edit)
             }
-            RequestBody::AdvanceOptimization { edit, quality } => {
+            RequestBody::AdvanceOptimization { edit, quality, section } => {
                 self.closed()?;
-                self.advance_optimization(edit, mesh_quality(*quality)?, writer)
+                self.advance_optimization(
+                    edit,
+                    mesh_quality(*quality)?,
+                    crate::optimization::section(*section)?,
+                    writer,
+                )
             }
             RequestBody::OptimizationMap { view, feature } => self.optimization_map(*view, *feature, writer),
             RequestBody::FeatureInput { feature, quality } => {

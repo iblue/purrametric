@@ -91,12 +91,16 @@ struct Row {
 
 impl Row {
     /// Nearest column boundary when `spans` equal intervals cover `count`
-    /// columns. A tie goes to the higher boundary.
+    /// columns. A tie goes to the boundary farther from the ends, so that a
+    /// mirror maps the boundaries onto each other.
     ///
     /// # Preconditions
     /// The column count fits in 32 bits and `k <= spans <= count`, with
     /// at least one span. The product can exceed a 32-bit index.
     fn boundary(count: usize, spans: usize, k: usize) -> usize {
+        if 2 * k > spans {
+            return count - Self::boundary(count, spans, spans - k);
+        }
         ((k as u64 * count as u64 + (spans / 2) as u64) / spans as u64) as usize
     }
 
@@ -107,7 +111,12 @@ impl Row {
         let count = grid.n[axis];
         let lo = grid.at(axis, 0);
         let hi = grid.at(axis, count);
-        let spans = count.div_ceil(stride);
+        let mut spans = count.div_ceil(stride);
+        // A middle row samples one column on either side. A mirrored odd
+        // number of columns gets a middle span instead.
+        if grid.mirror[axis] && !count.is_multiple_of(2) && spans.is_multiple_of(2) {
+            spans += 1;
+        }
         let step = (hi - lo) / spans as f64;
         let mut rows = Vec::with_capacity(spans + 1 + 2 * padding);
         for i in (1..=padding).rev() {
@@ -834,11 +843,15 @@ impl Domain {
         if design.field().is_empty() {
             return None;
         }
-        let chosen = [false, true].into_iter().find_map(|paired| {
+        // Sheets on either side of a mirror are images of each other. A chart that the mirror
+        // cuts across follows if there is no such pair, as for a print.
+        let orders = [(true, false), (true, true), (false, false), (false, true)];
+        let chosen = orders.into_iter().find_map(|(along, paired)| {
             let charts = self.charts(design, paired);
             let aligned = |c: &&Chart| {
                 let [u, v, _] = c.frame.axes;
-                !self.grid.mirror[u] && !self.grid.mirror[v]
+                let across = self.grid.mirror[u] || self.grid.mirror[v];
+                if along { !across } else { across && !c.frame.periodic }
             };
             let compact = paired && self.grid.uniform() && !self.excluded.iter().any(|&v| v);
             charts.iter().filter(aligned).find_map(|c| {
@@ -901,6 +914,23 @@ mod tests {
     use crate::surface::chart::{Projection, Span};
 
     #[test]
+    fn a_mirror_maps_the_column_boundaries_of_the_controls_onto_each_other() {
+        for count in 1..40 {
+            for spans in 1..=count {
+                assert_eq!(Row::boundary(count, spans, 0), 0);
+                for k in 0..=spans {
+                    let [a, b] = [k, spans - k].map(|k| Row::boundary(count, spans, k));
+                    // The middle of an odd number of columns has no boundary.
+                    assert!(
+                        a + b == count || 2 * k == spans && count % 2 == 1,
+                        "{count} {spans} {k}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_a_rim_corner_between_two_unresolved_walls_needs_a_return() {
         let rise = |sides: [usize; 4]| {
             let mut chart = Chart {
@@ -915,6 +945,7 @@ mod tests {
                 bands: 1,
                 opposing: false,
                 refine: true,
+                mixed: false,
             };
             let middle = 4;
             chart.spans[middle].ends[1] = 1;
@@ -951,6 +982,7 @@ mod tests {
             bands: 1,
             opposing: false,
             refine: true,
+            mixed: false,
         };
         let heights: Vec<_> = chart.spans.iter().map(|s| s.ends.map(|z| z as f64)).collect();
         let row = |a, w| Row {

@@ -15,6 +15,10 @@ use crate::design::INTERFACE as LEVEL;
 /// One quad for each of the three coordinate directions per sample.
 const AXES: usize = 3;
 
+/// Most samples of a preview along the longest side. Blocks of a finer lattice are averaged,
+/// so that every step of a search sends at most a few hundred thousand triangles.
+const PREVIEW_SAMPLES: usize = 256;
+
 /// Four parallel sample segments along each coordinate axis.
 const PARALLEL: usize = SIDES[0].len();
 const PORTS: usize = PARALLEL * AXES;
@@ -311,20 +315,48 @@ impl Domain {
     /// normal or an excessive number of display triangles.
     ///
     /// # Cost
-    /// Linear time in the number of cells. Storage for the indexed mesh
-    /// plus two adjacent slices each of samples and vertex indices.
+    /// Linear time in the number of cells. Storage for the indexed mesh, two adjacent
+    /// slices each of samples and vertex indices, and the averages of a fine lattice.
     pub(crate) fn preview(&self, samples: &[f64], initial: &Design) -> Option<FaceMesh> {
         let grid = &self.grid;
         if grid.polar() || (!samples.is_empty() && samples.len() != grid.count()) {
             return None;
         }
+        let longest = grid.n.into_iter().max().expect("three axes");
+        let block = longest.div_ceil(PREVIEW_SAMPLES);
+        let n = grid.n.map(|n| n.div_ceil(block));
+        let averaged = (block > 1).then(|| self.averaged(samples, initial, block, n));
+        let (values, material) = averaged
+            .as_ref()
+            .map_or((samples, &initial.material[..]), |(v, m)| (&v[..], &m[..]));
         Field {
-            axes: array::from_fn(|a| Span::axis(grid.n[a], |i| grid.at(a, i))),
+            axes: array::from_fn(|a| Span::axis(n[a], |i| grid.at(a, (i * block).min(grid.n[a])))),
             frame: grid.frame,
-            values: samples,
-            material: &initial.material,
+            values,
+            material,
         }
         .mesh()
+    }
+
+    /// Mean density of each block of cells and whether it holds any material.
+    fn averaged(&self, samples: &[f64], initial: &Design, block: usize, n: [usize; 3]) -> (Vec<f64>, Vec<bool>) {
+        let count = n.iter().product();
+        let mut values = vec![0.0; count];
+        let mut material = vec![false; count];
+        let mut cells = vec![0_u32; count];
+        for (i, &on) in initial.material.iter().enumerate() {
+            let p = self.grid.coordinates(i).map(|x| x / block);
+            let j = (p[2] * n[1] + p[1]) * n[0] + p[0];
+            cells[j] += 1;
+            if on {
+                material[j] = true;
+                values[j] += samples.get(i).copied().unwrap_or(1.0);
+            }
+        }
+        for (value, cells) in values.iter_mut().zip(cells) {
+            *value /= f64::from(cells);
+        }
+        (values, material)
     }
 }
 
@@ -402,5 +434,26 @@ mod tests {
         // joins the two coincident pairs on the front and back faces.
         assert_eq!(separate.positions.len(), 16);
         assert_eq!(joined.positions.len(), 14);
+    }
+
+    #[test]
+    fn a_fine_lattice_is_averaged_in_blocks_without_changing_the_bounds() {
+        let (world, mut study) = crate::tests::bar();
+        study.resolution = crate::Resolution::Volume(0.125);
+        let mut domain = Domain::new(&world, &study).unwrap();
+        let system = crate::structure::Structure::new(&domain, study.material.law().unwrap()).unwrap();
+        let (_, initial) = crate::design::Rules::new(&mut domain, &system).unwrap();
+        let grid = &domain.grid;
+        let n = grid.n.map(|n| n.div_ceil(3));
+        let samples: Vec<_> = (0..grid.count())
+            .map(|i| grid.coordinates(i)[0] as f64 / grid.n[0] as f64)
+            .collect();
+        let (values, material) = domain.averaged(&samples, &initial, 3, n);
+        assert_eq!(values.len(), n.iter().product::<usize>());
+        assert!(material.iter().all(|&on| on));
+        // The mean of three neighbouring values is the middle one.
+        assert!((values[0] - 1.0 / grid.n[0] as f64).abs() < 1.0e-12);
+        let (whole, _) = domain.averaged(&[], &initial, 3, n);
+        assert!(whole.iter().all(|&v| (v - 1.0).abs() < 1.0e-12));
     }
 }

@@ -101,7 +101,14 @@ impl Printing {
     /// A plane through the origin with normal d - s m supports the allowed cone, for build
     /// direction -d, maximum downward component s and any unit vector m. Indeed n·d ≤ s n·m
     /// implies n·d ≤ s |n|. Use the patch's central normal for m and subdivide as needed.
+    /// A piece entirely below the bed belongs to the part of the net that the trim removes.
     fn accepts_patch(&self, patch: &Patch, d: Vec3, depth: usize) -> bool {
+        let bed = self.bed.frame();
+        let height = patch.extent_along(bed.z()).hi() - bed.origin().dot(bed.z());
+        match classify(height, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => return true,
+            Comparison::Greater => {}
+        }
         let centre = patch.region().center();
         let (_, u, v) = patch.derivatives_at(centre.x, centre.y);
         let Some(m) = u.cross(v).normalized() else {
@@ -129,8 +136,20 @@ impl Printing {
             .all(|q| self.accepts_patch(&patch.subdivided(q), d, depth + 1))
     }
 
-    /// Checks the entire untrimmed polynomial patches of the subdivision skin. For
-    /// general cut faces a cone over their parameter box is a conservative test.
+    /// The drop in distance to the surface per unit of height below a face that leans out as
+    /// far as a fitted net can follow within the allowed angle.
+    pub(crate) fn drop(&self) -> f64 {
+        /// Half of the largest downward component. A net bends several degrees beyond the
+        /// slopes of its target where a member widens towards a corner of the stock.
+        const RESERVE: f64 = 0.5;
+        RESERVE * self.down
+    }
+
+    /// Checks the polynomial patches of the subdivision skin above the bed, including their
+    /// trimmed parts. For general cut faces a cone over their parameter box is a conservative test.
+    ///
+    /// # Preconditions
+    /// The solid lies on or above the bed.
     pub(crate) fn check(&self, body: BodyRef<'_>) -> Result<(), Failure> {
         let z = self.bed.frame().z();
         let mut contact = false;

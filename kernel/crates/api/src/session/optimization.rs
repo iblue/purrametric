@@ -2,6 +2,7 @@
 //! Cancelling a step discards its copy of the design, cancelling a preview drops the run.
 
 use pm_features::optimization::OptimizationRun;
+use pm_features::optimization::solver::Section;
 use pm_protocol::feature::FeatureSpec;
 
 use super::*;
@@ -65,6 +66,7 @@ impl SessionState {
         &mut self,
         edit: &FeatureEdit,
         quality: MeshQuality,
+        section: Option<Section>,
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
         Self::require_optimization(edit)?;
@@ -104,9 +106,14 @@ impl SessionState {
                 .run
                 .preview_mesh()
                 .map(|m| crate::views::region_mesh(&m.positions, &m.normals, m.triangles.as_flattened(), writer));
+            let (stage, net) = crate::optimization::stage(&pending.run);
+            let elements = crate::optimization::elements(&pending.run, section, writer);
             self.optimizing = Some(Arc::new(pending));
             return Ok(ReplyBody::OptimizationProgress {
                 progress: crate::optimization::progress(p),
+                stage,
+                net,
+                elements,
                 mesh,
             });
         }

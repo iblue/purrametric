@@ -370,6 +370,15 @@ function instance(): KernelInstance {
 }
 
 describe('KernelInstance', () => {
+  it('supplies a monotonic millisecond clock to the solver', () => {
+    const clock = new PanicRecorder().imports().env?.pm_now;
+    if (typeof clock !== 'function') throw new Error('Missing clock import');
+    const before = performance.now();
+    const reading: unknown = clock();
+    expect(reading).toBeGreaterThanOrEqual(before);
+    expect(reading).toBeLessThanOrEqual(performance.now());
+  });
+
   it('copies the request in and the reply out', () => {
     const kernel = instance();
     expect(Array.from(new Uint8Array(kernel.request(new Uint8Array([1, 2]))))).toEqual([0xff, 1, 2]);

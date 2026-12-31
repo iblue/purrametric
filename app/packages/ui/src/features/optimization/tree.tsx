@@ -16,7 +16,7 @@ import { loadKind } from './constraints';
 import type { Magnitude, Shape, Spec, Triple } from './definition';
 import { massShare } from './results';
 import { SOURCE, fixtureField, loadField, regionField, shapeField } from './selection';
-import { LEVELS, materialName } from './setup';
+import { materialName, useBudgetLabel } from './setup';
 
 /** One expandable set of parameters, in page order. */
 export type Section = 'setup' | 'material' | 'regions' | 'shapes' | 'fixtures' | 'loads' | 'limits';
@@ -66,9 +66,8 @@ export function useGroups({ study: s }: Spec): readonly Group[] {
     }
   };
   const e = s.elasticity;
-  const grid = s.resolution;
+  const duration = useBudgetLabel(s.timeSeconds);
   const source = s.source === null ? t('opt.select') : object(s.source);
-  const resolution = grid.type === 'automatic' ? t(LEVELS[grid.level] ?? 'opt.fine') : value(grid.volume, 'unit.mm3');
   const stiffness: Item[] =
     e.type === 'isotropic'
       ? [
@@ -91,7 +90,12 @@ export function useGroups({ study: s }: Spec): readonly Group[] {
       items: [
         { label: 'opt.source', text: source, field: SOURCE.id },
         { label: 'opt.objective', text: t('opt.stiffness') },
-        { label: 'opt.resolution', text: resolution },
+        { label: 'opt.time', text: duration },
+        { label: 'opt.loss', text: value(s.stiffnessLoss, 'unit.percent') },
+        {
+          label: 'opt.minimumFeature',
+          text: s.minimumFeature === null ? t('opt.autoFeature') : value(s.minimumFeature, 'unit.mm'),
+        },
       ],
     },
     {

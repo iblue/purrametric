@@ -9,9 +9,9 @@ use pm_analysis::prelude::*;
 use pm_analysis::{BodyMesh, MeshQuality};
 use pm_geometry::{Frame, Line, Surface};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec3, cbrt,
-    clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, largest_exact, part_bound, sin_cos,
-    smaller_exact, total_order_key,
+    ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MEASURE_ACCURACY, MIN_FEATURE_FACTOR,
+    Transform, Vec3, cbrt, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, largest_exact,
+    part_bound, sin_cos, smaller_exact, smallest_exact, total_order_key,
 };
 use pm_oriented_geometry::faces_box_in;
 use pm_topology::BodyRef;
@@ -30,6 +30,10 @@ pub(crate) const MAX_CELLS: usize = 128 * 128 * 128;
 /// Eight binary material samples per interval fit a single 64-bit
 /// transverse slice. No mechanical interval spans more voxels than this.
 pub(crate) const SAMPLES: usize = u8::BITS as usize;
+/// Address lattice of an adaptive search. It holds roles and leaf indices of all cells,
+/// but mechanical unknowns only at the corners of the leaves. The largest takes about sixteen
+/// gigabytes together with the search.
+const ADDRESSES: usize = 16 * MAX_CELLS;
 /// A voxel lattice is virtual. Only the graded displacement cells are
 /// allocated. Maximum virtual count with all intervals at their widest.
 const MAX_VOXELS: usize = MAX_CELLS * SAMPLES * SAMPLES * SAMPLES;
@@ -284,9 +288,62 @@ pub(crate) struct Grid {
     lower: [f64; 3],
     upper: [f64; 3],
     refinement: Option<Arc<Refinement>>,
+    /// Features of the design relative to the reference size, one unless they are smaller.
+    detail: f64,
 }
 
 impl Grid {
+    /// The lattice on which the finished solid of a study is analysed.
+    pub(crate) fn for_study(body: BodyRef<'_>, study: &crate::Study) -> Result<Self, Failure> {
+        Self::new(body, study.resolution, &study.shapes)
+    }
+
+    /// Whether every cell is an independent design site up to mirroring.
+    /// A section, a sector or a print relates the material of other cells.
+    pub(crate) fn free_volume(&self) -> bool {
+        !self.polar() && !self.extrude && self.support.is_none()
+    }
+
+    /// Whether one smooth net can be fitted to the layout. A print qualifies too, since its
+    /// layout can be made to support itself. Material mirrored across a layer cannot.
+    pub(crate) fn smoothable(&self) -> bool {
+        self.free_volume() || !self.polar() && !self.extrude && !self.mirror[2]
+    }
+
+    /// The address lattice of an adaptive search, one or more bisections finer than the
+    /// analysis of the solid. The octree allocates mechanical unknowns only at the corners
+    /// of its leaves. Every further bisection needs room for the border between solid and
+    /// void on its finest leaves. Its area is close to that of a cube of the same volume and
+    /// it is two leaves thick.
+    /// `leaves` is the number of elements that the search can afford.
+    /// None if the design is constrained to a section, a sector or a print, if response
+    /// limits call for repeated solves of the whole lattice, or if the fields would exceed
+    /// the allocation of the search.
+    pub(crate) fn addresses(&self, study: &crate::Study, leaves: f64) -> Option<Self> {
+        if !matches!(study.resolution, Resolution::Adaptive)
+            || !self.free_volume()
+            || !self.uniform()
+            || study.limits.iter().any(|limit| limit.of_response())
+            || self.count() > ADDRESSES / CORNERS
+        {
+            return None;
+        }
+        const LAYERS: f64 = 2.0;
+        let border = |grid: &Self| {
+            let side = pm_numerics::cbrt(grid.count() as f64);
+            LAYERS * SIDES.len() as f64 * side * side
+        };
+        let mut lattice = self.bisected();
+        while lattice.count() <= ADDRESSES / CORNERS {
+            let finer = lattice.bisected();
+            match compare_with_tolerance(border(&finer), leaves, MEASURE_ACCURACY * leaves) {
+                Comparison::Less | Comparison::Within => lattice = finer,
+                Comparison::Greater => break,
+            }
+        }
+        Some(lattice)
+    }
+
     /// Fits the domain in the common frame, centred about every mirror. Outside the overlap of
     /// the source and its images there can be no symmetric material.
     pub(crate) fn new(body: BodyRef<'_>, resolution: Resolution, shapes: &[Shape]) -> Result<Self, Failure> {
@@ -319,7 +376,16 @@ impl Grid {
         let mut lower: [f64; 3] = bounds.min.into();
         let mut upper: [f64; 3] = bounds.max.into();
         let size = largest_exact(<[f64; 3]>::from(bounds.max - bounds.min), 0.0, "largest box extent");
+        let polar = sectors > 1 || prism.is_some();
+        let adaptive = matches!(resolution, Resolution::Adaptive);
+        // The octree starts with thirty-two leaves along the longest side.
+        // One bisection of these leaves analyses the finished solid, at
+        // most the direct search budget on a cube.
+        const INITIAL_SIDE: usize = 32;
         let pitch = match resolution {
+            // Periodic elements keep their angular chords through every transfer.
+            Resolution::Adaptive if polar => size / INITIAL_SIDE as f64,
+            Resolution::Adaptive => size / (2 * INITIAL_SIDE) as f64,
             Resolution::Automatic(level) => size / *AUTOMATIC.get(level as usize).ok_or(Failure::Quantity)? as f64,
             Resolution::Volume(v) if positive(v) => cbrt(v),
             Resolution::Volume(_) => return Err(Failure::Quantity),
@@ -329,7 +395,6 @@ impl Grid {
             Comparison::Less | Comparison::Within => return Err(Failure::Resolution),
             Comparison::Greater => {}
         }
-        let polar = sectors > 1 || prism.is_some();
         let pole = polar && !matches!(prism, Some((Some(_), _)));
         if polar {
             if let Some((bore, radius)) = prism {
@@ -361,7 +426,7 @@ impl Grid {
                 Comparison::Greater => {}
             }
             // Nearest whole number with at least one layer. A mirrored axis has pairs.
-            let automatic = matches!(resolution, Resolution::Automatic(_));
+            let automatic = !matches!(resolution, Resolution::Volume(_));
             if polar && a == 1 {
                 let per = (TAU * upper[0] / (pitch * sectors as f64)).round() as usize;
                 let per = per.max(if automatic { SECTOR_INTERVALS } else { MIN_PER_SECTOR });
@@ -371,7 +436,15 @@ impl Grid {
                 }
                 n[a] = per.div_ceil(multiple) * multiple * sectors;
             } else {
-                let multiple = if mirror[a] && (a == 2 || !polar) { 2 } else { 1 };
+                // Align all three axes with complete sibling groups at the starting level.
+                let multiple = if adaptive && !polar {
+                    let intervals = (size / pitch).round() as usize;
+                    intervals.div_ceil(INITIAL_SIDE).next_power_of_two()
+                } else if mirror[a] && (a == 2 || !polar) {
+                    2
+                } else {
+                    1
+                };
                 let count = if automatic && a == 0 && polar && !pole {
                     ((length / pitch).ceil() as usize).max(SECTOR_INTERVALS)
                 } else {
@@ -405,6 +478,7 @@ impl Grid {
             lower,
             upper,
             refinement: None,
+            detail: 1.0,
             pitch,
         })
     }
@@ -415,25 +489,23 @@ impl Grid {
     pub(crate) fn verification(&self, study: &crate::Study) -> Option<Self> {
         if self.count() > DIRECT_CELLS / CORNERS
             || !self.uniform()
-            || !study.limits.iter().any(|limit| {
-                matches!(
-                    limit,
-                    crate::Limit::Stress(_) | crate::Limit::StrengthFraction(_) | crate::Limit::Displacement(_)
-                )
-            })
+            || !study.limits.iter().any(|limit| limit.of_response())
         {
             return None;
         }
+        let fine = self.bisected();
+        (!fine.needs_grading()).then_some(fine)
+    }
+
+    /// The same box with every interval split in half.
+    fn bisected(&self) -> Self {
         let mut fine = self.clone();
         fine.n = self.n.map(|n| 2 * n);
-        if fine.needs_grading() {
-            return None;
-        }
         fine.pitch *= 0.5;
         if let Some(print) = &mut fine.support {
             print.reach *= 0.5;
         }
-        Some(fine)
+        fine
     }
 
     /// Keep all requested design samples while they fit the direct search budget.
@@ -473,6 +545,90 @@ impl Grid {
             print.reach *= self.n[2] as f64 / search.n[2] as f64;
         }
         Some(search)
+    }
+
+    /// Longest side of the normalized design box in millimetres.
+    pub(crate) const REFERENCE_LENGTH: f64 = 200.0;
+
+    /// A uniform sampling of the same volume for Cartesian contouring.
+    /// The caller supplies three positive interval counts.
+    pub(crate) fn resampled(&self, n: [usize; 3]) -> Self {
+        assert!(!self.polar() && !n.contains(&0), "positive Cartesian sampling");
+        Self {
+            n,
+            refinement: None,
+            ..self.clone()
+        }
+    }
+
+    /// Bounds of a free control along an axis. The clearance keeps a fitted skin off
+    /// the open sides of the stock, where it would graze the plane of the trim.
+    pub(crate) fn clear_span(&self, axis: usize) -> [f64; 2] {
+        /// One thousandth of the reference length, far below a visible gap.
+        const CLEARANCE: f64 = Grid::REFERENCE_LENGTH / 1000.0;
+        let gap = CLEARANCE * self.reference_scale();
+        [self.at(axis, 0) + gap, self.at(axis, self.n[axis]) - gap]
+    }
+
+    /// One millimetre in the normalized optimization problem, in model millimetres.
+    pub(crate) fn reference_scale(&self) -> f64 {
+        let size = if self.polar() {
+            [2.0 * self.at(0, self.n[0]), 0.0, self.at(2, self.n[2]) - self.at(2, 0)]
+        } else {
+            array::from_fn(|a| self.at(a, self.n[a]) - self.at(a, 0))
+        };
+        largest_exact(size, 0.0, "largest physical extent of the fitted box") / Self::REFERENCE_LENGTH
+    }
+
+    /// Scale the fit of control nets down to features of the given size in mm. Larger
+    /// features than the reference size keep its scale.
+    pub(crate) fn resolve_features(&mut self, size: f64) {
+        /// Feature size at unit reference scale to which the lengths of the fit refer.
+        const FEATURE: f64 = 8.0;
+        self.detail = smaller_exact(
+            size / (FEATURE * self.reference_scale()),
+            1.0,
+            "features of the reference size",
+        );
+    }
+
+    /// One millimetre of the fit of a control net, in model millimetres. The spacing of
+    /// the net, its rounding and all steps of the fit are proportional to the features.
+    pub(crate) fn net_scale(&self) -> f64 {
+        self.reference_scale() * self.detail
+    }
+
+    /// Shortest side of the fitted box in mm.
+    ///
+    /// # Preconditions
+    /// The grid is Cartesian.
+    pub(crate) fn shortest_side(&self) -> f64 {
+        assert!(!self.polar(), "a polar grid has no box sides");
+        let size: [f64; 3] = array::from_fn(|a| self.at(a, self.n[a]) - self.at(a, 0));
+        smallest_exact(size, f64::INFINITY, "smallest physical extent of the fitted box")
+    }
+
+    /// The containing Cartesian cell and trilinear coordinates, clamped to the stock bounds.
+    pub(crate) fn locate(&self, local: Vec3) -> (usize, Vec3) {
+        let mut cell = [0; 3];
+        let fraction = array::from_fn(|a| {
+            let mut hi = self.n[a];
+            while hi - cell[a] > 1 {
+                let mid = (cell[a] + hi) / 2;
+                match compare_with_tolerance(local[a], self.at(a, mid), LINEAR_RESOLUTION) {
+                    Comparison::Less => hi = mid,
+                    Comparison::Within | Comparison::Greater => cell[a] = mid,
+                }
+            }
+            let low = self.at(a, cell[a]);
+            clamp_exact(
+                (local[a] - low) / (self.at(a, hi) - low),
+                0.0,
+                1.0,
+                "local coordinate inside the nearest brick",
+            )
+        });
+        (self.index(cell), Vec3::from(fraction))
     }
 
     pub(crate) fn count(&self) -> usize {
@@ -547,6 +703,12 @@ impl Grid {
     pub(crate) fn node_coordinates(&self, node: usize) -> [usize; 3] {
         let [nx, ny, _] = self.n.map(|n| n + 1);
         [node % nx, (node / nx) % ny, node / (nx * ny)]
+    }
+
+    /// Index of the lattice node at three interval bounds of a Cartesian grid.
+    pub(crate) fn node(&self, [x, y, z]: [usize; 3]) -> usize {
+        let [nx, ny, _] = self.n.map(|n| n + 1);
+        x + nx * (y + ny * z)
     }
 
     /// Element coordinates in a Cartesian frame with the grid axes.

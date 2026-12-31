@@ -56,6 +56,8 @@ pub enum Failure {
 /// The target cell volume or one of the automatic levels. The grid fits the bounds in whole intervals.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Resolution {
+    /// The time budget bounds the address lattice. The adaptive solver selects the active cells.
+    Adaptive,
     /// Index from coarse (zero) to ultra fine (four).
     Automatic(u32),
     /// Target volume in mm³.
@@ -149,6 +151,16 @@ pub enum Limit {
     Displacement(f64),
 }
 
+impl Limit {
+    /// Whether the bound applies to the elastic response instead of the mass.
+    pub(crate) fn of_response(&self) -> bool {
+        match self {
+            Self::Mass(_) | Self::MassFraction(_) => false,
+            Self::Stress(_) | Self::StrengthFraction(_) | Self::Displacement(_) => true,
+        }
+    }
+}
+
 /// A study resolved against a single World. The caller establishes the validity of the IDs.
 /// The solver checks ownership, all values and compatibility before use.
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +169,12 @@ pub struct Study {
     pub source: BodyId,
     /// Cell sizing.
     pub resolution: Resolution,
+    /// Time budget in seconds, or automatic sizing from the grid.
+    pub time_seconds: Option<u32>,
+    /// Allowed compliance increase in percent during cage reduction.
+    pub stiffness_loss: f64,
+    /// Filter length in mm. Absent for a length scaled to the stock and grid.
+    pub minimum_feature: Option<f64>,
     /// Elastic properties and mass data.
     pub material: Material,
     /// Material that must stay.

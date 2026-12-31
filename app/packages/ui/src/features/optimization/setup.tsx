@@ -1,87 +1,104 @@
-// Source, resolution and elastic law. Material examples populate all engineering inputs.
+// Source, computing budget and elastic law. Material examples populate all engineering inputs.
 
 import type { OptimizationGuidesView, Revived } from '@purrametric/protocol';
 
 import { useTranslate, useUi } from '../../context';
+import { fieldNumber } from '../../evaluate/structural';
 import { formatNumber, type MessageKey } from '../../i18n/i18n';
 import { ChoiceField, MeasureField, SelectionBox, ValueRow } from '../fields';
-import { changed, EXAMPLES, NORMAL_LEVEL, type Material } from './definition';
+import { changed, EXAMPLES, type Material } from './definition';
 import { Components, type Editor } from './inputs';
 import { SOURCE } from './selection';
 
-/** Automatic levels ordered as on the wire. */
-export const LEVELS = ['opt.coarse', 'opt.medium', 'opt.fine', 'opt.veryFine', 'opt.ultraFine'] as const;
-/** Initial volume in mm³ when the automatic pitch is not available yet. */
-const CUBIC_MILLIMETRE = 1;
+/** The nine explicit budgets are in seconds. Older setups may still use the automatic budget. */
+const TIMES: readonly (number | null)[] = [null, 15, 30, 60, 120, 180, 300, 600, 1200, 1800];
+const SECONDS_PER_MINUTE = 60;
+/** Round the allowed increase in compliance to half a percentage point up to ten percent. */
+const LOSS_STEP = 0.5;
+const MAX_LOSS = 10;
+/** Length in mm before a stock selection supplies the scaled value. */
+const REFERENCE_FEATURE = 16;
 
-/** Design domain and fitted grid, with the requested voxel volume retained in manual mode. */
+/** Display the same computing time in the setup and its tree. */
+export function useBudgetLabel(timeSeconds: number | null): string {
+  const t = useTranslate();
+  if (timeSeconds === null) return t('opt.automatic');
+  return timeSeconds < SECONDS_PER_MINUTE
+    ? t('opt.seconds', { value: timeSeconds })
+    : t('opt.minutes', { value: timeSeconds / SECONDS_PER_MINUTE });
+}
+
+/** Design domain and controls of the adaptive search. */
 export function Setup({ spec, change, guides }: Editor & { readonly guides: Revived<OptimizationGuidesView> | null }) {
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
-  const r = spec.study.resolution;
-  const volume = guides ? guides.pitch ** 3 : CUBIC_MILLIMETRE;
+  const { timeSeconds, stiffnessLoss, minimumFeature } = spec.study;
+  const duration = useBudgetLabel(timeSeconds);
+  const least = guides?.leastFeature;
+  const loss = t('opt.value', { value: formatNumber(locale, stiffnessLoss), unit: t('unit.percent') });
   return (
     <>
       <SelectionBox field={SOURCE} spec={spec} change={change} />
       <ValueRow label="opt.objective" value={t('opt.stiffness')} />
-      <ChoiceField
-        label="opt.resolution"
-        value={r.type}
-        options={[
-          { value: 'automatic', label: 'opt.automatic' },
-          { value: 'manual', label: 'opt.manual' },
-        ]}
-        change={(type) =>
-          change(changed(spec, { resolution: type === 'automatic' ? { type, level: NORMAL_LEVEL } : { type, volume } }))
-        }
-      />
-      {r.type === 'automatic' ? (
-        <label className="opt-resolution">
-          <span>
-            <span>{t('opt.coarse')}</span>
-            <span>{t('opt.ultraFine')}</span>
-          </span>
+      <label className="opt-setting" title={t('opt.timeHelp')}>
+        <span>
+          {t('opt.time')}
+          <output>{duration}</output>
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={TIMES.length - 1}
+          step={1}
+          value={TIMES.indexOf(timeSeconds)}
+          aria-label={t('opt.time')}
+          aria-valuetext={duration}
+          onChange={(e) => change(changed(spec, { timeSeconds: TIMES[e.target.valueAsNumber] ?? null }))}
+        />
+      </label>
+      <label className="opt-setting" title={t('opt.lossHelp')}>
+        <span>
+          {t('opt.loss')}
+          <output>{loss}</output>
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={MAX_LOSS}
+          step={LOSS_STEP}
+          value={stiffnessLoss}
+          aria-label={t('opt.loss')}
+          aria-valuetext={loss}
+          onChange={(e) => change(changed(spec, { stiffnessLoss: e.target.valueAsNumber }))}
+        />
+      </label>
+      <div title={t('opt.featureHelp')}>
+        <MeasureField
+          label="opt.minimumFeature"
+          unit="length"
+          value={minimumFeature ?? guides?.suggestedRadius ?? REFERENCE_FEATURE}
+          change={(value) => change(changed(spec, { minimumFeature: value }))}
+        />
+        <label className="opt-auto">
           <input
-            type="range"
-            min={0}
-            max={LEVELS.length - 1}
-            step={1}
-            value={r.level}
-            aria-label={t('opt.fineness')}
-            aria-valuetext={t(LEVELS[r.level] ?? 'opt.fine')}
+            type="checkbox"
+            checked={minimumFeature === null}
             onChange={(e) =>
-              change(changed(spec, { resolution: { type: 'automatic', level: e.target.valueAsNumber } }))
+              change(
+                changed(spec, {
+                  minimumFeature: e.target.checked ? null : (guides?.suggestedRadius ?? REFERENCE_FEATURE),
+                }),
+              )
             }
           />
-          <output>{t(LEVELS[r.level] ?? 'opt.fine')}</output>
+          {t('opt.autoFeature')}
         </label>
-      ) : (
-        <MeasureField
-          label="opt.voxel"
-          unit="factor"
-          value={r.volume}
-          suffix={t('unit.mm3')}
-          change={(value) => change(changed(spec, { resolution: { type: 'manual', volume: value } }))}
-        />
-      )}
-      {guides && (
-        <div className="opt-grid">
-          <ValueRow
-            label="opt.grid"
-            value={t('opt.dimensions', {
-              x: guides.dimensions[0],
-              y: guides.dimensions[1],
-              z: guides.dimensions[2],
-            })}
-          />
-          {r.type === 'automatic' && (
-            <ValueRow
-              label="opt.voxel"
-              value={t('opt.value', { value: formatNumber(locale, volume), unit: t('unit.mm3') })}
-            />
-          )}
-        </div>
-      )}
+        {least != null && minimumFeature !== null && minimumFeature < least && (
+          <p className="pm-note">
+            {t('opt.leastFeature', { size: t('opt.value', { value: fieldNumber(locale, least), unit: t('unit.mm') }) })}
+          </p>
+        )}
+      </div>
     </>
   );
 }

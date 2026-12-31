@@ -438,30 +438,6 @@ impl Sweep {
     /// The right side and the correction are zero at fixed and unused nodes.
     /// Only the free entries of the residual are used in the correction.
     pub(super) fn apply(&mut self, b: &[f64], out: &mut [f64], correct: impl FnOnce(&[f64], &mut [f64])) {
-        self.pair::<true>(b, out, |_, work, out| {
-            correct(work, out);
-            work.fill(0.0);
-        });
-    }
-
-    /// The complementary displacement rows have no entries on this block.
-    /// After the forward solve F y = b, transfer y to their residual.
-    /// The returned load is added to (2/ω − 1)D y before back substitution.
-    ///
-    /// # Preconditions
-    /// The callback writes a zero load on fixed and unused rows.
-    pub(super) fn coupled(&mut self, b: &[f64], out: &mut [f64], correct: impl FnOnce(&[f64], &mut [f64])) {
-        self.pair::<false>(b, out, |y, work, _| correct(y, work));
-    }
-
-    /// The two sweeps share a work vector. An embedded correction uses
-    /// the local residual. A disjoint block receives only the forward motion.
-    fn pair<const EMBEDDED: bool>(
-        &mut self,
-        b: &[f64],
-        out: &mut [f64],
-        correct: impl FnOnce(&[f64], &mut [f64], &mut [f64]),
-    ) {
         self.work.fill(0.0);
         let matrix = &self.matrix;
         matrix.apply_rows(&mut self.y, &mut self.work, false, |start, rows, displacement, work| {
@@ -482,9 +458,6 @@ impl Sweep {
                 );
                 let y = k.solve(t);
                 displacement[i..i + 3].copy_from_slice(&y);
-                if !EMBEDDED {
-                    continue;
-                }
                 k.upper(&matrix.blocks, &matrix.offsets[first..], i, y, work);
                 for (j, value) in y.into_iter().enumerate() {
                     work[i + j] += (1.0 / OMEGA - 1.0) * k.diagonal[j][j] * value;
@@ -494,7 +467,8 @@ impl Sweep {
             }
         });
         out.fill(0.0);
-        correct(&self.y, &mut self.work, out);
+        correct(&self.work, out);
+        self.work.fill(0.0);
         matrix.apply_rows(out, &mut self.work, true, |start, rows, out, work| {
             for &Row {
                 index: i,

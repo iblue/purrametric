@@ -30,6 +30,14 @@ struct Patch {
 }
 
 impl Patch {
+    /// The sampled point on the Face of the patch.
+    fn point(&self, face: pm_topology::FaceRef<'_>) -> Vec3 {
+        match self.at {
+            FacePlace::Inside(uv) => face.point(uv),
+            FacePlace::Boundary(lane, t) => face.lane_at(lane).edge().point(t),
+        }
+    }
+
     /// Only a side lying on its actual support may lock subdivision vertices.
     /// A stair approximation to a tilted or curved Face stays free for trimming.
     fn aligned(&self, domain: &Domain, face: pm_topology::FaceRef<'_>) -> bool {
@@ -126,6 +134,14 @@ pub(crate) struct Contact {
     pub(crate) cell: usize,
     pub(crate) side: usize,
     pub(crate) point: Vec3,
+    /// The design chooses where it attaches to this support on the outer wall of a
+    /// free volume. It needs one such contact, not all of them.
+    pub(crate) optional: bool,
+    /// One of the evenly spaced prescribed contacts, rims and corners
+    /// included, whose backing holds the net of a surface fit in place.
+    pub(crate) guard: bool,
+    /// Area and unit outward normal of a fixture patch, absent for a load alone.
+    pub(crate) fixture: Option<(f64, Vec3)>,
 }
 
 /// Fixed geometry and loads for one solve. All cell and node vectors use the numbering of `grid`.
@@ -246,7 +262,7 @@ impl Study {
 impl Domain {
     /// Analysis of a given solid needs no second sampling for design changes.
     pub(crate) fn new(world: &World, study: &Study) -> Result<Self, Failure> {
-        let grid = Grid::new(world.body(study.source), study.resolution, &study.shapes)?;
+        let grid = Grid::for_study(world.body(study.source), study)?;
         let grid = grid.verification(study).unwrap_or(grid);
         Self::analysis(world, study, grid)
     }
@@ -256,7 +272,7 @@ impl Domain {
         study: &Study,
         support: crate::printing::Support,
     ) -> Result<(Self, Option<Self>), Failure> {
-        let mut grid = Grid::new(world.body(study.source), study.resolution, &study.shapes)?;
+        let mut grid = Grid::for_study(world.body(study.source), study)?;
         support.apply(&mut grid);
         let search = if grid.polar() && grid.count() > crate::grid::SURFACE_CELLS {
             let mut search = Grid::new(world.body(study.source), crate::Resolution::Automatic(3), &study.shapes)?;
@@ -265,7 +281,10 @@ impl Domain {
         } else {
             grid.search()
         };
-        let (grid, search) = if let Some(fine) = grid.verification(study) {
+        let addresses = grid.finest(study);
+        let (grid, search) = if addresses.is_some() {
+            (grid, addresses)
+        } else if let Some(fine) = grid.verification(study) {
             (fine, Some(search.unwrap_or(grid)))
         } else {
             (grid, search)
@@ -359,10 +378,21 @@ impl Domain {
             .chain(study.loads.iter().flat_map(|(faces, _)| faces))
             .copied()
             .collect();
+        let plates = study.plates(world, &data.grid);
+        for (i, plate) in study
+            .mask(world, &data, &boundary, &plates, true)?
+            .into_iter()
+            .enumerate()
+        {
+            data.required[i] |= plate && !exclude[i];
+        }
+        let loaded: BTreeSet<_> = study.loads.iter().flat_map(|(faces, _)| faces).copied().collect();
+        let mut prescribed = BTreeSet::new();
         let mut kept = contacts.clone();
         for region in &study.retain {
             if let Region::Faces(faces, _) = region {
                 kept.extend(faces.iter().copied());
+                prescribed.extend(faces.iter().copied());
             }
         }
         for face in &study.fixed {
@@ -375,6 +405,15 @@ impl Domain {
         for id in kept {
             let contact = contacts.contains(&id);
             let patches = boundary.get_mut(&id).ok_or(Failure::Resolution)?;
+            // A flat outer wall is stock that the design may leave. A recess or a bore is a
+            // machined seat and stays whole.
+            let outer = patches.iter().all(|p| {
+                let a = p.side / 2;
+                let wall = data.grid.at(a, if p.side % 2 == 1 { data.grid.n[a] } else { 0 });
+                let distance = data.grid.frame.local(p.point(world.face(id)))[a] - wall;
+                matches!(classify(distance, LINEAR_RESOLUTION), Comparison::Within)
+            });
+            let optional = outer && data.grid.free_volume() && !loaded.contains(&id) && !prescribed.contains(&id);
             let sampled: f64 = patches.iter().map(|p| p.area).sum();
             let scale = world.face(id).area().map_err(|_| Failure::Resolution)? / sampled;
             if !positive(scale) {
@@ -382,17 +421,17 @@ impl Domain {
             }
             for patch in patches {
                 patch.area *= scale;
-                data.required[patch.cell] = true;
+                data.required[patch.cell] |= !optional;
                 let face = world.face(id);
                 if contact {
-                    let point = match patch.at {
-                        FacePlace::Inside(uv) => face.point(uv),
-                        FacePlace::Boundary(lane, t) => face.lane_at(lane).edge().point(t),
-                    };
+                    let point = patch.point(face);
                     data.contacts.push(Contact {
                         cell: patch.cell,
                         side: patch.side,
                         point,
+                        optional,
+                        guard: false,
+                        fixture: study.fixed.contains(&id).then_some((patch.area, patch.normal)),
                     });
                 }
                 if patch.aligned(&data, face) {
@@ -400,7 +439,17 @@ impl Domain {
                 }
             }
         }
+        // A support or a load without any material behind it cannot act.
+        let severed = |id: &FaceId| {
+            boundary
+                .get(id)
+                .is_some_and(|patches| patches.iter().all(|p| exclude[p.cell]))
+        };
+        if contacts.iter().any(severed) {
+            return Err(Failure::Conflict);
+        }
         data.orient_interfaces(&boundary);
+        data.space_guards();
         for (i, &absent) in exclude.iter().enumerate() {
             if absent && data.required[i] {
                 return Err(Failure::Conflict);
@@ -422,6 +471,56 @@ impl Domain {
             return Err(Failure::Load);
         }
         Ok(data)
+    }
+
+    /// The sides of every cell of a free volume at which the stock ends without a support or
+    /// a load, as bits in the order of [`crate::grid::SIDES`]. Empty for all other shapes,
+    /// whose sections end at the stock.
+    pub(crate) fn open_sides(&self) -> Vec<u8> {
+        if !self.grid.free_volume() {
+            return Vec::new();
+        }
+        let mut open: Vec<u8> = (0..self.grid.count())
+            .map(|i| {
+                let near = self.grid.neighbors(i);
+                (0..near.len())
+                    .filter(|&side| self.inside[i] && near[side].is_none_or(|j| !self.inside[j]))
+                    .map(|side| 1 << side)
+                    .sum()
+            })
+            .collect();
+        for contact in &self.contacts {
+            open[contact.cell] &= !(1 << contact.side);
+        }
+        open
+    }
+
+    /// Selects the prescribed contacts at multiples of one spacing along
+    /// both directions of their side, those on the rim of a contact patch at
+    /// multiples of it along the rim, and all corners of a patch.
+    fn space_guards(&mut self) {
+        // The nearest-sample queries of a fit are linear in the guards. A
+        // reduced net has fewer controls in one contact patch than this.
+        const GUARDS: usize = 256;
+        let sides: BTreeSet<_> = self
+            .contacts
+            .iter()
+            .filter(|c| !c.optional)
+            .map(|c| (c.cell, c.side))
+            .collect();
+        let spacing = (1..)
+            .find(|s| sides.len() <= GUARDS * s * s)
+            .expect("the squared spacing grows without bound");
+        for contact in self.contacts.iter_mut().filter(|c| !c.optional) {
+            let at = self.grid.coordinates(contact.cell);
+            let near = self.grid.neighbors(contact.cell);
+            contact.guard = (0..3).filter(|&a| a != contact.side / 2).all(|a| {
+                let rim = [2 * a, 2 * a + 1]
+                    .iter()
+                    .any(|&s| near[s].is_none_or(|j| !sides.contains(&(j, contact.side))));
+                at[a].is_multiple_of(spacing) || rim
+            });
+        }
     }
 
     /// Expands the crease and vertex constraints around a protected Face through the same

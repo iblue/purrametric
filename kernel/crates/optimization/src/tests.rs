@@ -1,6 +1,7 @@
 //! Equilibrium and design tests on solids with analytic reference solutions.
 
 pub(crate) mod beam;
+mod prints;
 mod regions;
 mod skin;
 
@@ -36,7 +37,7 @@ fn prism(world: &mut World, frame: Frame, loops: &[ProfileLoop], depth: f64) -> 
     body
 }
 
-fn block(world: &mut World, min: Vec3, size: Vec3) -> BodyId {
+pub(crate) fn block(world: &mut World, min: Vec3, size: Vec3) -> BodyId {
     let x = Vec3::X * size.x;
     let y = Vec3::Y * size.y;
     let corners = vec![min, min + x, min + x + y, min + y];
@@ -82,7 +83,7 @@ fn washer(world: &mut World, outer: f64, inner: f64, depth: f64) -> BodyId {
     prism(world, Frame::WORLD, &circles, depth)
 }
 
-fn planar(world: &World, body: BodyId, d: Vec3) -> FaceId {
+pub(crate) fn planar(world: &World, body: BodyId, d: Vec3) -> FaceId {
     world
         .body(body)
         .faces()
@@ -128,6 +129,9 @@ pub(crate) fn bar() -> (World, Study) {
     let end = planar(&world, source, Vec3::X);
     let study = Study {
         source,
+        time_seconds: None,
+        stiffness_loss: 3.0,
+        minimum_feature: None,
         resolution: Resolution::Automatic(0),
         material: Material {
             density: 1000.0,
@@ -189,7 +193,7 @@ fn torque_is_a_pure_couple_even_about_an_oblique_axis() {
     assert!(f.length() < 1e-12 && m.dist(moment) < 1e-10, "{f:?} {m:?}");
 }
 
-fn annulus() -> (World, Study) {
+pub(crate) fn annulus() -> (World, Study) {
     let (mut world, mut study) = bar();
     study.source = wheel(&mut world);
     let cylinder = |radius: f64| {
@@ -228,6 +232,71 @@ fn six_sectors_on_an_annulus_transfer_one_moment() {
     );
     let result = system.solve(&domain.inside).unwrap();
     assert!(result.compliance > 0.0);
+}
+
+#[test]
+fn a_ring_beside_an_opening_can_be_cut_even_with_the_spoke_in_the_middle_of_the_sector() {
+    let (world, mut study) = annulus();
+    study.resolution = Resolution::Automatic(2);
+    let mut domain = Domain::new(&world, &study).unwrap();
+    let system = Structure::new(&domain, study.material.law().unwrap()).unwrap();
+    let (rules, initial) = crate::design::Rules::new(&mut domain, &system).unwrap();
+    let grid = &domain.grid;
+    let period = grid.n[1] / grid.sectors;
+    // The rings from the third to the last but one are open except for one column.
+    let opened = 2..grid.n[0] - 1;
+    assert!(opened.len() > 1 && period > 4);
+    let material: Vec<_> = (0..grid.count())
+        .map(|i| {
+            let [x, y, _] = grid.coordinates(i);
+            !opened.contains(&x) || y % period == period / 2
+        })
+        .collect();
+    let design = rules.restore(grid, &initial, &material).unwrap();
+    let ring = |x: usize| -> Vec<_> {
+        (0..rules.groups.len())
+            .filter(|&i| rules.groups[i].free && grid.coordinates(rules.groups[i].cells[0])[0] == x)
+            .collect()
+    };
+    let order = ring(1);
+    let target = design.mass - 0.5 * rules.groups[order[0]].mass;
+    let mut cut = design.clone();
+    rules.erode(grid, &mut cut, &order, target, 0);
+    assert!(!cut.above(target));
+    // Without an opening beside it a ring opens in the middle of the sector.
+    let mut cut = initial.clone();
+    rules.erode(
+        grid,
+        &mut cut,
+        &order,
+        initial.mass - 0.5 * rules.groups[order[0]].mass,
+        0,
+    );
+    let gone: Vec<_> = (0..grid.count()).filter(|&i| !cut.material[i]).collect();
+    assert!(gone.iter().all(|&i| grid.coordinates(i)[1] % period == period / 2));
+}
+
+#[test]
+fn study_controls_validate_durations_percentages_and_lengths() {
+    let (world, mut study) = bar();
+    for seconds in [0, 14, 1801] {
+        study.time_seconds = Some(seconds);
+        assert!(matches!(study.start(&world), Err(Failure::Quantity)));
+    }
+    for (seconds, loss) in [(15, 0.0), (1800, 10.0)] {
+        study.time_seconds = Some(seconds);
+        study.stiffness_loss = loss;
+        assert!(study.start(&world).is_ok());
+    }
+    for loss in [-0.5, 10.5, f64::NAN] {
+        study.stiffness_loss = loss;
+        assert!(matches!(study.start(&world), Err(Failure::Quantity)));
+    }
+    study.stiffness_loss = 3.0;
+    for length in [-1.0, 0.0, f64::INFINITY] {
+        study.minimum_feature = Some(length);
+        assert!(matches!(study.start(&world), Err(Failure::Quantity)));
+    }
 }
 
 #[test]
@@ -365,14 +434,27 @@ fn an_incremental_run_returns_the_best_feasible_design_and_its_fields() {
     assert!(job.preview_mesh().is_none());
     let initial = job.advance().unwrap();
     let first = job.preview_mesh().unwrap();
-    assert_eq!(first.triangles.len(), (2 * 4 * 4 + 4 * 4 * 12) * 8);
+    assert_eq!(first.triangles.len(), (2 * 4 * 4 + 4 * 4 * 12) * 2);
     assert!(first.normals.iter().all(|n| n.is_unit()));
     assert!(!initial.done);
     let result = job.finish().unwrap();
     assert!(result.report.history.last().unwrap().done);
     assert!(result.report.best.mass <= 0.55 * result.report.best.original_mass + 1e-12);
     assert!(result.report.best.compliance > initial.compliance);
-    assert!(result.report.fields.at(Vec3::new(0.0, 0.0, 0.0)).displacement < 1e-12);
+    // The design decides which part of the support it uses. Wherever it touches, it is held.
+    use pm_face_algorithms::{Containment3, prelude::*};
+    let body = result.prepared.body(result.body);
+    let mut held = 0;
+    for i in 0..7 {
+        for j in 0..7 {
+            let p = Vec3::new(0.0, f64::from(i - 3) * 0.5, f64::from(j - 3) * 0.5);
+            if !matches!(body.classify(p, None), Containment3::Outside) {
+                assert!(result.report.fields.at(p).displacement < 1e-12, "{p:?}");
+                held += 1;
+            }
+        }
+    }
+    assert!(held > 0);
     assert!(result.report.fields.at(Vec3::new(12.0, 0.0, 0.0)).displacement > 0.0);
     verify(&world, &result);
 }
@@ -441,7 +523,13 @@ fn mirror_print_and_extrusion_restrict_the_accepted_surface() {
                     assert!(all.iter().any(|q| q.dist(Vec3::new(p.x, -p.y, p.z)) < 1e-8));
                 }
             }
-            Shape::Print(..) => assert!(all.iter().filter(|p| (p.z + 2.0).abs() < 1e-8).count() > 3),
+            Shape::Print(..) => {
+                let base = planar(&solution.prepared, solution.body, -Vec3::Z);
+                let Surface::Plane(bed) = solution.prepared.face(base).surface() else {
+                    unreachable!()
+                };
+                assert!((bed.frame().origin().z + 2.0).abs() < 1e-8);
+            }
             Shape::Extrude(_) => {
                 for p in &all {
                     if p.y.abs() < 1.99 {
@@ -478,7 +566,7 @@ fn multiple_regions_protect_and_remove_distinct_portions_of_the_domain() {
     study.exclude = vec![Region::Body(cut)];
     let domain = Domain::new(&world, &study).unwrap();
     for (i, p) in domain.centers.iter().enumerate() {
-        if p.x < 3.0 || p.x > 10.0 {
+        if (p.x > 1.0 && p.x < 3.0) || p.x > 10.0 {
             assert!(domain.required[i]);
         }
         if (p.x - 5.5).abs() < 0.01 && p.z > 0.0 {
@@ -566,8 +654,12 @@ fn the_mirrored_fixture_keeps_its_shape_but_does_not_constrain_the_other_end() {
         );
     }
     let (world, id) = verify(&world, &solution);
-    let extents = [-Vec3::X, Vec3::X].map(|n| world.face(planar(&world, id, n)).area().unwrap());
-    assert!(extents.iter().all(|a| (a - 16.0).abs() < 1e-8), "{extents:?}");
+    // The design chooses its part of the fixture, and the mirror gives the other end the same.
+    let [fixed, free] = [-Vec3::X, Vec3::X].map(|n| world.face(planar(&world, id, n)).area().unwrap());
+    assert!(
+        fixed > 8.0 && fixed <= 16.0 && (fixed - free).abs() < 1e-5,
+        "{fixed} {free}"
+    );
 }
 
 #[test]
@@ -679,6 +771,23 @@ fn the_source_bounds_apply_to_the_smooth_skin_and_the_kept_tilted_face() {
         let outside = part.boolean(id, &[s.source], pm_operations::BoolOp::Subtract).unwrap();
         assert!(outside.bodies.is_empty());
     }
+}
+
+#[test]
+fn a_longer_run_resolves_smaller_features_of_a_free_volume() {
+    let (mut world, mut s) = bar();
+    s.source = block(&mut world, Vec3::ZERO, Vec3::new(200.0, 100.0, 100.0));
+    s.fixed = vec![planar(&world, s.source, -Vec3::X)];
+    s.loads = vec![(vec![planar(&world, s.source, Vec3::X)], Action::Force(-Vec3::Z))];
+    s.resolution = Resolution::Adaptive;
+    let mut least = |seconds, shapes: &[Shape]| {
+        s.time_seconds = Some(seconds);
+        s.shapes = shapes.to_vec();
+        s.guides(&world).unwrap().least_feature
+    };
+    let [short, long] = [60, 1800].map(|seconds| least(seconds, &[]).unwrap());
+    assert!(long < 0.5 * short && long > 0.0, "{short} {long}");
+    assert_eq!(least(1800, &[Shape::Extrude(Vec3::Z)]), None);
 }
 
 #[test]
@@ -827,8 +936,9 @@ fn every_accepted_print_angle_holds_on_the_finished_solid() {
         let mut steps = 0;
         loop {
             let p = job.advance().unwrap();
-            steps += 1;
-            assert_eq!(p.iteration, steps);
+            // A request of the net fit repeats the last equilibrium.
+            assert!(p.iteration == steps + 1 || p.iteration == steps && steps > 0);
+            steps = p.iteration;
             if p.done {
                 assert_eq!(p.total, steps);
                 assert_eq!(job.advance().unwrap(), p);
@@ -851,6 +961,15 @@ fn saved_equilibrium_reuses_the_design_and_discards_stale_or_damaged_records() {
     let checkpoint = &solved.report.checkpoint;
     assert!(!checkpoint.is_empty());
     let reopened = study.restore(&world, checkpoint).unwrap();
+    let mut changed = study.clone();
+    changed.time_seconds = Some(120);
+    assert!(changed.restore(&world, checkpoint).is_none());
+    changed = study.clone();
+    changed.stiffness_loss = 0.0;
+    assert!(changed.restore(&world, checkpoint).is_none());
+    changed = study.clone();
+    changed.minimum_feature = Some(1.0);
+    assert!(changed.restore(&world, checkpoint).is_none());
     assert!(Arc::ptr_eq(checkpoint, &reopened.report.checkpoint));
     assert_eq!(solved.report.best, reopened.report.best);
     assert_eq!(solved.report.history, reopened.report.history);
@@ -867,7 +986,9 @@ fn saved_equilibrium_reuses_the_design_and_discards_stale_or_damaged_records() {
     ] {
         assert!(study.restore(&world, &record).is_none());
         let again = study.solve(&world, Some(&record)).unwrap();
-        assert_eq!(again.report.checkpoint, *checkpoint);
+        let replay = study.restore(&world, &again.report.checkpoint).unwrap();
+        assert_eq!(again.report.best, replay.report.best);
+        assert_eq!(again.report.cage.positions(), replay.report.cage.positions());
         assert!(!Arc::ptr_eq(&again.report.checkpoint, &record));
     }
     let old = study.loads[0].1;

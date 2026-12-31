@@ -1,11 +1,9 @@
-//! Compliance minimization on a nested spline space, followed by full-resolution
-//! equilibrium tests of the sharp material boundary. A candidate is admitted
-//! only after all void elements have been removed from the stiffness operator.
+//! Adaptive density optimization followed by the fit of a smooth subdivision net and
+//! structural checks on the measured CAD solid. Each request owns its iterate.
 
-mod budget;
 mod checkpoint;
+mod shape;
 mod sizing;
-use budget::{Budget, Change};
 use sizing::Sizing;
 
 use std::cmp::Ordering;
@@ -20,35 +18,41 @@ use pm_numerics::{
 use pm_subd::Cage;
 use pm_topology::{BodyId, World};
 
+use crate::density::Topo;
 use crate::design::{Design, Rules};
 use crate::domain::Domain;
+use crate::elements::{Elements, Section};
 use crate::field::Fields;
-use crate::level_set::{Layout, Phase};
-use crate::structure::{Analysis, Response, Structure};
+use crate::structure::{Response, Structure};
 use crate::{Failure, Limit, Study, positive};
 
-/// Four consecutive small changes certify the final field. Fixed-length
-/// intermediate projection levels also use this interval.
-const INTERVAL: usize = 4;
-/// Four doublings give a final odds ratio exponent of sixteen.
-const SHARPEN: usize = 4;
-/// Forecast one interval per sharpening level and one for final convergence.
-const RELAXATIONS: usize = INTERVAL * (SHARPEN + 1);
-/// Reassess displacement residuals through the first half of sharpening,
-/// while a single move can still span a substantial part of the transition.
-const ADAPT_LEVELS: usize = SHARPEN / 2;
-/// Additional work for moving boundaries. Two full coefficient traversals
-/// at the final move limit bound work even under a persistent oscillation.
-const POLISH: usize = 2 * (1 << SHARPEN) * crate::level_set::SWEEP;
-/// The forecast includes an initial exchange and two backtracking trials.
-const FORECAST: usize = 3;
+/// The reference block spans 200 mm. Its 16 mm filter and its fitting bounds
+/// scale with the largest extent of the selected design space.
+const FILTER_RADIUS: f64 = 16.0;
+/// The coarse reference block has eight layers of 32 × 32 bricks.
+/// Its short run takes 15 seconds. At the fourth level the box has
+/// 64 times as many sites and gets the two-minute budget.
+const COARSE_SIDE: usize = 32;
+const COARSE_CELLS: usize = COARSE_SIDE * COARSE_SIDE * 8;
+/// The smallest feature spans 2.56 intervals on the reference block.
+/// A profile or print with a prescribed thickness can have a much finer
+/// pitch to resolve that thickness. Limit smoothing to that support.
+const FILTER_INTERVALS: f64 = FILTER_RADIUS * COARSE_SIDE as f64 / crate::grid::Grid::REFERENCE_LENGTH;
+const COARSE_SECONDS: f64 = 15.0;
+/// Explicit budgets span the interactive presets from 15 seconds to 30 minutes.
+const TIME_RANGE: std::ops::RangeInclusive<u32> = 15..=1800;
+/// The fit admits at most ten percent additional compliance.
+const MAX_LOSS_PERCENT: f64 = 10.0;
+/// Layout takes three quarters of the time if a smooth net follows. The rest covers the
+/// fit of the net, the stock trims and the final equilibrium.
+const LAYOUT_SHARE: f64 = 0.75;
+/// First preview, initial shape measurement and final check.
+const FIXED_STEPS: usize = 3;
 /// One fortieth of the remaining mass in the first exchange.
 const EXCHANGE_DIVISOR: usize = 40;
 const EXCHANGE_FRACTION: f64 = 1.0 / EXCHANGE_DIVISOR as f64;
 /// Bound the discrete work at two full mass turnovers at the initial step size.
 const TRIAL_LIMIT: usize = 2 * EXCHANGE_DIVISOR;
-/// A full search includes the uniform design and a separate binary solve.
-const SEARCH_STEPS: usize = 1 + RELAXATIONS + 1 + FORECAST;
 /// A one-cell member with less than a tenth of the mean strain energy per
 /// unit mass can open during the initial cut. Its contribution per unit mass
 /// is an order of magnitude below the mean. Higher-energy bars are trimmed last.
@@ -58,6 +62,26 @@ const LIMIT_WEIGHT: f64 = 1.0;
 /// One halving per bit of precision in the bounded cell count covers
 /// an entire design down to a single group at the finest sampling.
 const MASS_CORRECTIONS: usize = crate::grid::MAX_CELLS.ilog2() as usize;
+
+/// Operation scheduled by the current iterate. Cage previews can change
+/// without adding a mechanical equilibrium to the study history.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Stage {
+    /// Redistribute initial densities.
+    Layout,
+    /// Increase projection slope and adapt the mesh.
+    Sharpen,
+    /// Fit a subdivision cage to the filtered layout.
+    Fit,
+    /// Cut the fitted solid against the stock and material regions.
+    Trim,
+    /// Search for a mass that satisfies the response limits.
+    Size,
+    /// Solve the retained material on the verification mesh.
+    Verify,
+    /// Build the accepted result in the document.
+    Build,
+}
 
 /// One solved iterate, with the work estimate for a complete run. The mass is the integrated
 /// cell mass during search and the measured solid mass at verification.
@@ -70,8 +94,12 @@ pub struct Progress {
     pub total: usize,
     /// Linear iterations in this step.
     pub rounds: usize,
-    /// Number of occupied cells.
+    /// Number of finite elements holding material.
     pub cells: usize,
+    /// Number of octree leaves split after measuring this equilibrium.
+    pub splits: usize,
+    /// Number of new leaves formed by coarsening after this equilibrium.
+    pub merges: usize,
     /// Work fᵀu in N mm, twice the elastic energy.
     pub compliance: f64,
     /// Original mass in kg.
@@ -103,6 +131,20 @@ pub struct Report {
     pub checkpoint: Arc<[u8]>,
     /// Measured mass of the smoothed Body in kg.
     pub mass: f64,
+    /// Control points across the editable nets.
+    pub control_points: usize,
+    /// Measured volume in mm³.
+    pub volume: f64,
+    /// End of the density phase in the history, absent on a cage edit.
+    pub density_iteration: Option<usize>,
+    /// Volume-weighted 99.9th percentile of element stresses in MPa.
+    pub stress_999: f64,
+    /// Total clamped surface area in mm².
+    pub fixture_area: f64,
+    /// Area-weighted 98th percentile of positive normal traction in MPa.
+    pub fixture_pull: f64,
+    /// Maximum displacement at a load application node in mm.
+    pub load_displacement: f64,
     /// Control net for the additional solid.
     pub cage: Arc<Cage>,
     /// Second subdivision solid trimming the profile to its variable thickness.
@@ -193,13 +235,18 @@ struct Problem {
     study: Study,
     support: Support,
     masks: Masks,
-    /// The search fits one closed, crease-free net to its three-dimensional field.
+    /// The design is a free volume, and one closed, crease-free net is its only solid.
     contour: bool,
+    /// The first choice for the solid is a smooth net of the layout. A print without one
+    /// that supports itself takes the height field of its cell design.
+    smooth: bool,
+    initial: Arc<Design>,
     domain: Domain,
     verification: Option<Domain>,
     rules: Rules,
     system: Structure,
-    space: crate::level_set::Space,
+    seconds: f64,
+    radius: f64,
     limits: Bounds,
     target: f64,
 }
@@ -212,7 +259,7 @@ struct Ranking {
     open: usize,
 }
 
-/// A design and equilibrium retained for ranking exchanges. A sizing
+/// A design and equilibrium retained for the response bracket. A sizing
 /// descent may start above the cap. Only a verified solid can be published.
 #[derive(Debug)]
 struct Accepted {
@@ -230,146 +277,13 @@ struct Candidate {
     material: Vec<bool>,
 }
 
-/// A relaxed equilibrium uses a nested displacement space. The selected
-/// planes and the coefficient lattice can change independently.
+/// The first step measures the available material. Only the time of the
+/// subsequent optimization belongs to the layout and fitting budget.
 #[derive(Clone, Debug)]
 struct Search {
-    phase: Phase,
-    analysis: Option<Arc<Analysis>>,
-    motion: Arc<[f64]>,
-    /// Moves at the final allowance and at the current projection, respectively.
-    step: usize,
-    level_steps: usize,
-    /// Select the next projection by measured change after independent
-    /// cuts or once a bridge has altered the print support constraints.
-    adaptive: bool,
-    budget: Budget,
-    /// Densities used in the previous solve.
-    prior: Arc<[f64]>,
-    /// Consecutive changes below both the work and redistribution thresholds.
-    settled: usize,
-}
-
-impl Search {
-    /// Forecast the remaining plateaus independently. Delays on one
-    /// level do not spend the forecast for any subsequent level.
-    fn estimate(&self) -> usize {
-        let levels = SHARPEN - self.phase.sharpness;
-        let remaining = if levels == 0 {
-            INTERVAL - self.settled
-        } else {
-            INTERVAL.saturating_sub(self.level_steps) + INTERVAL * levels
-        };
-        self.budget.estimate() + remaining
-    }
-
-    /// The first solve at each projection supplies a new reference.
-    /// A growing displacement basis invalidates the work comparison.
-    fn can_sharpen(&self, change: Option<Change>) -> bool {
-        if self.phase.sharpness == SHARPEN {
-            return false;
-        }
-        if !self.adaptive {
-            return self.level_steps == INTERVAL;
-        }
-        self.level_steps >= 2 && change.is_some_and(|c| !c.refined && c.ready())
-    }
-
-    /// Advance the design from this equilibrium. Knot insertion preserves
-    /// the material field. Residual adaptation restarts the displacement solve.
-    fn update(
-        &mut self,
-        problem: &Problem,
-        initial: &Design,
-        layout: &mut Layout,
-        change: Option<Change>,
-        response_limited: bool,
-    ) -> Result<(), Failure> {
-        if self.step >= RELAXATIONS + POLISH {
-            return Err(Failure::Convergence);
-        }
-        let reducing = self.budget.active();
-        if reducing {
-            if response_limited {
-                self.budget.hold();
-            } else {
-                self.budget.advance(change)?;
-            }
-        } else {
-            self.step += 1;
-            self.level_steps += 1;
-        }
-        let final_drop = reducing && !self.budget.active();
-        let refine = !self.phase.fine()
-            && (final_drop || (layout.opened && problem.rules.separate_cuts && self.budget.within_sweep()));
-        self.adaptive |= layout.bridged && problem.domain.grid.support.is_some();
-        let sharpen = self.can_sharpen(change);
-        let adapt = final_drop || refine || (sharpen && self.phase.sharpness < ADAPT_LEVELS);
-        if adapt && let Some(coarse) = &self.analysis {
-            self.analysis = coarse
-                .refined(&problem.system, &initial.material, &layout.scale, &layout.response)
-                .map(Arc::new);
-        }
-        problem.weigh(&mut layout.response);
-        self.phase = self.phase.advance(
-            &problem.space,
-            &problem.system,
-            &problem.rules,
-            initial,
-            layout,
-            self.budget.mass,
-        );
-        if refine {
-            self.phase.refine(&problem.space);
-        }
-        if sharpen {
-            self.phase.sharpness += 1;
-            self.level_steps = 0;
-        }
-        self.motion = if adapt {
-            Arc::from([])
-        } else {
-            std::mem::take(&mut layout.motion).into()
-        };
-        Ok(())
-    }
-
-    /// Compare the latest two equilibria when a reference is available.
-    fn change(
-        &self,
-        rules: &Rules,
-        samples: &[f64],
-        current: &Progress,
-        last: Option<&Progress>,
-        refined: bool,
-    ) -> Option<Change> {
-        if self.prior.is_empty() {
-            return None;
-        }
-        let last = last?;
-        Some(Change {
-            refined,
-            work: (current.compliance - last.compliance) / last.compliance,
-            transfer: rules.transfer(&self.prior, samples, current.mass),
-        })
-    }
-}
-
-impl Rules {
-    /// Half the integrated absolute difference counts a transfer once
-    /// at constant mass. A net cut is included between different allowances.
-    fn transfer(&self, prior: &[f64], samples: &[f64], mass: f64) -> f64 {
-        let moved: f64 = self
-            .groups
-            .iter()
-            .filter(|g| g.free)
-            .map(|g| {
-                let i = g.cells[0];
-                g.mass * (samples[i] - prior[i]).abs()
-            })
-            .sum();
-        moved / (2.0 * mass)
-    }
+    target: f64,
+    topo: Option<Topo>,
+    started: f64,
 }
 
 /// A material distribution for the preview. Extraction of the contour is
@@ -402,14 +316,66 @@ pub struct Job {
     corrections: usize,
     /// Last pair of discrete and manufactured masses for the secant.
     measured: Option<(f64, f64)>,
-    /// Denominator of the discrete trust region, doubled on rejection.
-    divisor: usize,
+    fitting: Option<Arc<shape::Fitting>>,
+    sharpening: bool,
+    density_iteration: Option<usize>,
     trials: usize,
     total: usize,
     sizing: Option<Sizing>,
     pending: Option<Arc<Candidate>>,
     solution: Option<Arc<Solution>>,
     failure: Option<Failure>,
+}
+
+impl crate::grid::Grid {
+    /// Default smoothing radius for the geometry and sampling in mm.
+    pub(crate) fn suggested_radius(&self) -> f64 {
+        let radius = FILTER_RADIUS * self.reference_scale();
+        if self.support.is_some() || self.polar() || self.extrude {
+            smaller_exact(
+                radius,
+                FILTER_INTERVALS * self.pitch,
+                "preserve resolution in thin sections",
+            )
+        } else {
+            radius
+        }
+    }
+
+    /// Smallest and largest smoothing radius of a free volume in mm. A density field
+    /// below the lower bound follows single cells of the mesh instead of members, and no
+    /// control net of its topology fits it. The suggested radius is always admissible.
+    /// Above the upper bound members merge into the walls of the stock.
+    pub(crate) fn feature_range(&self) -> [f64; 2] {
+        /// The lower bound in leaves of the finest mesh.
+        const LEAVES: f64 = 5.0;
+        /// The upper bound relative to the longest side, five leaves of the initial mesh.
+        const MOST: f64 = 0.15;
+        let most = MOST * Self::REFERENCE_LENGTH * self.reference_scale();
+        let usual = smaller_exact(self.suggested_radius(), most, "largest admissible size");
+        let least = smaller_exact(LEAVES * self.pitch, usual, "the usual size on a coarse lattice");
+        [least, most]
+    }
+
+    /// The address lattice for the computing time of a study, none if the grid itself is the
+    /// finest one.
+    pub(crate) fn finest(&self, study: &Study) -> Option<Self> {
+        let seconds = study.time_seconds.map_or_else(|| self.runtime(), f64::from);
+        self.addresses(study, Topo::capacity(LAYOUT_SHARE * seconds))
+    }
+
+    /// Time available for a run at this sampling. Below the base
+    /// resolution all sites enter the first solve. Above it the adaptive
+    /// hierarchy makes the work grow sublinearly with the number of sites.
+    pub(crate) fn runtime(&self) -> f64 {
+        let ratio = self.count() as f64 / COARSE_CELLS as f64;
+        COARSE_SECONDS
+            * if self.count() <= COARSE_CELLS {
+                ratio
+            } else {
+                pm_numerics::sqrt(ratio)
+            }
+    }
 }
 
 impl Study {
@@ -492,6 +458,17 @@ impl Study {
     }
 
     fn begin(&self, world: &World, support: Support) -> Result<Job, Failure> {
+        if self.time_seconds.is_some_and(|s| !TIME_RANGE.contains(&s))
+            || !self.stiffness_loss.is_finite()
+            || compare_exact(self.stiffness_loss, 0.0, "lower bound of the supplied loss budget") == Ordering::Less
+            || compare_exact(
+                self.stiffness_loss,
+                MAX_LOSS_PERCENT,
+                "upper bound of the supplied loss budget",
+            ) == Ordering::Greater
+        {
+            return Err(Failure::Quantity);
+        }
         let law = self.material.law()?;
         let (full, search) = Domain::for_support(world, self, support)?;
         let (mut domain, verification) = if let Some(search) = search {
@@ -514,36 +491,44 @@ impl Study {
             Comparison::Greater => return Err(Failure::Mass),
             Comparison::Within | Comparison::Less => {}
         }
-        let space = crate::level_set::Space::new(&domain.grid);
         let sizing = Sizing::new(limits, locked, target, &rules, &design);
-        // With a binding mass cap, establish load paths at that volume
-        // before sizing. Otherwise continue to a mechanical or geometric bound.
+        // A response-only study needs a nonuniform field to order the
+        // bracketing trials. Start halfway between its two mass endpoints.
         let goal = if sizing.is_some() && !design.above(target) {
-            locked
+            (locked + target) * 0.5
         } else {
             target
         };
-        let search = design.above(goal).then(|| Search {
-            phase: Phase::full(&space, start),
-            analysis: Analysis::new(&system, &design.material, &domain.required).map(Arc::new),
-            step: 0,
-            level_steps: 0,
-            adaptive: rules.separate_cuts,
-            budget: Budget::new(start, goal),
-            prior: Arc::from([]),
-            settled: 0,
-            motion: Arc::from([]),
+        let search = design.above(goal).then_some(Search {
+            target: goal,
+            topo: None,
+            started: 0.0,
         });
-        let total = search.as_ref().map_or(1, |s| SEARCH_STEPS + s.budget.estimate());
+        let total = if search.is_some() { FIXED_STEPS + 1 } else { 1 };
+        let seconds = self.time_seconds.map_or_else(|| domain.grid.runtime(), f64::from);
+        let mut radius = self.minimum_feature.unwrap_or_else(|| domain.grid.suggested_radius());
+        if !positive(radius) {
+            return Err(Failure::Quantity);
+        }
         let masks = Masks::new(world, self, &domain.grid)?;
-        let contour = search.is_some() && !domain.grid.polar() && !domain.grid.extrude && domain.grid.support.is_none();
+        let smooth = search.is_some() && domain.grid.smoothable();
+        let contour = smooth && domain.grid.free_volume();
+        if contour {
+            let [least, most] = domain.grid.feature_range();
+            radius = pm_numerics::clamp_exact(radius, least, most, "features that a control net can represent");
+            domain.grid.resolve_features(radius);
+        }
+        let design = Arc::new(design);
         let problem = Arc::new(Problem {
+            initial: design.clone(),
             contour,
+            smooth,
             source: world.clone(),
             study: self.clone(),
             support,
             masks,
-            space,
+            seconds,
+            radius,
             verification,
             domain,
             rules,
@@ -553,12 +538,14 @@ impl Study {
         });
         Ok(Job {
             problem,
-            design: Arc::new(design),
+            design,
             latest: None,
             best: None,
             history: Vec::new(),
             search,
-            divisor: 1,
+            fitting: None,
+            sharpening: false,
+            density_iteration: None,
             trials: 0,
             corrections: 0,
             measured: None,
@@ -572,7 +559,7 @@ impl Study {
 }
 
 impl Job {
-    /// Runs one equilibrium solve and chooses the next design if another step is needed.
+    /// Advances one density update, constrained trial or final geometry and verification step.
     /// Repeating a finished step returns the same final sample.
     ///
     /// # Returns
@@ -586,8 +573,9 @@ impl Job {
     /// the constraint or reconstruction errors of [`Self::finish`].
     ///
     /// # Cost
-    /// O(cells × linear iterations + groups log groups), plus connectivity checks on batches.
-    /// The last iteration of a cycle also assembles and measures its best solid.
+    /// A density step costs one elastic equilibrium and three scalar solves on the
+    /// adaptive hierarchy. The final fit can include several thinning and equilibrium
+    /// trials plus the cost of the Boolean trims and the verification solve.
     ///
     /// # Examples
     /// ```
@@ -611,74 +599,71 @@ impl Job {
         result
     }
 
-    /// One solve of the graded material. These samples indicate search
-    /// progress only. A graded equilibrium never enters the feasible set.
+    /// The reference load case for the plots precedes the timed density steps.
+    /// The projected material drives the preview and the final nodal filter
+    /// provides the zero contour for the subdivision fit.
     fn relax(&mut self, mut search: Search) -> Result<Progress, Failure> {
-        let problem = &self.problem;
-        let mut layout = search.phase.solve(
-            &problem.space,
-            &problem.system,
-            &problem.rules,
-            &self.design,
-            &mut search.analysis,
-            (&search.motion, &search.prior),
-        )?;
-        let mut progress = self.progress(&layout.response, layout.mass, &self.design.material);
-        let change = search.change(
-            &problem.rules,
-            &layout.samples,
-            &progress,
-            self.history.last(),
-            layout.refined,
-        );
-        if search.phase.sharpness == SHARPEN && search.level_steps > 0 {
-            search.settled = if change.is_some_and(Change::settled) {
-                search.settled + 1
+        let p = &self.problem;
+        let mut progress = if let Some(topo) = &mut search.topo {
+            let layout = topo.step(&p.system, &p.domain, &p.rules, &self.design)?;
+            let mut step = self.progress(&layout.response, layout.mass, &self.design.material);
+            step.cells = layout.leaves;
+            (step.splits, step.merges) = layout.adaptation;
+            self.sharpening = layout.sharpening;
+            self.total = step.iteration + layout.remaining + 1;
+            if layout.remaining == 0 {
+                self.density_iteration = Some(step.iteration);
+                let target = if self.sizing.is_some() { search.target } else { p.target };
+                let samples = layout.connected.as_deref().unwrap_or(&layout.samples);
+                let design = if p.contour {
+                    p.extract(&self.design, samples, target)
+                } else {
+                    p.sharp(samples, target)
+                };
+                if p.smooth {
+                    self.fitting = Some(Arc::new(shape::Fitting::new(
+                        p,
+                        (&layout.nodal, layout.eta),
+                        &design.material,
+                        target,
+                        search.started,
+                        step.compliance,
+                    )));
+                }
+                self.design = Arc::new(design);
+                self.latest = Some(Preview::Solid(self.design.clone()));
             } else {
-                0
-            };
-        }
-        let response_limited = self.sizing.is_some()
-            && problem
-                .limits
-                .check(&progress)
-                .is_err_and(|f| matches!(f, Failure::Stress | Failure::Displacement));
-        let saturated = self.sizing.is_some()
-            && matches!(
-                compare_with_tolerance(progress.mass, search.budget.mass, MEASURE_ACCURACY * progress.mass),
-                Comparison::Greater
-            );
-        // Once the projection is fully sharp, a violated response calls for
-        // a different mass. Bracket on reconstructed Bodies before further
-        // removal. The penalized equilibrium cannot certify a feasible mass.
-        let bracket = response_limited && search.phase.sharpness == SHARPEN;
-        if search.settled >= INTERVAL || saturated || bracket {
-            self.total = progress.iteration + 1 + FORECAST;
-            progress.total = self.total + 1;
-            let mass = if self.sizing.is_some() {
-                smaller_exact(
-                    problem.target,
-                    layout.mass,
-                    "the requested cap bounds the first sharp trial",
-                )
-            } else {
-                problem.target
-            };
-            self.design = Arc::new(problem.extract(&self.design, &layout.level, mass));
-            self.latest = Some(Preview::Solid(self.design.clone()));
+                self.latest = Some(Preview::Field(layout.samples.into(), layout.mass));
+                self.search = Some(search);
+            }
+            step
         } else {
-            search.update(problem, &self.design, &mut layout, change, response_limited)?;
-            self.total = progress.iteration + search.estimate() + 1 + FORECAST;
-            progress.total = self.total + 1;
-            let samples: Arc<[f64]> = layout.samples.into();
-            search.prior = samples.clone();
-            self.latest = Some(if self.history.is_empty() {
-                Preview::Solid(self.design.clone())
+            // The profile builders have no timed surface search. Their
+            // layout can use the whole budget.
+            let fraction = if p.smooth { LAYOUT_SHARE } else { 1.0 };
+            let topo = Topo::new(
+                &p.system,
+                &p.domain,
+                &p.rules,
+                &self.design,
+                search.target,
+                p.radius,
+                fraction * p.seconds,
+            )?;
+            let (response, cells) = if p.contour {
+                topo.reference(&p.system)?
             } else {
-                Preview::Field(samples, layout.mass)
-            });
+                (p.system.solve(&self.design.material)?, p.domain.grid.count())
+            };
+            search.started = crate::clock::seconds();
+            search.topo = Some(topo);
+            self.latest = Some(Preview::Solid(self.design.clone()));
             self.search = Some(search);
-        }
+            let mut step = self.progress(&response, self.design.mass, &self.design.material);
+            step.cells = step.cells.min(cells);
+            step
+        };
+        progress.total = self.total + 1;
         self.history.push(progress);
         Ok(progress)
     }
@@ -709,8 +694,21 @@ impl Job {
     /// The final equilibrium is solved on the material of the curved
     /// solid, including exact source Faces and the restored bores.
     fn verify(&mut self, candidate: Candidate) -> Result<Progress, Failure> {
+        let (response, progress) = self.evaluate(&candidate)?;
+        let net = self.problem.contour;
+        self.publish(candidate, response, progress, net)
+    }
+
+    /// Keep the exact equilibrium used to rank the trimmed candidate. `net` tells whether
+    /// its cage alone describes the solid.
+    fn publish(
+        &mut self,
+        candidate: Candidate,
+        response: Response,
+        mut progress: Progress,
+        net: bool,
+    ) -> Result<Progress, Failure> {
         let problem = &self.problem;
-        let (response, mut progress) = self.evaluate(&candidate)?;
         let Candidate {
             system,
             material,
@@ -727,7 +725,8 @@ impl Job {
             &response,
             progress,
         );
-        solution.report.checkpoint = self.save(&material, &response);
+        solution.report.density_iteration = self.density_iteration;
+        solution.report.checkpoint = self.save(&material, &response, net.then_some(&solution.report.cage));
         self.solution = Some(Arc::new(solution));
         Ok(progress)
     }
@@ -750,83 +749,58 @@ impl Job {
     /// Measures one design. Mass corrections and stronger support relations are
     /// visible iterations too. A failed trial is never published as a result.
     fn step(&mut self) -> Result<Progress, Failure> {
-        if let Some(candidate) = self.pending.take() {
-            return self.verify(Arc::unwrap_or_clone(candidate));
-        }
         if let Some(search) = self.search.take() {
             return self.relax(search);
         }
         if let Some(sizing) = self.sizing.take() {
             return self.size(sizing);
         }
+        // A smooth net of the continuous nodal contour comes first. Without one the result
+        // is the solid that met the limits on the response or the one of a print's cells.
+        if let Some(mut fitting) = self.fitting.take() {
+            let last = *self.history.last().expect("a density field precedes the fit");
+            let limit = self.pending.as_ref().map_or(self.problem.target, |c| c.solid.mass);
+            if !self.fit(Arc::make_mut(&mut fitting), limit) {
+                self.fitting = Some(fitting);
+                return Ok(last);
+            }
+            if let Some(shape::Trial {
+                candidate,
+                response,
+                mut progress,
+            }) = self.fitted(&fitting)
+            {
+                self.total = self.history.len();
+                progress.total = progress.iteration;
+                self.pending = None;
+                return self.publish(candidate, response, progress, true);
+            }
+            if self.pending.is_none() && self.problem.contour {
+                return Err(Failure::Surface);
+            }
+        }
+        if let Some(candidate) = self.pending.take() {
+            return self.verify(Arc::unwrap_or_clone(candidate));
+        }
         let problem = &self.problem;
         let response = problem.system.solve(&self.design.material)?;
         let mut progress = self.progress(&response, self.design.mass, &self.design.material);
         let iteration = progress.iteration;
-        let improves = problem.limits.check(&progress).is_ok()
-            && self.best.as_ref().is_none_or(|old| {
-                let tolerance = MEASURE_ACCURACY * old.progress.compliance;
-                match compare_with_tolerance(progress.compliance, old.progress.compliance, tolerance) {
-                    Comparison::Less => true,
-                    Comparison::Within | Comparison::Greater => false,
-                }
-            });
-        // A sharp trial is valuable only if the change exceeds the
-        // uncertainty of the two independently solved equilibrium states.
-        let resolving = improves
-            && self.best.as_ref().is_none_or(|old| {
-                let tol = pm_numerics::sqrt(pm_numerics::EQUILIBRIUM_RESIDUAL) * old.progress.compliance;
-                match compare_with_tolerance(progress.compliance, old.progress.compliance, tol) {
-                    Comparison::Less => true,
-                    Comparison::Within | Comparison::Greater => false,
-                }
-            });
-        if improves {
-            self.best = Some(Arc::new(Accepted {
-                design: self.design.clone(),
-                response: response.clone(),
-                progress,
-            }));
+        self.latest = Some(Preview::Solid(self.design.clone()));
+        let mut next = None;
+        if self.design.above(problem.target) {
+            next = problem.change(&self.design, &problem.ranking(&self.design, &response), problem.target);
         }
-        let next = if self.corrections > 0 || (iteration == self.total && self.trials == 0) {
-            None
-        } else {
-            if !resolving {
-                self.divisor *= 2;
-            }
-            let accuracy = pm_numerics::sqrt(pm_numerics::EQUILIBRIUM_RESIDUAL);
-            match compare_with_tolerance(EXCHANGE_FRACTION / self.divisor as f64, 0.0, accuracy) {
-                Comparison::Less | Comparison::Within => None,
-                Comparison::Greater => {
-                    if self.trials >= TRIAL_LIMIT {
-                        return Err(Failure::Convergence);
-                    }
-                    self.trials += 1;
-                    if let Some(best) = &self.best {
-                        let rank = problem.ranking(&best.design, &best.response);
-                        problem.change(&best.design, &rank, self.divisor, problem.target)
-                    } else {
-                        let rank = problem.ranking(&self.design, &response);
-                        problem.change(&self.design, &rank, self.divisor, problem.target)
-                    }
-                }
-            }
-        };
-        self.latest = Some(Preview::Solid(
-            self.best
-                .as_ref()
-                .map_or_else(|| self.design.clone(), |b| b.design.clone()),
-        ));
         if let Some(design) = next {
-            self.total = self.total.max(iteration + 1);
+            self.total = iteration + 1;
             self.design = Arc::new(design);
         } else {
-            let best = self.best.as_ref().ok_or_else(|| {
-                problem
-                    .limits
-                    .check(&progress)
-                    .expect_err("a feasible design becomes the first incumbent")
-            })?;
+            self.best = Some(Arc::new(Accepted {
+                design: self.design.clone(),
+                response,
+                progress,
+            }));
+            let best = self.best.as_ref().expect("the sharp design has just been measured");
             match problem.reconstruct(&best.design) {
                 Ok(solid) => {
                     // A fit already above the cap needs a cut before integration.
@@ -864,14 +838,15 @@ impl Job {
                             return Err(failure);
                         }
                         let design = problem
-                            .change(&best.design, &problem.ranking(&best.design, &best.response), 0, target)
-                            .ok_or(failure)?;
+                            .change(&best.design, &problem.ranking(&best.design, &best.response), target)
+                            .ok_or(Failure::Unsupported)?;
                         self.design = Arc::new(design);
                         self.corrections += 1;
                         self.total = iteration + 1;
                         self.best = None;
                     } else {
-                        self.pending = Some(Arc::new(candidate.expect("a fit below the limit was integrated")));
+                        let candidate = candidate.expect("a fit below the limit was integrated");
+                        self.pending = Some(Arc::new(candidate));
                         self.latest = Some(Preview::Solid(best.design.clone()));
                         self.total = iteration;
                     }
@@ -883,6 +858,33 @@ impl Job {
         progress.total = self.total + 1;
         self.history.push(progress);
         Ok(progress)
+    }
+
+    /// The next operation and the live control net.
+    /// Fitting requests repeat the last equilibrium until a new solve is available.
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Errors
+    /// None. A density field has no control net.
+    ///
+    /// # Cost
+    /// Constant time and no allocation.
+    pub fn preview_stage(&self) -> (Stage, Option<&Cage>) {
+        if let Some(solution) = &self.solution {
+            (Stage::Build, Some(solution.report.cage.as_ref()))
+        } else if self.search.is_some() {
+            (if self.sharpening { Stage::Sharpen } else { Stage::Layout }, None)
+        } else if self.sizing.is_some() {
+            (Stage::Size, None)
+        } else if let Some(fitting) = &self.fitting {
+            (fitting.stage(), fitting.preview())
+        } else if let Some(candidate) = &self.pending {
+            (Stage::Verify, Some(candidate.solid.cage.as_ref()))
+        } else {
+            (Stage::Trim, None)
+        }
     }
 
     /// The coarse mesh of the most recently solved iterate. A preview is never used to measure a result.
@@ -904,11 +906,16 @@ impl Job {
     /// }
     /// ```
     pub fn preview_mesh(&self) -> Option<pm_subd::FaceMesh> {
+        if let (_, Some(cage)) = self.preview_stage() {
+            return cage.preview_mesh();
+        }
         let domain = &self.problem.domain;
         if !domain.grid.polar() {
             match self.latest.as_ref()? {
                 Preview::Field(samples, _) => return domain.preview(samples, &self.design),
-                Preview::Solid(design) if !design.field().is_empty() => return domain.preview(&[], design),
+                Preview::Solid(design) if self.problem.contour || !design.field().is_empty() => {
+                    return domain.preview(&[], design);
+                }
                 _ => {}
             }
         }
@@ -925,6 +932,37 @@ impl Job {
             .preview_mesh()
     }
 
+    /// The finite elements of the search by size, for a display during the run. Those that
+    /// the given section meets come as tiles, separated by the density of the last step.
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Errors
+    /// None before the first and after the last step of the density search, and on a polar grid.
+    ///
+    /// # Cost
+    /// One pass over the elements and one over the lattice cells of those in the section.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_optimization::{Job, Section, Side};
+    /// fn finest(job: &Job) -> Option<f64> {
+    ///     let section = Section::new(Side::Shortest, 0.5);
+    ///     Some(job.elements(section)?.last()?.size)
+    /// }
+    /// ```
+    pub fn elements(&self, section: Option<Section>) -> Option<Vec<Elements>> {
+        let topo = self.search.as_ref()?.topo.as_ref()?;
+        let material = &self.design.material;
+        Elements::of(topo.mesh(), &self.problem.domain.grid, section, |i| {
+            match &self.latest {
+                Some(Preview::Field(samples, _)) => samples[i],
+                _ => f64::from(material[i]),
+            }
+        })
+    }
+
     /// Completes any outstanding steps and reconstructs the best feasible design.
     ///
     /// # Returns
@@ -938,7 +976,7 @@ impl Job {
     /// if no candidate met all bounds, or [`Failure::Surface`] on reconstruction.
     ///
     /// # Cost
-    /// The remaining steps plus O(boundary cells log boundary cells) to assemble the cage.
+    /// All remaining steps, including the timed fit and the final clipped equilibrium.
     ///
     /// # Examples
     /// ```
@@ -968,6 +1006,8 @@ impl Progress {
             total,
             rounds: response.rounds,
             cells: material.iter().filter(|&&b| b).count(),
+            splits: 0,
+            merges: 0,
             compliance: response.compliance,
             original_mass,
             mass,
@@ -991,7 +1031,15 @@ impl Solid {
         response: &Response,
         best: Progress,
     ) -> Solution {
+        let (stress_999, fixture_area, fixture_pull, load_displacement) = system.statistics(domain, material, response);
         let report = Report {
+            volume: self.mass / domain.kg_per_volume,
+            control_points: self.cage.vertex_count() + self.thickness.as_ref().map_or(0, |c| c.vertex_count()),
+            density_iteration: None,
+            stress_999,
+            fixture_area,
+            fixture_pull,
+            load_displacement,
             checkpoint: Arc::from([]),
             mass: self.mass,
             cage: self.cage,
@@ -1060,6 +1108,10 @@ impl Problem {
             domain.trimmed(&blank, &mut prepared, Some((&self.masks, self.limits.mass)))
         {
             (id, cage, Some(Arc::new(tool)))
+        } else if self.smooth {
+            // The stepped surface of the cells is no solid for a print. Material over a gap
+            // needs a more restrictive support relation.
+            return Err(Failure::Unsupported);
         } else {
             prepared = self.masks.world.clone();
             let (boundary, complex) = domain.skin(&blank)?;
@@ -1077,9 +1129,69 @@ impl Problem {
         Solid::measure(domain, prepared, body, Arc::new(cage), thickness)
     }
 
-    /// Extract the requested volume in the order of the scalar field. A
-    /// group is present or absent as a whole. The extracted material must be connected.
-    fn extract(&self, initial: &Design, samples: &[f64], mass: f64) -> Design {
+    /// A profile, repeated sector or print has to satisfy exact group
+    /// equalities at every threshold. Measure each distinct sharp candidate
+    /// after restoring the mass. Protect thin braces by ranking the excess
+    /// on the connected trial before cutting it.
+    fn sharp(&self, samples: &[f64], target: f64) -> Design {
+        let initial = &self.initial;
+        let mut best = self.extract(initial, samples, target);
+
+        let grid = &self.domain.grid;
+        let order = self.order(initial, samples);
+        let mut work = if best.above(target) {
+            f64::INFINITY
+        } else {
+            self.system
+                .solve(&best.material)
+                .map_or(f64::INFINITY, |s| s.compliance)
+        };
+        let mut previous = None;
+        // Include the lower tail of the sharp projection on a coarse
+        // profile where a diagonal brace can be narrower than a cell.
+        const TAIL: f64 = 0.15;
+        for cut in crate::surface::distance::THRESHOLDS.into_iter().chain([TAIL]) {
+            let Some(mut trial) = self.rules.threshold(grid, initial, &order, samples, cut, target) else {
+                continue;
+            };
+            if trial.material == best.material || previous.as_ref() == Some(&trial.material) {
+                continue;
+            }
+            previous = Some(trial.material.clone());
+            if trial.above(target) {
+                let Ok(state) = self.system.solve(&trial.material) else {
+                    continue;
+                };
+                let Some(next) = self.change(&trial, &self.ranking(&trial, &state), target) else {
+                    continue;
+                };
+                trial = next;
+            } else {
+                self.rules.grow(grid, &mut trial, &order, target);
+            }
+            if trial.above(target) || trial.material == best.material {
+                continue;
+            }
+            let Ok(response) = self.system.solve(&trial.material) else {
+                continue;
+            };
+            if !work.is_finite()
+                || matches!(
+                    compare_with_tolerance(response.compliance, work, MEASURE_ACCURACY * work),
+                    Comparison::Less
+                )
+            {
+                trial
+                    .set_level(&self.rules, |g| Some(samples[g.cells[0]]))
+                    .expect("unit material samples");
+                best = trial;
+                work = response.compliance;
+            }
+        }
+        best
+    }
+
+    fn order(&self, initial: &Design, samples: &[f64]) -> Vec<usize> {
         let mut order: Vec<_> = self
             .rules
             .groups
@@ -1094,11 +1206,18 @@ impl Problem {
                 std::cmp::Reverse(i),
             )
         });
+        order
+    }
+
+    /// Extract the requested volume in the order of the scalar field. A
+    /// group is present or absent as a whole. The extracted material must be connected.
+    fn extract(&self, initial: &Design, samples: &[f64], mass: f64) -> Design {
+        let order = self.order(initial, samples);
         let design = self.rules.project(&self.domain.grid, initial, &order, samples, mass);
         let mut clean = self.rules.resolve(&self.domain.grid, &design, &order).unwrap_or(design);
         clean
             .set_level(&self.rules, |g| Some(samples[g.cells[0]]))
-            .expect("convex combinations of unit spline coefficients");
+            .expect("densities lie in the unit interval");
         clean
     }
 
@@ -1127,7 +1246,6 @@ impl Problem {
     fn ranking(&self, design: &Design, response: &Response) -> Ranking {
         let mut rated = response.clone();
         self.weigh(&mut rated);
-        let filtered = self.space.driving(&self.system, &rated.sensitivity);
         let reference = LIGHT_MEMBER * response.compliance / design.mass;
         let tolerance = MEASURE_ACCURACY * reference;
         let mut order: Vec<_> = self
@@ -1140,16 +1258,7 @@ impl Problem {
                 let sum = g
                     .cells
                     .iter()
-                    .map(|&i| {
-                        // Only occupied sites have a physical energy. Nearby
-                        // values predict growth in the stress-free void.
-                        let energy = if design.material[i] {
-                            rated.sensitivity[i]
-                        } else {
-                            filtered[i]
-                        };
-                        energy * self.system.volume(i)
-                    })
+                    .map(|&i| rated.sensitivity[i] * self.system.volume(i))
                     .sum::<f64>();
                 let score = sum / g.mass;
                 let lightly_loaded = match compare_with_tolerance(score, reference, tolerance) {
@@ -1174,106 +1283,13 @@ impl Problem {
         Ranking { remove, restore, open }
     }
 
-    /// Add exposed groups at high elastic energy and remove the least
-    /// loaded material to meet the bound. A mass correction has no growth
-    /// allowance. The caller tests every exchange on the full analysis mesh.
-    fn change(&self, design: &Design, rank: &Ranking, exchange: usize, target: f64) -> Option<Design> {
+    /// Correct an excess measured mass or test the next sizing bracket.
+    fn change(&self, design: &Design, rank: &Ranking, target: f64) -> Option<Design> {
         let grid = &self.domain.grid;
         let mut next = design.clone();
-        if exchange != 0 {
-            let add = target * EXCHANGE_FRACTION / exchange as f64;
-            self.rules.grow(grid, &mut next, &rank.restore, target + add);
-        }
         self.rules.erode(grid, &mut next, &rank.remove, target, rank.open);
         self.rules.grow(grid, &mut next, &rank.restore, target);
         let next = self.rules.resolve(grid, &next, &rank.remove).unwrap_or(next);
         (next.material != design.material).then_some(next)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Limit, design::solid};
-    #[test]
-    fn each_sharper_projection_needs_a_comparable_pair_of_equilibria() {
-        let (world, mut study) = crate::tests::bar();
-        study.limits = vec![Limit::MassFraction(0.6)];
-        let job = study.start(&world).unwrap();
-        let mut search = job.search.unwrap();
-        let quiet = Change {
-            transfer: 0.0,
-            work: 0.0,
-            refined: false,
-        };
-        search.level_steps = 1;
-        assert!(!search.can_sharpen(Some(quiet)));
-        search.level_steps = 2;
-        assert!(search.can_sharpen(Some(quiet)));
-        search.level_steps = INTERVAL + 1;
-        for change in [
-            Change { transfer: 0.1, ..quiet },
-            Change { work: -0.1, ..quiet },
-            Change { refined: true, ..quiet },
-        ] {
-            assert!(!search.can_sharpen(Some(change)));
-        }
-        search.phase.sharpness = SHARPEN;
-        assert!(!search.can_sharpen(Some(quiet)));
-    }
-
-    #[test]
-    fn prescribed_material_or_support_can_require_coupled_updates() {
-        let (world, mut study) = crate::tests::bar();
-        study.limits = vec![Limit::MassFraction(0.9)];
-        let separate = |study: &Study| study.start(&world).unwrap().problem.rules.separate_cuts;
-        assert!(separate(&study));
-        study.retain = vec![crate::Region::Faces(study.fixed.clone(), 7.0)];
-        assert!(!separate(&study));
-        study.retain.clear();
-        study.shapes = vec![crate::Shape::Print(pm_numerics::Vec3::Z, 0.0)];
-        assert!(!separate(&study));
-    }
-
-    #[test]
-    fn small_mass_steps_and_connected_material_throughout_the_beam_search() {
-        let (world, mut study) = crate::tests::beam::beam(40.0, 30.0);
-        study.limits = vec![Limit::MassFraction(0.20)];
-        let mut job = study.start(&world).unwrap();
-        let mut previous = job.design.mass;
-        let mut held = true;
-        let mut refined_before_target = false;
-        let mut transfer = 0.0;
-        while let Some(search) = &job.search {
-            refined_before_target |= search.phase.fine() && search.budget.active();
-            let at_target = search.step > 0;
-            let prior = search.prior.clone();
-            let progress = job.advance().unwrap();
-            let tolerance = previous * MEASURE_ACCURACY * 2.0;
-            if progress.mass < previous - tolerance {
-                assert!(held && progress.mass >= 0.95 * previous - tolerance);
-                held = false;
-            } else {
-                held = true;
-            }
-            previous = progress.mass;
-            if let Some(Preview::Field(samples, _)) = job.latest.as_ref() {
-                if at_target {
-                    transfer += job.problem.rules.transfer(&prior, samples, progress.mass);
-                }
-                let mask = samples.iter().copied().map(solid).collect();
-                assert!(
-                    job.problem.rules.gap(mask).is_none(),
-                    "iteration {}",
-                    progress.iteration
-                );
-            }
-        }
-        assert!(refined_before_target);
-        // Sharpening this web should move less than half the final mass
-        // in total, including the transfers at changes of exponent.
-        assert!(transfer < 0.5, "transferred {transfer} of the beam mass");
-        let answer = job.finish().unwrap();
-        assert!(answer.report.mass <= answer.report.best.original_mass * 0.20);
     }
 }

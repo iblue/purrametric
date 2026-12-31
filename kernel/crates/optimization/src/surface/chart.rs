@@ -217,6 +217,8 @@ struct Chart {
     opposing: bool,
     /// A uniform print chart can resolve deep steps by inserting control rows.
     refine: bool,
+    /// Some wall on an end plane of the block is only partly on a kept Face.
+    mixed: bool,
 }
 
 impl Chart {
@@ -233,6 +235,7 @@ impl Chart {
         let mut extra = 0;
         let mut intervals = 1;
         let mut opposing = false;
+        let mut mixed = false;
         for (i, &solid) in design.material.iter().enumerate() {
             if !solid {
                 continue;
@@ -341,16 +344,17 @@ impl Chart {
                     }
                 } else {
                     cost += STRIPS;
-                    let first = domain.protected.get(&(frame.index(grid, id, lo), side));
+                    let label = |z: usize| domain.protected.get(&(frame.index(grid, id, z), side));
                     // A paired fit spans stock cuts. A gap removed by
                     // the final Boolean contributes no wall to match.
-                    if (lo + 1..hi).any(|z| {
-                        let i = frame.index(grid, id, z);
-                        (!paired || domain.inside[i]) && domain.protected.get(&(i, side)) != first
-                    }) {
+                    let differs = (lo + 1..hi)
+                        .any(|z| (!paired || domain.inside[frame.index(grid, id, z)]) && label(z) != label(lo));
+                    // The end plane of a block supplies kept and free stretches alike.
+                    if differs && !(grid.block && neighbor.is_none()) {
                         return None;
                     }
-                    if first.is_some() {
+                    mixed |= differs;
+                    if (lo..hi).any(|z| label(z).is_some()) {
                         spans[id].locked = [true; 2];
                     }
                 }
@@ -366,6 +370,7 @@ impl Chart {
             bands,
             opposing,
             refine: (grid.support.is_some() || frame.periodic) && grid.uniform() && bands == 1,
+            mixed,
         })
     }
 
@@ -481,7 +486,11 @@ impl Chart {
 
     /// One quad per column end, one strip of quads per exposed wall. The two
     /// graphs and intermediate wall rings use the same planar node indices.
+    /// None if a wall has several labels, which one strip of quads cannot carry.
     fn build(self, domain: &Domain) -> Option<Boundary> {
+        if self.mixed {
+            return None;
+        }
         let grid = &domain.grid;
         let f = self.frame;
         let n = f.nodes();

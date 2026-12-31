@@ -188,7 +188,6 @@ mod tests {
             load[3 * end + 1] = 1.0;
             let op = Operator {
                 grid: &grid,
-                lines: None,
                 cells: &cells,
                 matrices: &[&brick.stiffness],
                 load: &load,
@@ -204,7 +203,7 @@ mod tests {
                 .conjugate(&[], EQUILIBRIUM_RESIDUAL, Sections::natural(&grid))
                 .unwrap();
             let cold = op.solve().unwrap();
-            let warm = op.search(&cold.motion).unwrap();
+            let warm = op.refine(&cold.motion).unwrap();
             for solution in [&cold, &warm] {
                 assert!((solution.compliance - direct.x[3 * end + 1]).abs() < 1e-8);
                 assert!(solution.motion.iter().zip(&direct.x).all(|(a, b)| (a - b).abs() < 1e-7));

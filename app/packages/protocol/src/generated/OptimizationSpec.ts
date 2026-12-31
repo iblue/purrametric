@@ -20,9 +20,21 @@ deferred: boolean,
  */
 source: NameId | null, 
 /**
- * Target voxel size.
+ * Adaptive mesh or an existing definition with a prescribed lattice.
  */
 resolution: VoxelResolution, 
+/**
+ * Time budget in seconds, or automatic sizing from the grid.
+ */
+timeSeconds: number | null, 
+/**
+ * Allowed compliance increase in percent during cage reduction.
+ */
+stiffnessLoss: number, 
+/**
+ * Filter length in mm. Absent for a length scaled to the stock and grid.
+ */
+minimumFeature: number | null, 
 /**
  * Mass density in kg/m³.
  */

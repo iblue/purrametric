@@ -3,9 +3,9 @@
 
 use std::array;
 
-mod adaptive;
 mod cut;
-pub(crate) use adaptive::Analysis;
+mod fem;
+pub(crate) use fem::{Borders, Fem, Sites};
 mod multigrid;
 mod sweep;
 mod transfer;
@@ -161,6 +161,49 @@ impl Structure {
         self.bricks[self.cells[i].template].volume
     }
 
+    /// Volume-weighted equivalent stress and area-weighted fixture tension
+    /// on the verified material. The stress quantile excludes the highest
+    /// thousandth of the volume. The pull excludes the top two percent of
+    /// fixture area to limit sensitivity to edge singularities.
+    pub(crate) fn statistics(&self, domain: &Domain, material: &[bool], response: &Response) -> (f64, f64, f64, f64) {
+        const STRESS_SHARE: f64 = 0.999;
+        const PULL_SHARE: f64 = 0.98;
+        let mut stresses: Vec<_> = material
+            .iter()
+            .enumerate()
+            .filter(|&(_, &on)| on)
+            .map(|(i, _)| (response.stress[i], self.volume(i)))
+            .collect();
+        let mut area = 0.0;
+        let mut pulls = Vec::new();
+        for patch in &domain.contacts {
+            if let Some((weight, normal)) = patch.fixture {
+                area += weight;
+                if material[patch.cell] {
+                    let cell = &self.cells[patch.cell];
+                    let motion = cell.nodes.map(|node| response.displacement[node]);
+                    pulls.push((self.bricks[cell.template].pull(motion, self.law, normal), weight));
+                }
+            }
+        }
+        let displacement = largest_exact(
+            domain
+                .forces
+                .iter()
+                .zip(&response.displacement)
+                .filter(|(force, _)| crate::positive(force.length()))
+                .map(|(_, u)| u.length()),
+            0.0,
+            "largest motion among loaded nodes",
+        );
+        (
+            pm_analysis::weighted_percentile(&mut stresses, STRESS_SHARE).unwrap_or_default(),
+            area,
+            pm_analysis::weighted_percentile(&mut pulls, PULL_SHARE).unwrap_or_default(),
+            displacement,
+        )
+    }
+
     /// Shares a cut cell's integration boxes with the field interpolator.
     pub(crate) fn cuts(&self, i: usize) -> Option<&std::sync::Arc<[pm_numerics::Box3]>> {
         self.bricks[self.cells[i].template].cuts()
@@ -212,59 +255,17 @@ impl Structure {
         let active = self.active(material);
         let operator = self.operator(&active, &matrices);
         let first = operator.solve()?;
-        let response = self.response(material, None, &first.motion, first.rounds, first.compliance)?;
+        let response = self.response(material, &first.motion, first.rounds, first.compliance)?;
         if !refine(&response) {
             return Ok(response);
         }
         let next = operator.refine(&first.motion)?;
-        self.response(
-            material,
-            None,
-            &next.motion,
-            first.rounds + next.rounds,
-            next.compliance,
-        )
-    }
-
-    /// The elastic equilibrium for a continuous material field. Relative
-    /// stiffness multiplies the local matrix, including in the preconditioner.
-    pub(crate) fn relaxed(
-        &self,
-        occupied: &[bool],
-        scale: &[f64],
-        analysis: Option<&Analysis>,
-        previous: &[f64],
-    ) -> Result<(Response, Vec<f64>), Failure> {
-        match analysis {
-            Some(coarse) => coarse.solve(self, occupied, scale, previous),
-            None => {
-                let active = self.scaled(occupied, scale);
-                let matrices: Vec<_> = self.bricks.iter().map(|b| &b.stiffness).collect();
-                let solution = self.operator(&active, &matrices).search(previous)?;
-                let response = self.response(
-                    occupied,
-                    Some(scale),
-                    &solution.motion,
-                    solution.rounds,
-                    solution.compliance,
-                )?;
-                Ok((response, solution.motion))
-            }
-        }
-    }
-
-    fn scaled(&self, occupied: &[bool], scale: &[f64]) -> Vec<Cell> {
-        let mut active = self.active(occupied);
-        for c in &mut active {
-            c.scale = scale[c.index];
-        }
-        active
+        self.response(material, &next.motion, first.rounds + next.rounds, next.compliance)
     }
 
     fn operator<'a>(&'a self, active: &'a [Cell], matrices: &'a [&'a crate::element::Stiffness]) -> Operator<'a> {
         Operator {
             grid: &self.grid,
-            lines: None,
             cells: active,
             matrices,
             load: &self.load,
@@ -280,21 +281,14 @@ impl Structure {
         let work = self
             .operator(&active, &matrices)
             .verify(u, &mut vec![0.0; self.load.len()])?;
-        self.response(material, None, u, rounds, work)
+        self.response(material, u, rounds, work)
     }
 
     /// Recover fields and the virtual work of an increase in element modulus.
     ///
     /// # Preconditions
-    /// Material and optional relative moduli are indexed by grid cell.
-    fn response(
-        &self,
-        material: &[bool],
-        scale: Option<&[f64]>,
-        u: &[f64],
-        rounds: usize,
-        compliance: f64,
-    ) -> Result<Response, Failure> {
+    /// Material is indexed by grid cell, motion by node.
+    fn response(&self, material: &[bool], u: &[f64], rounds: usize, compliance: f64) -> Result<Response, Failure> {
         let mut sensitivity = vec![0.0; self.cells.len()];
         let mut stress = vec![0.0; self.cells.len()];
         let slices = sensitivity
@@ -309,7 +303,6 @@ impl Structure {
                 }
                 let c = &self.cells[index];
                 (sensitivity[i], stress[i]) = self.bricks[c.template].response(&c.gather(u), self.law);
-                stress[i] *= scale.map_or(1.0, |s| s[index]);
             }
         });
         if !sensitivity.iter().chain(&stress).all(|x| x.is_finite()) {

@@ -14,6 +14,9 @@ fn specimen() -> (Part, Parameters) {
     let study = Parameters {
         deferred: false,
         source: Some(source),
+        time_seconds: None,
+        stiffness_loss: 3.0,
+        minimum_feature: None,
         resolution: Resolution::Automatic(0),
         material: Material {
             density: 1000.0,

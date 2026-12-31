@@ -312,7 +312,7 @@ const RETREATS: [f64; 2] = [1.0 / 8.0, 0.5];
 impl Boundary {
     /// Each trial starts in a fresh World. A curve grazing a chart corner
     /// at the trim can leave an Edge shorter than its minimum size.
-    fn trim_trial(&mut self, domain: &Domain, masks: &Masks) -> Result<Solid, Failure> {
+    pub(crate) fn trim_trial(&mut self, domain: &Domain, masks: &Masks) -> Result<Solid, Failure> {
         let mut world = masks.world.clone();
         let skin = self.build_profile(domain, &mut world)?;
         let body = masks.finish(&mut world, skin, domain, true, Some(&self.cage))?;
@@ -458,7 +458,7 @@ impl Domain {
         let contacts = if fit == ContactFit::Backed {
             let mut sides = vec![0u8; self.grid.count()];
             let mut stack = Vec::new();
-            for c in &self.contacts {
+            for c in self.contacts.iter().filter(|c| !c.optional) {
                 self.grid.side_orbit((c.cell, c.side), &mut stack, |(i, s)| {
                     let before = sides[i];
                     sides[i] |= 1 << s;

@@ -2,7 +2,7 @@
 // It shows directions and manufacturing constraints before allocating a structural system.
 
 import type { OptimizationMark, Revived, OptimizationGuidesView } from '@purrametric/protocol';
-import { type FeatureDraft, type EvaluationQuery, draftEdit, shownAnswer } from '@purrametric/store';
+import { type CageStep, type FeatureDraft, type EvaluationQuery, draftEdit, shownAnswer } from '@purrametric/store';
 import type { MarkStyle } from '@purrametric/viewer/api';
 import { useEffect, useMemo } from 'react';
 
@@ -10,6 +10,7 @@ import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '..
 import { errorMessage } from '../../i18n/errors';
 import { messageText } from '../../i18n/i18n';
 import { changed, type Spec } from './definition';
+import { elementAreas, SHELL } from './elements';
 
 /** Stroke weights in CSS pixels. Conditions stay faintly visible through the design space. */
 const MARKS: Record<OptimizationMark, MarkStyle> = {
@@ -24,6 +25,10 @@ const MARKS: Record<OptimizationMark, MarkStyle> = {
   load: { color: [0.95, 0.29, 0.09, 1], width: 3 },
 };
 
+/** Draw the working hull over the smooth surface, including occluded edges. */
+const CONTROL: MarkStyle = { color: [0.98, 0.45, 0.06, 1], width: 6, behind: 'faint' };
+const WIRE: MarkStyle = { color: [0.07, 0.15, 0.29, 1], width: 1.5, behind: 'faint' };
+
 /** Unfinished picks are omitted only from the diagram. Masks and limits need no direction marker. */
 function diagram(spec: Spec): Spec {
   const { fixtures, loads } = spec.study;
@@ -36,7 +41,7 @@ function diagram(spec: Spec): Spec {
 }
 
 /** Requests a diagram once for each draft and releases the marks when the page closes. */
-export function useGuides(spec: Spec, draft: FeatureDraft) {
+export function useGuides(spec: Spec, draft: FeatureDraft, review: CageStep | undefined) {
   const { app } = useUiContext();
   const viewer = useUi((state) => state.viewer);
   const target = draft.target;
@@ -53,21 +58,35 @@ export function useGuides(spec: Spec, draft: FeatureDraft) {
   const shown = useAppState((state) => state.evaluations.optimizationGuides?.shown?.value.guides);
   const answerShown = shownAnswer(draft.preview);
   const on = answerShown?.status !== 'shown' || !answerShown.feature?.optimization || draft.compared;
-  const mesh = draft.preview.status === 'pending' ? draft.preview.optimization?.mesh : null;
+  const progress = draft.preview.status === 'pending' ? draft.preview.optimization : null;
+  const mesh = progress?.mesh;
+  const net = progress ? progress.net : review?.net;
+  const elements = progress?.net ? null : progress?.elements;
   useEffect(() => {
-    if (viewer && on && (shown || mesh)) {
+    if (viewer && (net || mesh || (on && shown))) {
+      const wire =
+        net?.edges.flatMap(([a, b]) => {
+          const start = net.points[a];
+          const end = net.points[b];
+          return start && end ? [{ points: [start, end], style: WIRE }] : [];
+        }) ?? [];
+      const tiles = elements ? elementAreas(elements) : [];
+      const opacity = net ? 0.65 : tiles.length > 0 ? SHELL : 1;
       viewer.setAnalysisMarks({
-        points: [],
-        areas: mesh ? [{ ...mesh, color: [0.4, 0.64, 0.88, 1] }] : [],
-        lines: (shown?.lines ?? []).map(({ mark, points }) => ({
-          points,
-          style: { ...MARKS[mark], behind: 'faint' },
-        })),
+        points: net?.points.map((point) => ({ point, style: CONTROL })) ?? [],
+        areas: [...tiles, ...(mesh ? [{ ...mesh, color: [0.4, 0.64, 0.88, opacity] as const }] : [])],
+        lines: [
+          ...wire,
+          ...(on || progress ? (shown?.lines ?? []) : []).map(({ mark, points }) => ({
+            points,
+            style: { ...MARKS[mark], behind: 'faint' as const },
+          })),
+        ],
       });
       return () => viewer.setAnalysisMarks(null);
     }
     return undefined;
-  }, [viewer, on, shown, mesh]);
+  }, [viewer, on, shown, mesh, net, elements, progress]);
   const locale = useUi((s) => s.locale);
   const name = useNameLabel();
   const error = answer?.error;

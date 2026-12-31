@@ -50,7 +50,7 @@ pub use nearest::NearestPoint;
 pub use surface_curvature::{
     CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP,
     CURVATURE_RANGE_WITHOUT_CURVATURE, CurvatureQuantity, CurvatureRanges, PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS,
-    RADIUS_RANGE_WITHOUT_CURVATURE,
+    RADIUS_RANGE_WITHOUT_CURVATURE, weighted_percentile,
 };
 pub use tessellate::{FINEST_BOUNDARY_CHORD, finer_boundary_chord};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};

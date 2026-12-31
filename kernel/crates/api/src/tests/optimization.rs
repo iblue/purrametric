@@ -12,6 +12,10 @@ fn study(ui: &mut Ui) -> OptimizationSpec {
     OptimizationSpec {
         deferred: false,
         source: Some(source),
+        time_seconds: None,
+        stiffness_loss: 3.0,
+        minimum_feature: None,
+        legacy_load_offset: 0.0,
         resolution: VoxelResolution::Automatic { level: 0 },
         density: 2700.0,
         strength: 260.0,
@@ -121,9 +125,18 @@ fn cancel_resume_commit_undo_redo_and_reopen_one_study() {
     let advance = || RequestBody::AdvanceOptimization {
         edit: edit.clone(),
         quality: None,
+        section: Some(ElementSection {
+            side: ElementSide::Shortest,
+            position: 0.5,
+        }),
     };
     let first = ui.send(advance());
-    assert!(matches!(first, ReplyBody::OptimizationProgress {progress,mesh:Some(_)} if progress.iteration == 1));
+    assert!(
+        matches!(first, ReplyBody::OptimizationProgress {progress,mesh:Some(_),stage:OptimizationStage::Layout,net:None,elements:Some(ref sizes)}
+            if progress.iteration == 1
+                && sizes.iter().map(|e| e.count).sum::<u32>() == progress.cells
+                && sizes.windows(2).all(|pair| pair[0].size > pair[1].size))
+    );
     ui.send(RequestBody::EndPreview);
     assert_eq!(ui.send(advance()), first);
     let mut steps = 1;
@@ -132,7 +145,16 @@ fn cancel_resume_commit_undo_redo_and_reopen_one_study() {
             ReplyBody::OptimizationProgress {
                 progress,
                 mesh: Some(_),
+                stage,
+                net,
+                ..
             } => {
+                if progress.iteration == steps {
+                    assert!(matches!(stage, OptimizationStage::Fit | OptimizationStage::Trim));
+                    let Some(net) = net else { continue };
+                    assert!(net.edges.iter().flatten().all(|&i| (i as usize) < net.points.len()));
+                    continue;
+                }
                 steps += 1;
                 assert_eq!(progress.iteration, steps);
                 assert!(progress.rounds > 0 && steps <= progress.total);
@@ -386,6 +408,7 @@ fn invalid_units_are_an_editable_feature_failure() {
     let (p, v, _) = previewed(ui.send(RequestBody::AdvanceOptimization {
         edit: insert(&input),
         quality: None,
+        section: None,
     }));
     let FeatureStatus::Failed { error } = &p.features[2].status else {
         panic!("a force must have units of force")
@@ -492,4 +515,32 @@ fn opening_a_part_restores_only_a_checked_equilibrium_and_leaves_other_studies_d
     };
     assert!(study.deferred);
     assert_eq!(study.loads[0].magnitude.value, 4.0);
+}
+
+#[test]
+fn the_timed_split_face_study_refines_beyond_its_original_sampling() {
+    let source = include_str!("../../../../parts/bugs/adaptive-bracket.part.json");
+    let mut model = crate::file::open_part(source, &pm_font::NoFonts, Arc::new(Count::default())).unwrap();
+    model.regenerate(0).unwrap();
+    let feature = model.features().last().unwrap();
+    let pm_features::Feature::OptimizeTopology(study) = feature else {
+        panic!("the final feature is the saved study");
+    };
+    assert_eq!(study.parameters().time_seconds, Some(180));
+    assert_eq!(study.parameters().minimum_feature, Some(1.0));
+    assert_eq!(study.parameters().regions.len(), 1);
+    let mut run = feature.start_optimization(model.current()).unwrap().unwrap();
+    // The full reference solve precedes the density steps. Ten steps
+    // complete the first adaptation window of the layout schedule.
+    run.advance().unwrap();
+    let first = run.advance().unwrap();
+    let mut update = first;
+    while update.iteration < 11 && update.splits == 0 {
+        assert_eq!(run.preview_stage().0, pm_features::optimization::solver::Stage::Layout);
+        update = run.advance().unwrap();
+    }
+    assert!(update.splits > 0, "{update:?}");
+    let refined = run.advance().unwrap();
+    assert!(refined.cells > first.cells && refined.cells > 1400, "{refined:?}");
+    assert_eq!(refined.cells + 7 * update.merges, update.cells + 7 * update.splits);
 }

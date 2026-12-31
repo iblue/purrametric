@@ -1,6 +1,7 @@
 // The optimization page. A run is explicit. Editing an input discards its solution.
 // Until the solved preview is accepted the study and its solid belong only to the draft.
 
+import { useState } from 'react';
 import { type FeatureDraft, shownAnswer } from '@purrametric/store';
 
 import { command, entriesTaken, hasSolid, inModel } from '../../commands/command';
@@ -30,13 +31,17 @@ function StudyPage({ draft, ...editor }: Editor & { readonly draft: FeatureDraft
   const ready = useUi(entriesTaken);
   const existing = useAppState((state) => state.part?.features.find((f) => f.name === draft.target));
   const replacesResult = !!existing?.optimization || !!existing?.optimizationCages;
-  const { guides, error } = useGuides(spec, draft);
   const { preview } = draft;
   const answer = shownAnswer(preview);
   const shown = answer?.status === 'shown' && draft.spec === draft.accepted ? answer.feature : null;
   const result = shown?.optimization;
   const editing = !result || draft.compared;
+  const steps = preview.status === 'shown' && !editing ? preview.cageSteps : undefined;
+  const [step, setStep] = useState<number | null>(null);
+  const review = step !== null ? steps?.[step] : undefined;
+  const { guides, error } = useGuides(spec, draft, review);
   const run = async () => {
+    setStep(null);
     ui.setState({ activeField: null, featureSection: '' });
     app.actions.setCompared(false);
     await app.actions.runOptimization();
@@ -77,6 +82,38 @@ function StudyPage({ draft, ...editor }: Editor & { readonly draft: FeatureDraft
         <>
           {result && (
             <>
+              {steps && (
+                <div className="opt-review">
+                  <label className="opt-auto">
+                    <input
+                      type="checkbox"
+                      checked={!!review}
+                      onChange={(e) => setStep(e.target.checked ? steps.length - 1 : null)}
+                    />
+                    {t('opt.showCage')}
+                  </label>
+                  {review && step !== null && (
+                    <>
+                      <span>
+                        {t('opt.cageStep', { current: step + 1, total: steps.length, count: review.net.points.length })}
+                      </span>
+                      {steps.length > 1 && (
+                        <input
+                          type="range"
+                          min={0}
+                          max={steps.length - 1}
+                          value={step}
+                          onChange={(e) => setStep(e.target.valueAsNumber)}
+                          aria-label={t('opt.cageReview')}
+                        />
+                      )}
+                      <span className="pm-note">
+                        {step === steps.length - 1 ? t('opt.finalNet') : t('opt.trialNet')}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
               {!editing && <Results report={result} feature={shown.name} voxels={guides?.dimensions} />}
               <button
                 type="button"

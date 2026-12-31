@@ -53,7 +53,7 @@ pub(super) enum Fit<'a> {
 /// the motion and this control's share of the projected area include
 /// the taper into fixed rims. Travel accounts for opposing layers and
 /// the local span.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Projection {
     pub(super) origin: Vec3,
     pub(super) motion: Vec3,

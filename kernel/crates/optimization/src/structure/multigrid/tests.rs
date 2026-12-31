@@ -113,7 +113,7 @@ fn shared_parent_stiffness_matches_distinct_assembly_with_a_fixture_and_a_cut() 
                 scale: if index == 56 { 0.5 } else { 1.0 },
             });
         }
-        let mut cycle = Cycle::new(&grid, &cells, &bricks, &fixed, None, Sections::natural(&grid));
+        let mut cycle = Cycle::new(&grid, &cells, &bricks, &fixed, Sections::natural(&grid));
         let mut out = vec![0.0; load.len()];
         cycle.apply(&load, &mut out);
         out

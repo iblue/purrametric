@@ -120,7 +120,7 @@ impl Sizing {
         self.removal = Some(delta);
         let rank = problem.ranking(&best.design, &best.response);
         problem
-            .change(&best.design, &rank, 0, mass - delta)
+            .change(&best.design, &rank, mass - delta)
             .filter(|next| best.design.above(next.mass))
     }
 }

@@ -34,6 +34,7 @@ fn diffusion_preserves_both_sheet_totals_and_stops_at_openings_and_fixed_heights
         bands: 1,
         opposing: false,
         refine: false,
+        mixed: false,
     };
     let h = chart.diffuse();
     assert!(h[0][0] > 1.0 && h[1][1] > 5.0);

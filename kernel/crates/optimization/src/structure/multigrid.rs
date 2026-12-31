@@ -24,20 +24,11 @@ use super::transfer::{Row, Transfer};
 struct Planes([Vec<f64>; 3]);
 
 impl Planes {
-    /// A projected uniform grid stores the selected fine indices. A
-    /// fitted grid supplies its actual nonuniform coordinates.
-    fn new(grid: &Grid, lines: Option<&[Vec<usize>; 3]>) -> Self {
+    /// Use plane indices on a uniform grid and physical coordinates on a fitted one.
+    fn new(grid: &Grid) -> Self {
         Self(array::from_fn(|a| {
             (0..=grid.n[a])
-                .map(|i| {
-                    if let Some(lines) = lines {
-                        lines[a][i] as f64
-                    } else if grid.uniform() {
-                        i as f64
-                    } else {
-                        grid.at(a, i)
-                    }
-                })
+                .map(|i| if grid.uniform() { i as f64 } else { grid.at(a, i) })
                 .collect()
         }))
     }
@@ -241,10 +232,9 @@ impl Cycle {
         cells: &[Cell],
         matrices: &[&Stiffness],
         fixed: &[bool],
-        lines: Option<&[Vec<usize>; 3]>,
         sections: Sections<'_>,
     ) -> Self {
-        Self::assemble(grid, cells, matrices, fixed, &Planes::new(grid, lines), sections)
+        Self::assemble(grid, cells, matrices, fixed, &Planes::new(grid), sections)
     }
 
     fn assemble(

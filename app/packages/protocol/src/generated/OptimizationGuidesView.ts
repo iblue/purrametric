@@ -10,6 +10,15 @@ export type OptimizationGuidesView = {
  */
 pitch: number, 
 /**
+ * Suggested filter length for this stock and grid in mm.
+ */
+suggestedRadius: number, 
+/**
+ * Smallest feature in mm that the computing time resolves in a free volume. A smaller
+ * request is raised to it.
+ */
+leastFeature: number | null, 
+/**
  * Number of cells in each direction.
  */
 dimensions: [number, number, number], 

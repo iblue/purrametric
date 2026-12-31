@@ -29,6 +29,37 @@ fn assert_points_near(a: &Mesh<Vec3>, b: &Mesh<Vec3>, tol: f64) {
     }
 }
 
+// The refinement as a cage.
+
+#[test]
+fn a_subdivided_cage_refines_to_the_same_points_and_keeps_its_tags() {
+    let mut builder = CageBuilder::new(&cube());
+    let ring = builder.cage().topology().face_ids()[0];
+    let corners = builder.cage().face(ring).corners().to_vec();
+    for i in 0..corners.len() {
+        let edge = builder
+            .edge_between(corners[i], corners[(i + 1) % corners.len()])
+            .unwrap();
+        builder.set_sharpness(edge, Sharpness::Crease);
+    }
+    builder.set_corner(corners[0], true);
+    let cage = builder.finish().cage;
+    let (fine, parents) = cage.subdivided();
+    fine.check().unwrap();
+    assert_eq!((fine.vertex_count(), fine.face_count()), (26, 24));
+    assert_eq!(parents.iter().filter(|&&f| f == ring).count(), 4);
+    let mesh = |cage: &Cage| Mesh::from_tagged_cage(cage, |id, _| cage.vertex(id).position());
+    let expected = mesh(&cage).refine().mesh.refine().mesh;
+    let found = mesh(&fine).refine().mesh;
+    assert_eq!(expected.point_count(), found.point_count());
+    for p in expected.points() {
+        assert!(found.points().iter().any(|&q| near(*p, q, 1e-12)), "{p:?}");
+    }
+    let creases = |m: &Mesh<Vec3>| (0..m.edge_count()).filter(|&e| m.edge_sharpness(e).is_sharp()).count();
+    assert_eq!(creases(&expected), creases(&found));
+    assert_eq!((0..found.point_count()).filter(|&v| found.is_corner(v)).count(), 1);
+}
+
 // The rules against the uniform cubic B-spline.
 
 /// The points of a net of a uniform cubic B-spline after the insertion of every midpoint knot of its range, along both
@@ -874,4 +905,28 @@ fn a_vertex_whose_faces_are_all_in_the_part_refines_as_in_the_mesh() {
         refined_whole.points()[part.points[middle]],
         1e-14
     ));
+}
+
+#[test]
+fn continuous_crease_rounds_untagged_turns_and_preserves_tagged_corners() {
+    let square = grid(1, 1, |_, _| 0.0);
+    let mut builder = CageBuilder::new(&square);
+    builder.set_corner(square.topology().vertex_ids()[1], true);
+    let cage = builder.finish().cage;
+    let mesh = Mesh::from_tagged_cage(&cage, |id, _| cage.vertex(id).position());
+    assert!(positions(&cage).is_corner(0));
+    assert!(!mesh.is_corner(0));
+    assert!(mesh.is_corner(1));
+    let refined = mesh.refine().mesh;
+    assert_eq!(refined.points()[0], Vec3::new(0.125, 0.125, 0.0));
+    assert_eq!(refined.points()[1], mesh.points()[1]);
+    let c = cube();
+    let mut builder = CageBuilder::new(&c);
+    for (id, _) in c.edges() {
+        builder.set_sharpness(id, Sharpness::Crease);
+    }
+    let cage = builder.finish().cage;
+    let mesh = Mesh::from_tagged_cage(&cage, |id, _| cage.vertex(id).position());
+    assert!((0..mesh.point_count()).all(|i| mesh.is_corner(i)));
+    assert_points_near(&mesh.refine().mesh, &positions(&cage).refine().mesh, 0.0);
 }

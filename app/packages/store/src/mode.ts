@@ -13,7 +13,10 @@ import type {
   SeedParameterView,
   LoftConnectorsView,
   NameId,
+  ElementSizeView,
   OptimizationProgress,
+  OptimizationStage,
+  OptimizationNet,
   RegionMeshView,
   ParameterView,
   PlanePick,
@@ -28,6 +31,12 @@ export type Spec = Revived<FeatureSpec>;
 
 /** How a draft is displayed; scoped to the open edit and never part of the model. */
 export type PreviewMode = 'none' | 'ghost' | 'full';
+
+/** One fitting snapshot for comparison against the finished surface during this edit. */
+export interface CageStep {
+  readonly stage: OptimizationStage;
+  readonly net: Revived<OptimizationNet>;
+}
 
 /** The kernel's answer to the preview of a draft. */
 export type PreviewAnswer =
@@ -46,6 +55,8 @@ export type PreviewAnswer =
    */
   | {
       readonly status: 'shown';
+      /** Sparse progress history for the latest run. Surface meshes are released after each step. */
+      readonly cageSteps?: readonly CageStep[];
       /** Changed faces and construction planes, as reported by the kernel. */
       readonly changedObjects: readonly NameId[];
       readonly feature: Revived<FeatureView> | null;
@@ -91,7 +102,12 @@ export type PreviewState =
       /** Completed equilibria of a manually started study and elapsed wall time in ms. */
       readonly optimization?: {
         readonly history: readonly Revived<OptimizationProgress>[];
+        readonly stage: OptimizationStage | null;
+        /** Only the current fitting attempt is retained. */
+        readonly net: Revived<OptimizationNet> | null;
         readonly elapsed: number;
+        /** The elements of the last density step by size, from the largest. */
+        readonly elements: readonly Revived<ElementSizeView>[] | null;
         /** Only the latest surface is held, never one per step. */
         readonly mesh: Revived<RegionMeshView> | null;
       };

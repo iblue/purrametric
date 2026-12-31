@@ -10,6 +10,8 @@ const sample: OptimizationProgress = {
   total: 6,
   rounds: 30,
   cells: 500,
+  splits: 0,
+  merges: 0,
   compliance: 40,
   mass: 2,
   originalMass: 5,

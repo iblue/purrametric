@@ -16,6 +16,7 @@ use pm_numerics::{
 use pm_topology::BodyRef;
 
 use super::{Brick, Domain, Failure, Grid, Structure};
+use crate::domain::Contact;
 use crate::element::Cartesian;
 use crate::grid::{SAMPLES, SIDES};
 
@@ -257,8 +258,9 @@ impl Scan {
 impl Structure {
     /// Every nonzero load row needs material in the support of its basis
     /// function. Every transferred load and fixture also needs its source
-    /// contact. Where a cut misses the sampled side, the projected contact
-    /// may survive across a cell boundary on the exact trimmed Body.
+    /// contact, of the optional ones at least one. Where a cut misses the
+    /// sampled side, the projected contact may survive across a cell
+    /// boundary on the exact trimmed Body.
     fn check_contacts(&self, domain: &Domain, body: BodyRef<'_>, filled: &[Fill]) -> Result<(), Failure> {
         let mut supported = vec![false; self.load.len() / 3];
         for (cell, fill) in self.cells.iter().zip(filled) {
@@ -280,18 +282,21 @@ impl Structure {
             return Err(Failure::Disconnected);
         }
         let mut index = None;
-        for contact in &domain.contacts {
+        let mut attached = |contact: &Contact| {
             if filled[contact.cell].touches(contact.side) {
-                continue;
+                return true;
             }
             let corners = self.cells[contact.cell].nodes;
             if !SIDES[contact.side].iter().any(|&corner| supported[corners[corner]]) {
-                return Err(Failure::Disconnected);
+                return false;
             }
             let index = index.get_or_insert_with(|| FaceIndex::new(body));
-            if matches!(body.classify(contact.point, Some(index)), Containment3::Outside) {
-                return Err(Failure::Disconnected);
-            }
+            !matches!(body.classify(contact.point, Some(index)), Containment3::Outside)
+        };
+        let (optional, prescribed): (Vec<_>, Vec<_>) = domain.contacts.iter().partition(|c| c.optional);
+        let supports = optional.is_empty() || optional.into_iter().any(&mut attached);
+        if !supports || !prescribed.into_iter().all(attached) {
+            return Err(Failure::Disconnected);
         }
         Ok(())
     }

@@ -7,6 +7,7 @@ import type { ContinuityTolerancesView } from "./ContinuityTolerancesView";
 import type { CurvatureScaleView } from "./CurvatureScaleView";
 import type { DimensionPick } from "./DimensionPick";
 import type { DirectionTarget } from "./DirectionTarget";
+import type { ElementSection } from "./ElementSection";
 import type { FeatureEdit } from "./FeatureEdit";
 import type { IsolineDirections } from "./IsolineDirections";
 import type { MeshQualityView } from "./MeshQualityView";
@@ -102,7 +103,11 @@ edit: FeatureEdit,
 /**
  * Mesh quality of the completed preview.
  */
-quality: MeshQualityView | null, } | { "type": "optimizationMap", 
+quality: MeshQualityView | null, 
+/**
+ * Plane through the elements to show with the reply; none for their number alone.
+ */
+section: ElementSection | null, } | { "type": "optimizationMap", 
 /**
  * Main or preview.
  */

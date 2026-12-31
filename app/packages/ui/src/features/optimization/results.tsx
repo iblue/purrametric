@@ -8,6 +8,7 @@ import { useTranslate, useUi, useUiContext } from '../../context';
 import { FieldChoices, fieldNumber } from '../../evaluate/structural';
 import { type Locale, formatNumber } from '../../i18n/i18n';
 import { ValueRow } from '../fields';
+import { Elements } from './elements';
 
 type Step = Revived<OptimizationProgress>;
 type Report = Revived<OptimizationReportView>;
@@ -64,51 +65,100 @@ function series(values: readonly number[], peak: number): string {
 const CHART_WIDTH = 200;
 const CHART_HEIGHT = 72;
 
-/** Compliance in work units on the left axis and share of the source mass on the right. */
+/** Two measured series share an iteration axis and have independent scales. */
+interface Trace {
+  readonly label: string;
+  readonly values: readonly number[];
+  readonly peak: number;
+  readonly format: (value: number) => string;
+}
+
+function Chart({
+  left,
+  right,
+  title,
+  first,
+  last,
+}: {
+  readonly left: Trace;
+  readonly right: Trace;
+  readonly title: string;
+  readonly first: number;
+  readonly last: number;
+}) {
+  const t = useTranslate();
+  const locale = useUi((state) => state.locale);
+  const scale = (axis: Trace) => (
+    <div className="opt-scale">
+      <span>{axis.format(axis.peak)}</span>
+      <span>{axis.format(axis.peak / 2)}</span>
+      <span>{axis.format(0)}</span>
+    </div>
+  );
+  return (
+    <figure className="opt-chart">
+      <figcaption>
+        <span>{left.label}</span>
+        <span>{right.label}</span>
+      </figcaption>
+      <div className="opt-traces">
+        {scale(left)}
+        <svg viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={title}>
+          <line x1={0} y1={CHART_HEIGHT / 2} x2={CHART_WIDTH} y2={CHART_HEIGHT / 2} />
+          <polyline className="opt-work" points={series(left.values, left.peak)} />
+          <polyline className="opt-mass" points={series(right.values, right.peak)} />
+        </svg>
+        {scale(right)}
+        <div className="opt-steps">
+          <span>{formatNumber(locale, first)}</span>
+          <span>{t('opt.iterationAxis')}</span>
+          <span>{formatNumber(locale, last)}</span>
+        </div>
+      </div>
+    </figure>
+  );
+}
+
+/** In linear elasticity stored strain energy in mJ is half the load work in N·mm. */
 function History({ history }: { readonly history: readonly Step[] }) {
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
   const first = history.at(0);
   const last = history.at(-1);
   if (!first || !last || first === last) return null;
+  const domain = { first: first.iteration, last: last.iteration };
   const work = history.map((step) => step.compliance);
   const mass = history.map((step) => step.mass / step.originalMass);
+  const cells = history.map((step) => step.cells);
   const peak = Math.max(...work);
-  const full = Math.max(1, ...mass);
+  const format = (x: number) => fieldNumber(locale, x);
+  const energy = t('opt.value', { value: t('opt.energy'), unit: t('opt.millijoule') });
+  const compliance = t('opt.value', { value: t('opt.compliance'), unit: t('opt.unit.newtonMillimetre') });
   return (
-    <figure className="opt-chart">
-      <figcaption>
-        <span>{t('opt.value', { value: t('opt.compliance'), unit: t('opt.unit.newtonMillimetre') })}</span>
-        <span>{t('opt.mass')}</span>
-      </figcaption>
-      <div className="opt-traces">
-        <div className="opt-scale">
-          <span>{fieldNumber(locale, peak)}</span>
-          <span>{fieldNumber(locale, peak / 2)}</span>
-          <span>{formatNumber(locale, 0)}</span>
-        </div>
-        <svg
-          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-          preserveAspectRatio="none"
-          role="img"
-          aria-label={t('opt.chart')}
-        >
-          <line x1={0} y1={CHART_HEIGHT / 2} x2={CHART_WIDTH} y2={CHART_HEIGHT / 2} />
-          <polyline className="opt-work" points={series(work, peak)} />
-          <polyline className="opt-mass" points={series(mass, full)} />
-        </svg>
-        <div className="opt-scale">
-          <span>{massShare(locale, full, 1)}</span>
-          <span>{massShare(locale, full / 2, 1)}</span>
-          <span>{massShare(locale, 0, 1)}</span>
-        </div>
-        <div className="opt-steps">
-          <span>{formatNumber(locale, first.iteration)}</span>
-          <span>{t('opt.iterationAxis')}</span>
-          <span>{formatNumber(locale, last.iteration)}</span>
-        </div>
-      </div>
-    </figure>
+    <>
+      <Chart
+        {...domain}
+        title={t('opt.energyChart')}
+        left={{ label: energy, values: work.map((x) => x / 2), peak: peak / 2, format }}
+        right={{
+          label: t('opt.elements'),
+          values: cells,
+          peak: Math.max(...cells),
+          format: (x) => formatNumber(locale, Math.round(x)),
+        }}
+      />
+      <Chart
+        {...domain}
+        title={t('opt.chart')}
+        left={{ label: compliance, values: work, peak, format }}
+        right={{
+          label: t('opt.mass'),
+          values: mass,
+          peak: Math.max(1, ...mass),
+          format: (x) => massShare(locale, x, 1),
+        }}
+      />
+    </>
   );
 }
 
@@ -125,27 +175,28 @@ export function Progress({ pending }: { readonly pending: Pending }) {
     return () => clearInterval(timer);
   }, []);
   const duration = (seconds: number) => t('opt.duration', { min: Math.floor(seconds / MINUTE), sec: seconds % MINUTE });
+  const stage = pending.optimization?.stage;
+  const net = pending.optimization?.net;
   const last = history.at(-1);
   const change = complianceChange(history);
-  const verifying = last !== undefined && last.iteration + 1 === last.total;
+  const adapted = history.findLast((s) => s.splits > 0 || s.merges > 0);
+  const verifying = stage !== 'layout' && stage !== 'sharpen';
   const remaining = last && !verifying ? remainingTime(elapsed, last) : null;
   const seconds = remaining === null ? null : Math.ceil(remaining / SECOND);
   return (
     <div className="opt-progress" aria-live="polite">
-      <strong>
-        {!last
-          ? t('opt.preparing')
-          : last.done
-            ? t('opt.reconstructing')
-            : verifying
-              ? t('opt.verifying')
-              : t('opt.iteration', { current: last.iteration })}
-      </strong>
-      <progress aria-label={t('opt.progress')} max={last?.total ?? 1} value={last?.iteration} />
+      <strong>{stage ? t(`opt.stage.${stage}`) : t('opt.preparing')}</strong>
+      {net && <ValueRow label="opt.points" value={formatNumber(locale, net.points.length)} />}
+      {verifying && last && <span className="pm-note">{t('opt.lastSolve')}</span>}
+      {last && <span>{t('opt.iteration', { current: last.iteration })}</span>}
+      <progress aria-label={t('opt.progress')} max={last?.total ?? 1} value={verifying ? undefined : last?.iteration} />
       <ValueRow label="opt.elapsed" value={duration(secondsSoFar)} />
+      {seconds !== null && <ValueRow label="opt.remaining" value={duration(seconds)} />}
+      <button className="pm-btn" type="button" onClick={() => app.actions.stopOptimization()}>
+        {t('opt.stop')}
+      </button>
       {last && (
         <>
-          <ValueRow label="opt.remaining" value={seconds === null ? t('opt.finishing') : duration(seconds)} />
           <ValueRow label="opt.mass" value={massShare(locale, last.mass, last.originalMass)} />
           <ValueRow
             label="opt.compliance"
@@ -173,12 +224,20 @@ export function Progress({ pending }: { readonly pending: Pending }) {
             value={t('opt.value', { value: fieldNumber(locale, last.displacement), unit: t('unit.mm') })}
           />
           <ValueRow label="opt.elements" value={formatNumber(locale, last.cells)} />
+          {pending.optimization?.elements && <Elements sizes={pending.optimization.elements} cut={!verifying} />}
+          {adapted && (
+            <span className="pm-note">
+              {t('opt.refined', {
+                iteration: formatNumber(locale, adapted.iteration),
+                splits: formatNumber(locale, adapted.splits),
+                merges: formatNumber(locale, adapted.merges),
+              })}
+            </span>
+          )}
+          <ValueRow label="opt.solverRounds" value={formatNumber(locale, last.rounds)} />
           <History history={history} />
         </>
       )}
-      <button className="pm-btn" type="button" onClick={() => app.actions.stopOptimization()}>
-        {t('opt.stop')}
-      </button>
     </div>
   );
 }
@@ -196,6 +255,15 @@ export function Results({
   const t = useTranslate();
   const locale = useUi((s) => s.locale);
   const { best, history, mass, dimensions } = report;
+  const raw = report.densityIteration === null ? null : history[report.densityIteration - 1];
+  const stiffness =
+    raw && best.compliance > 0
+      ? new Intl.NumberFormat(locale, {
+          style: 'percent',
+          signDisplay: 'exceptZero',
+          maximumFractionDigits: SHARE_DIGITS,
+        }).format(raw.compliance / best.compliance - 1)
+      : null;
   const graded = voxels?.some((n, i) => n > (dimensions[i] ?? n));
   const size = ([x, y, z]: Report['dimensions']) => t('opt.dimensions', { x, y, z });
   const value = (x: number, unit: string) => t('opt.value', { value: fieldNumber(locale, x), unit });
@@ -205,7 +273,10 @@ export function Results({
         <strong>{massShare(locale, mass, best.originalMass)}</strong>
         <span>{t('opt.sourceMass')}</span>
       </div>
+      <ValueRow label="opt.points" value={formatNumber(locale, report.controlPoints)} />
       <ValueRow label="opt.mass" value={<Mass kg={mass} />} />
+      <ValueRow label="opt.volume" value={value(report.volume, t('unit.mm3'))} />
+      {stiffness && <ValueRow label="opt.vsLayout" value={stiffness} />}
       <ValueRow label="opt.stress" value={value(best.stress, t('opt.unit.megapascal'))} />
       <ValueRow label="opt.displacement" value={value(best.displacement, t('unit.mm'))} />
       <FieldChoices feature={feature} />
@@ -215,6 +286,17 @@ export function Results({
       <details>
         <summary>{t('opt.report', { steps: history.length })}</summary>
         <History history={history} />
+        <ValueRow label="opt.loadMotion" value={value(report.loadDisplacement, t('unit.mm'))} />
+        <ValueRow label="opt.stress999" value={value(report.stress999, t('opt.unit.megapascal'))} />
+        <ValueRow label="opt.fixtureArea" value={value(report.fixtureArea, t('unit.mm2'))} />
+        <ValueRow label="opt.fixturePull" value={value(report.fixturePull, t('opt.unit.megapascal'))} />
+        <ValueRow
+          label="opt.uniform"
+          value={formatNumber(
+            locale,
+            dimensions.reduce((n, k) => n * k, 1),
+          )}
+        />
         <ValueRow label="opt.accepted" value={formatNumber(locale, best.iteration)} />
         <ValueRow label="opt.elements" value={formatNumber(locale, best.cells)} />
         <ValueRow label="opt.compliance" value={value(best.compliance, t('opt.unit.newtonMillimetre'))} />

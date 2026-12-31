@@ -21,6 +21,14 @@ rounds: number,
  */
 cells: number, 
 /**
+ * Parent elements split after this equilibrium.
+ */
+splits: number, 
+/**
+ * Sibling groups merged after this equilibrium.
+ */
+merges: number, 
+/**
  * Work in N mm.
  */
 compliance: number, 

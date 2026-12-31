@@ -5,7 +5,9 @@
 use std::{array, sync::Arc};
 
 mod cartesian;
+mod incompatible;
 pub(crate) use cartesian::Cartesian;
+pub(crate) use incompatible::Element;
 
 use pm_geometry::Frame;
 use pm_numerics::{Box3, Comparison, Mat3, SINGULAR_PIVOT, Vec3, classify, larger_exact, largest_exact, sqrt};
@@ -393,6 +395,19 @@ impl Brick {
             }
         });
         sums
+    }
+
+    /// Mean tensile normal stress across the material of a support element.
+    /// Contract the stress tensor with the outward normal in material axes.
+    pub(crate) fn pull(&self, motion: [Vec3; CORNERS], law: Law, normal: Vec3) -> f64 {
+        let local = motion.map(|v| law.axes.local_vector(v));
+        let n = law.axes.local_vector(normal);
+        let direction = Components::strain(n, n);
+        let mut sum = 0.0;
+        self.points.visit(|point| {
+            sum += point.volume * point.stress(&local, law).dot(direction);
+        });
+        larger_exact(0.0, sum / self.volume, "positive part of normal traction")
     }
 
     /// Twice the energy per unit volume and the largest equivalent stress at any integration point.

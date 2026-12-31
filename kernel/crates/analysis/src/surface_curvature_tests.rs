@@ -134,3 +134,13 @@ fn the_combs_of_a_mantle_bend_around_its_axis_and_not_along_it() {
             .all(|t| (t.curvature.length() - 1.0 / 1.5).abs() < 1e-12)
     );
 }
+
+#[test]
+fn weighted_percentiles_include_exact_cumulative_boundaries() {
+    let mut samples = [(7.0, 3.0), (1.0, 1.0)];
+    assert_eq!(crate::weighted_percentile(&mut [], 0.5), None);
+    assert_eq!(crate::weighted_percentile(&mut samples, 0.0), Some(1.0));
+    assert_eq!(crate::weighted_percentile(&mut samples, 0.25), Some(1.0));
+    assert_eq!(crate::weighted_percentile(&mut samples, 0.5), Some(7.0));
+    assert_eq!(crate::weighted_percentile(&mut samples, 1.0), Some(7.0));
+}

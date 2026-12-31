@@ -39,6 +39,11 @@ pub enum Mark {
 pub struct Guides {
     /// Requested cell edge length in mm, before fitting whole intervals.
     pub pitch: f64,
+    /// Suggested filter length for this stock and grid in mm.
+    pub suggested_radius: f64,
+    /// Smallest feature in mm that the mesh of a free volume resolves within the computing time.
+    /// A smaller request is raised to it. None for all other shapes.
+    pub least_feature: Option<f64>,
     /// Fitted grid dimensions.
     pub dimensions: [usize; 3],
     /// Open polylines, each with at least two points.
@@ -124,9 +129,14 @@ impl Study {
     /// ```
     pub fn guides(&self, world: &World) -> Result<Guides, Failure> {
         let body = world.body(self.source);
-        let grid = Grid::new(body, self.resolution, &self.shapes)?;
+        let grid = Grid::for_study(body, self)?;
         let mut guides = Guides {
             pitch: grid.pitch,
+            suggested_radius: grid.suggested_radius(),
+            least_feature: grid.free_volume().then(|| {
+                let fine = grid.finest(self);
+                fine.as_ref().unwrap_or(&grid).feature_range()[0]
+            }),
             dimensions: grid.n,
             lines: Vec::new(),
         };

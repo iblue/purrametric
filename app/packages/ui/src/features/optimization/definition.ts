@@ -36,8 +36,9 @@ export const EXAMPLES = {
   },
 } as const satisfies Record<string, Material>;
 
-/** The middle level on the five-position grid selector. */
-export const NORMAL_LEVEL = 2;
+/** Two minutes for a new study, three percent compliance allowance in the cage fit. */
+const INITIAL_SECONDS = 120;
+const INITIAL_LOSS = 3;
 /** Initial thickness in model millimetres. */
 export const INITIAL_OFFSET = 1;
 /** The initial six equal sectors form a wheel with six repeats. */
@@ -142,7 +143,10 @@ export function newOptimization(state: AppState): Spec {
     study: {
       deferred: false,
       source: source ?? null,
-      resolution: { type: 'automatic', level: NORMAL_LEVEL },
+      resolution: { type: 'adaptive' },
+      timeSeconds: INITIAL_SECONDS,
+      stiffnessLoss: INITIAL_LOSS,
+      minimumFeature: null,
       ...EXAMPLES.aluminium,
       regions: [],
       shapes: [],

@@ -128,6 +128,8 @@ pub enum RequestBody {
         edit: FeatureEdit,
         /// Mesh quality of the completed preview.
         quality: Option<MeshQualityView>,
+        /// Plane through the elements to show with the reply; none for their number alone.
+        section: Option<crate::optimization::ElementSection>,
     },
     /// Sample the displayed optimization Body on its current triangles.
     OptimizationMap {
@@ -874,6 +876,13 @@ pub enum ReplyBody {
     OptimizationProgress {
         /// Current equilibrium and remaining work.
         progress: crate::optimization::OptimizationProgress,
+        /// Operation in flight after this preview.
+        stage: crate::optimization::OptimizationStage,
+        /// Control net being fitted, reduced or checked.
+        net: Option<crate::optimization::OptimizationNet>,
+        /// The elements of the next equilibrium from the largest size to the smallest, none while no density is
+        /// being optimized.
+        elements: Option<Vec<crate::optimization::ElementSizeView>>,
         /// One subdivision of the last solved design, absent if its cage could not be displayed.
         mesh: Option<crate::interference::RegionMeshView>,
     },

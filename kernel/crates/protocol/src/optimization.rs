@@ -27,8 +27,22 @@ pub struct OptimizationSpec<R = NameId, N = NameId> {
     pub deferred: bool,
     /// Design domain. Absent in an incomplete setup awaiting a pick.
     pub source: Option<R>,
-    /// Target voxel size.
+    /// Adaptive mesh or an existing definition with a prescribed lattice.
+    #[serde(default)]
     pub resolution: VoxelResolution,
+    /// Time budget in seconds, or automatic sizing from the grid.
+    #[serde(default)]
+    pub time_seconds: Option<u32>,
+    /// Allowed compliance increase in percent during cage reduction.
+    #[serde(default = "default_stiffness_loss")]
+    pub stiffness_loss: f64,
+    /// Filter length in mm. Absent for a length scaled to the stock and grid.
+    #[serde(default)]
+    pub minimum_feature: Option<f64>,
+    /// Read an earlier load offset as an ordinary keep-in region on import.
+    #[serde(default, skip_serializing, rename = "loadSkin")]
+    #[ts(skip)]
+    pub legacy_load_offset: f64,
     /// Mass density in kg/m³.
     pub density: f64,
     /// Ultimate tensile strength in MPa.
@@ -47,8 +61,13 @@ pub struct OptimizationSpec<R = NameId, N = NameId> {
     pub limits: Vec<OptimizationLimit>,
 }
 
-/// Automatic fineness or a physical voxel volume.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+/// Older studies use the three percent initial allowance for smoothing.
+fn default_stiffness_loss() -> f64 {
+    3.0
+}
+
+/// Adaptive refinement and the two sampling modes of older parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
     rename_all_fields = "camelCase",
@@ -57,6 +76,9 @@ pub struct OptimizationSpec<R = NameId, N = NameId> {
 )]
 #[ts(export)]
 pub enum VoxelResolution {
+    /// Refine on demand within the computing budget.
+    #[default]
+    Adaptive,
     /// From coarse (zero) to ultra fine (four).
     Automatic {
         /// Slider position.
@@ -336,6 +358,10 @@ pub struct OptimizationProgress {
     pub rounds: u32,
     /// Occupied elements.
     pub cells: u32,
+    /// Parent elements split after this equilibrium.
+    pub splits: u32,
+    /// Sibling groups merged after this equilibrium.
+    pub merges: u32,
     /// Work in N mm.
     pub compliance: f64,
     /// Original mass in kg.
@@ -359,12 +385,97 @@ pub struct OptimizationReportView {
     pub body: NameId,
     /// Measured mass of that solid in kg.
     pub mass: f64,
+    /// Control points across the editable nets.
+    pub control_points: u32,
+    /// Measured volume in mm³.
+    pub volume: f64,
+    /// End of the density phase in the history, absent on a cage edit.
+    pub density_iteration: Option<u32>,
+    /// Volume-weighted 99.9th percentile of element stresses in MPa.
+    pub stress_999: f64,
+    /// Total clamped surface area in mm².
+    pub fixture_area: f64,
+    /// Area-weighted 98th percentile of positive normal traction in MPa.
+    pub fixture_pull: f64,
+    /// Maximum displacement at a load application node in mm.
+    pub load_displacement: f64,
     /// The accepted iteration.
     pub best: OptimizationProgress,
     /// All iterations, in order.
     pub history: Vec<OptimizationProgress>,
     /// Intervals along each of the three grid directions.
     pub dimensions: [u32; 3],
+}
+
+/// Work that the next incremental request will perform.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum OptimizationStage {
+    /// Distribute material on the adaptive mesh.
+    Layout,
+    /// Sharpen and refine the density field.
+    Sharpen,
+    /// Fit a smooth subdivision surface to the layout.
+    Fit,
+    /// Intersect the cage with stock and prescribed regions.
+    Trim,
+    /// Adjust the material budget against response limits.
+    Size,
+    /// Measure the response on the finished solid.
+    Verify,
+    /// Publish the final Body and analysis.
+    Build,
+}
+
+/// A transient control net. Edges address the positions in the same reply.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OptimizationNet {
+    /// Points in model coordinates, in control order.
+    pub points: Vec<[f64; 3]>,
+    /// Endpoints of every control edge.
+    pub edges: Vec<[u32; 2]>,
+}
+
+/// Side of the design space that a section through the elements is normal to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ElementSide {
+    /// Gives the largest section.
+    Shortest,
+    /// The side between the other two.
+    Middle,
+    /// Gives the smallest section.
+    Longest,
+}
+
+/// Where to cut the mesh of a running optimization for display.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct ElementSection {
+    /// The normal of the plane.
+    pub side: ElementSide,
+    /// Share of that side in front of the plane, from zero to one.
+    pub position: f64,
+}
+
+/// The finite elements of one size in a running optimization.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ElementSizeView {
+    /// Longest side of an undivided element in mm.
+    pub size: f64,
+    /// Elements of this size in the whole mesh.
+    pub count: u32,
+    /// One tile for each element that the section meets and that is at least half full.
+    pub solid: crate::interference::RegionMeshView,
+    /// One tile for each emptier element that the section meets.
+    pub void: crate::interference::RegionMeshView,
 }
 
 /// Role of a study marker. Styling belongs to the viewer.
@@ -410,6 +521,11 @@ pub struct OptimizationLine {
 pub struct OptimizationGuidesView {
     /// Spacing before fitting whole intervals.
     pub pitch: f64,
+    /// Suggested filter length for this stock and grid in mm.
+    pub suggested_radius: f64,
+    /// Smallest feature in mm that the computing time resolves in a free volume. A smaller
+    /// request is raised to it.
+    pub least_feature: Option<f64>,
     /// Number of cells in each direction.
     pub dimensions: [u32; 3],
     /// Axis markers and load symbols.

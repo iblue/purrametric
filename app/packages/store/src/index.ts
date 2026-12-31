@@ -161,6 +161,7 @@ export { type DraftHistory, type DraftStep } from './draft-history';
 export {
   type DraftPick,
   type DraftPicks,
+  type CageStep,
   type FeatureDraft,
   isDecided,
   solvedDraft,

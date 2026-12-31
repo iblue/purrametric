@@ -230,9 +230,22 @@ pub(crate) fn mesh_curvatures(face: FaceRef<'_>, mesh: &FaceMesh) -> Vec<[f64; 2
         .collect()
 }
 
-/// The value at the share `share` of the total weight of `values`, each with its weight, sorted by value; none for no
-/// weight.
-fn percentile(values: &mut [(f64, f64)], share: f64) -> Option<f64> {
+/// Sorts samples by value and returns the first value reaching a fraction of the total weight.
+///
+/// # Preconditions
+/// Each entry is a finite value with a positive finite weight. The share is in the closed unit interval.
+///
+/// # Errors
+/// Returns none for an empty sample.
+///
+/// # Cost
+/// O(n log n) time and O(n) auxiliary space for the stable sort.
+///
+/// # Examples
+/// ```
+/// assert_eq!(pm_analysis::weighted_percentile(&mut [(5.0, 3.0), (1.0, 1.0)], 0.5), Some(5.0));
+/// ```
+pub fn weighted_percentile(values: &mut [(f64, f64)], share: f64) -> Option<f64> {
     values.sort_by_key(|(v, _)| total_order_key(*v));
     let total: f64 = values.iter().map(|(_, w)| w).sum();
     let goal = total * share;
@@ -333,8 +346,12 @@ impl CurvatureRanges {
             }
         }
         let [low, high] = CURVATURE_PERCENTILES;
-        let [gaussian, mean, max, min, radius] =
-            curved.map(|mut values| Some([percentile(&mut values, low)?, percentile(&mut values, high)?]));
+        let [gaussian, mean, max, min, radius] = curved.map(|mut values| {
+            Some([
+                weighted_percentile(&mut values, low)?,
+                weighted_percentile(&mut values, high)?,
+            ])
+        });
         let symmetric = |ends: Option<[f64; 2]>, without: f64| {
             let reach = ends.map_or(without, |[lo, hi]| {
                 larger_exact(

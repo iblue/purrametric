@@ -12,17 +12,16 @@
 //! pm_build_len() -> len         its length
 //! ```
 //!
-//! and imports `env.pm_panic(ptr, len)`, which receives the message of a panic before the module traps. The module is
+//! and imports `env.pm_now()` (monotonic milliseconds for optimization) and `env.pm_panic(ptr, len)`,
+//! which receives the message of a panic before the module traps. The module is
 //! built with `panic = "abort"` (profile `web`): WebAssembly has no unwinding, so a bug that the native kernel catches
 //! at the boundary of a feature ends the instance here; the host notices the trap, starts a new instance and restores
 //! the part from its last saved state.
 //!
-//! The session gets no trace: the protocol has no request that delivers recordings, so nothing would read them, and
-//! without a trace the kernel reads no clock. WebAssembly without a host has none; the ABI gets an import for one
-//! together with a request for traces.
+//! The session gets no trace. The host clock supplies the time budget for topology optimization.
 //!
-//! [`Kernel`] is the target independent part (the buffers and the session) and is tested natively; only the exports
-//! and the import live in [`exports`], compiled for `wasm32`.
+//! [`Kernel`] contains the buffers and the session and is tested natively.
+//! The WebAssembly exports live in [`exports`].
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 

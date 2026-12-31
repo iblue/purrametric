@@ -10,13 +10,58 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::FaceAlgorithmsEdgeRef;
 use pm_geometry::{Circle, Curve, Frame, Plane, Sphere, Surface};
 use pm_naming::Name;
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, compare_with_tolerance, larger_exact};
+use pm_numerics::{
+    Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, compare_with_tolerance, larger_exact, smaller_exact,
+};
 use pm_operations::prelude::*;
 use pm_operations::{BoolOp, ProfileLoop, ProfileSegment, SweepPath};
 use pm_subd::Cage;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, World};
 
 use crate::{Failure, Region, Study};
+
+/// Depth of the plate behind a loaded Face, in mm at unit reference scale.
+/// It is 2.5 percent of the longest side of the stock, about a third of the
+/// default feature size, so a control net can follow both of its sides.
+const PLATE_DEPTH: f64 = 5.0;
+/// The plate takes at most an eighth of the shortest side. Plates on both
+/// sides of a thin stock leave three quarters of it to the design.
+const PLATE_SHARE: f64 = 1.0 / 8.0;
+
+impl Study {
+    /// Plates of a free volume that spread each load over its entire Face,
+    /// one region per loaded Face without a depth of its own in the kept
+    /// regions. A net cannot hold a skin of a single cell. A Face without a
+    /// regular offset gets no plate, and its contacts constrain the net alone.
+    ///
+    /// # Cost
+    /// One offset and one intersection with the source per loaded Face.
+    pub(crate) fn plates(&self, world: &World, grid: &Grid) -> Vec<Region> {
+        if !grid.free_volume() {
+            return Vec::new();
+        }
+        let given = |id: &FaceId| {
+            self.retain
+                .iter()
+                .any(|r| matches!(r, Region::Faces(faces, _) if faces.contains(id)))
+        };
+        let depth = smaller_exact(
+            PLATE_DEPTH * grid.reference_scale(),
+            PLATE_SHARE * grid.shortest_side(),
+            "depth of a load plate in a thin stock",
+        );
+        let loaded: BTreeSet<_> = self.loads.iter().flat_map(|(faces, _)| faces).copied().collect();
+        loaded
+            .into_iter()
+            .filter(|id| !given(id))
+            .map(|id| Region::Faces(vec![id], depth))
+            .filter(|plate| {
+                let region = std::slice::from_ref(plate);
+                Masks::tools(&mut world.clone(), grid, self.source, region, self.exclude.is_empty()).is_ok()
+            })
+            .collect()
+    }
+}
 
 /// A set of solid material tools, already restricted to the design space.
 /// Both lists refer to the private World. Copies of it are cheap until a cut is made.
@@ -29,10 +74,11 @@ pub(crate) struct Masks {
 
 impl Masks {
     /// Converts the union on each side to solid tools. Identical masks, including
-    /// repeated offsets on one Face, are represented once.
+    /// repeated offsets on one Face, are represented once. The plates behind the
+    /// loads yield to an excluded region, which is cut last.
     pub(crate) fn new(world: &World, study: &Study, grid: &Grid) -> Result<Self, Failure> {
         let mut world = world.clone();
-        let keep = Self::tools(&mut world, grid, study.source, &study.retain, study.exclude.is_empty())?;
+        let mut keep = Self::tools(&mut world, grid, study.source, &study.retain, study.exclude.is_empty())?;
         let cut = Self::tools(&mut world, grid, study.source, &study.exclude, false)?;
         let expanded = !keep.is_empty() && (grid.extrude || grid.motions().len() > 1);
         for &a in &keep {
@@ -57,6 +103,14 @@ impl Masks {
                 }
             }
         }
+        let plates = study.plates(&world, grid);
+        keep.extend(Self::tools(
+            &mut world,
+            grid,
+            study.source,
+            &plates,
+            study.exclude.is_empty(),
+        )?);
         Ok(Self { world, keep, cut })
     }
 

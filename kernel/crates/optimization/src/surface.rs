@@ -18,6 +18,8 @@ use crate::grid::{Grid, SIDES};
 
 mod chart;
 mod contour;
+pub(crate) mod distance;
+mod net_fit;
 pub(crate) use contour::ContactFit;
 mod fairing;
 mod fit;
@@ -162,9 +164,24 @@ impl Solid {
             thickness,
         })
     }
+
+    /// Whether the Body bounds one region of space: no two parts of its
+    /// boundary meet where they are not joined, and none are so close that
+    /// this is undecided.
+    ///
+    /// # Cost
+    /// One index of the Faces and an intersection per pair of Faces whose
+    /// boxes meet.
+    pub(crate) fn separate(&self) -> bool {
+        use pm_face_algorithms::FaceAlgorithmsBodyRef;
+        let body = self.prepared.body(self.body);
+        let faces: Vec<_> = body.faces().map(|f| f.id()).collect();
+        body.self_contacts_of(&faces).is_empty()
+    }
 }
 
 /// The limit net and the source interfaces covered by each of its protected faces.
+#[derive(Clone, Debug)]
 pub(crate) struct Boundary {
     pub(crate) cage: Cage,
     pub(crate) sources: BTreeMap<u32, FaceId>,
@@ -192,7 +209,7 @@ impl Boundary {
 
     /// A native cage from the editor has no displacement to reduce. Its
     /// control positions and connectivity are part of the feature definition.
-    fn edited(cage: &Cage) -> Self {
+    pub(crate) fn edited(cage: &Cage) -> Self {
         Self {
             cage: cage.clone(),
             sources: BTreeMap::new(),
@@ -240,6 +257,18 @@ impl Boundary {
         depth
     }
 
+    /// A single outward sheet bounds the solid, with any number of closed
+    /// inward sheets around its cavities.
+    fn encloses(complex: &Complex) -> bool {
+        let sheets = complex.components();
+        sheets.iter().all(|c| c.closed)
+            && sheets
+                .iter()
+                .filter(|c| !complex.faces()[c.faces.start].reversed)
+                .count()
+                == 1
+    }
+
     /// Finds a step that leaves every limit patch regular and oriented.
     /// A Cartesian volume retracts only the patch and its support. A
     /// constrained section takes the same step across every linked row.
@@ -248,17 +277,7 @@ impl Boundary {
         let mut attempts = Vec::new();
         loop {
             match layout.surface(&self.cage.positions()) {
-                Ok(complex)
-                    if complex.components().iter().all(|c| c.closed)
-                        && complex
-                            .components()
-                            .iter()
-                            .filter(|c| !complex.faces()[c.faces.start].reversed)
-                            .count()
-                            == 1 =>
-                {
-                    return Ok(complex);
-                }
+                Ok(complex) if Self::encloses(&complex) => return Ok(complex),
                 Err(SubdError::Fold { faces } | SubdError::Degenerate { faces }) => {
                     // A conversion can report just the first fold. Independent
                     // patches have separate budgets, even on a single sheet.

@@ -15,6 +15,34 @@ body: NameId,
  */
 mass: number, 
 /**
+ * Control points across the editable nets.
+ */
+controlPoints: number, 
+/**
+ * Measured volume in mm³.
+ */
+volume: number, 
+/**
+ * End of the density phase in the history, absent on a cage edit.
+ */
+densityIteration: number | null, 
+/**
+ * Volume-weighted 99.9th percentile of element stresses in MPa.
+ */
+stress999: number, 
+/**
+ * Total clamped surface area in mm².
+ */
+fixtureArea: number, 
+/**
+ * Area-weighted 98th percentile of positive normal traction in MPa.
+ */
+fixturePull: number, 
+/**
+ * Maximum displacement at a load application node in mm.
+ */
+loadDisplacement: number, 
+/**
  * The accepted iteration.
  */
 best: OptimizationProgress, 

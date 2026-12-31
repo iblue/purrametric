@@ -30,6 +30,19 @@ async function pickEnd(page: Page, sign: -1 | 1): Promise<void> {
   await page.mouse.click(at.x, at.y);
 }
 
+// The shortest explicit budget keeps the two full solves within the browser test timeout.
+async function setBudget(page: Page) {
+  const time = page.getByRole('slider', { name: 'Computing time' });
+  await expect(time).toHaveAttribute('aria-valuetext', '2 min');
+  await time.press('Home');
+  await time.press('ArrowRight');
+  await expect(time).toHaveAttribute('aria-valuetext', '15 s');
+  const loss = page.getByRole('slider', { name: 'Smoothing stiffness loss' });
+  await loss.press('ArrowLeft');
+  await expect(loss).toHaveAttribute('aria-valuetext', '2.5 %');
+  await expect(page.getByText('Minimum feature size', { exact: true })).toBeVisible();
+}
+
 test('a topology study builds a second solid, plots both results and retains its inputs', async ({
   page,
   kernel,
@@ -42,13 +55,14 @@ test('a topology study builds a second solid, plots both results and retains its
   const iso = await page.evaluate(() => window.purrametricViewer?.camera());
   if (!iso) throw new Error('an isometric view of the box');
   await choose(page, 'optimizeTopology');
+  await setBudget(page);
   await expect(page.getByText('Maximize stiffness')).toBeVisible();
   const run = page.getByRole('button', { name: 'Run optimization' });
   const accept = page.locator('.pm-ok');
   await expect(run).toBeDisabled();
   await expect(accept).toBeDisabled();
-  await page.getByRole('slider', { name: 'Grid resolution' }).press('ArrowLeft');
-  await expect(page.locator('.opt-resolution output')).toHaveText('Medium');
+  await expect(page.getByRole('slider', { name: 'Grid resolution' })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Resolution' })).toHaveCount(0);
   await viewShown(page);
   await page.screenshot({ path: info.outputPath('setup.png') });
   await page.getByRole('button', { name: /Fixtures/ }).click();
@@ -66,7 +80,8 @@ test('a topology study builds a second solid, plots both results and retains its
   await run.click();
   const progress = page.locator('.opt-progress');
   await expect(progress).toContainText('Est. remaining');
-  await expect(progress.locator('strong')).toHaveText(/^Iteration \d+$/);
+  await expect(progress.locator('strong')).toHaveText('Finding load paths');
+  await expect(progress).toContainText(/Iteration \d+/);
   await expect(progress).toContainText('Change in compliance');
   await expect(progress.locator('.opt-scale').last()).toContainText('100%');
   await expect
@@ -89,6 +104,15 @@ test('a topology study builds a second solid, plots both results and retains its
   await expect(page.locator('.pm-error')).toHaveCount(0);
   await expect(result).toBeVisible();
   await expect(accept).toBeEnabled();
+  const showCage = page.getByRole('checkbox', { name: 'Show control cage' });
+  await showCage.check();
+  await expect(page.locator('.opt-review')).toContainText('Final cage');
+  const step = page.getByRole('slider', { name: 'Cage fitting step' });
+  await step.press('Home');
+  await expect(page.locator('.opt-review')).toContainText('Trial cage');
+  await viewShown(page);
+  await page.screenshot({ path: info.outputPath('trial.png') });
+  await showCage.uncheck();
   const legend = page.locator('.opt-legend');
   await expect(legend).toContainText('von Mises');
   await viewShown(page);
@@ -108,6 +132,11 @@ test('a topology study builds a second solid, plots both results and retains its
   expect(report.mass / report.best.originalMass).toBeLessThanOrEqual(0.6);
   expect(report.best.stress).toBeGreaterThan(0);
   expect(report.best.displacement).toBeGreaterThan(0);
+  expect(report.controlPoints).toBeGreaterThan(0);
+  expect(report.volume).toBeGreaterThan(0);
+  expect(report.stress999).toBeLessThanOrEqual(report.best.stress);
+  expect(report.fixtureArea).toBeGreaterThan(0);
+  expect(report.loadDisplacement).toBeGreaterThan(0);
   expect(report.history.length).toBeGreaterThan(1);
   await legend.getByRole('button', { name: 'Displacement' }).click();
   await expect(legend).toBeHidden();
@@ -173,10 +202,7 @@ test('rotational guides show the six sectors of a wheel under a moment', async (
   await expect.poll(async () => (await snapshot(page)).faces).toBe(RING_FACES);
   await wheelView(page);
   await choose(page, 'optimizeTopology');
-  await page.getByRole('combobox', { name: 'Resolution' }).selectOption('manual');
-  const volume = page.getByRole('textbox', { name: 'Voxel volume' });
-  await volume.fill('1');
-  await volume.press('Enter');
+  await setBudget(page);
   await page.getByRole('button', { name: /Shape constraints/ }).click();
   await page.getByRole('button', { name: 'Rotational symmetry', exact: true }).click();
   await expect
@@ -229,7 +255,9 @@ test('rotational guides show the six sectors of a wheel under a moment', async (
   expect(solved?.status).toMatchObject({ type: 'ok' });
   expect(solved?.spec).toMatchObject({
     study: {
-      resolution: { type: 'manual', volume: 1 },
+      timeSeconds: 15,
+      stiffnessLoss: 2.5,
+      resolution: { type: 'adaptive' },
       shapes: [{ type: 'rotation', count: REPEATS }, { type: 'extrude' }],
       loads: [{ loading: { type: 'circle', edge: expect.any(Number) } }],
     },
@@ -246,6 +274,7 @@ test('the test server can capture an unaccepted optimization from its bug dialog
   await openFile(page, { name: 'box.purr', mimeType: 'application/json', buffer: await readFile(BOX) });
   await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);
   await choose(page, 'optimizeTopology');
+  await setBudget(page);
   await page.getByRole('button', { name: 'Report a bug' }).click();
   const note = 'The selection in my study';
   await page.locator('.bug-note').fill(note);
@@ -268,6 +297,7 @@ test('an unfinished setup stays editable after reload, and a failed study can be
   await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);
   await viewShown(page);
   await choose(page, 'optimizeTopology');
+  await setBudget(page);
   const save = page.getByRole('button', { name: 'Save setup', exact: true });
   const run = page.getByRole('button', { name: 'Run optimization' });
   await expect(run).toBeDisabled();

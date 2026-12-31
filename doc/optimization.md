@@ -14,14 +14,14 @@ An incomplete or failed setup can be stored in the tree. Editing upstream geomet
 
 ## Resolution and shape
 
-The automatic control selects a nominal number of intervals along the longest dimension. Manual volume gives a physical sampling pitch through the cube root. End intervals fit the source. The reported voxel dimensions describe the sampling lattice. The reported analysis dimensions describe the elements used for verification. A fine lattice can use several samples per displacement interval. The search can use fewer displacement unknowns again. Grading and fitted planes keep resolution at selected features. The kernel rejects an unrepresentable size or a region that cannot be sampled.
+The adaptive resolution derives the lattice from the computing time, as described under [Finite element mesh](#finite-element-mesh). The automatic levels select a nominal number of intervals along the longest dimension. Manual volume gives a physical sampling pitch through the cube root. End intervals fit the source. The reported voxel dimensions describe the sampling lattice. The reported analysis dimensions describe the elements used for verification. A fine lattice can use several samples per displacement interval. The search can use fewer displacement unknowns again. Grading and fitted planes keep resolution at selected features. The kernel rejects an unrepresentable size or a region that cannot be sampled.
 
 If a selected Face has no boundary samples, the Cartesian grid bisects intervals that meet its bounding box. Automatic resolution refines all three directions. Manual resolution first refines the directions in which the Face spans at most one local interval. If none of these intervals can split, it tries all directions. Each split also applies at its mirror image. Coordinates are shared across the full section to keep neighboring elements conforming. Graded intervals and subsequent bisections use the same integer width scale, so elements share a stiffness matrix only when their three widths agree. A polar grid cannot use these Cartesian cuts.
 
 | Constraint | Rule |
 |---|---|
 | Mirror | Reflected groups share a material variable. The fitted grid includes the reflection plane. |
-| Rotation | Periodic angular samples share variables across the requested number of sectors. A repetition count constrains the design without prescribing the topology of one sector. |
+| Rotation | Periodic angular samples share variables across the requested number of sectors. A repetition count constrains the design without prescribing the topology of one sector. All places for a new opening in a closed ring are alike, so it starts in the middle of the sector. A ring beside an opening is cut next to that opening. |
 | Extrusion | One variable spans the section along the selected direction. Intersecting the resulting sweep with the original solid restores transverse cuts. |
 | Printing | Project densities onto supported layers. Check the maximum downward inclination from vertical on the manufactured surface. Only the flat bed is exempt. The default angle is 45 degrees. If the surface check fails, a stricter discrete support relation can be tried. |
 
@@ -42,48 +42,72 @@ A breadth-first traversal from all prescribed samples supplies distances within 
 
 On a uniform print grid, a height change larger than the full cubic support separates adjacent observations. Smoothing stops across that step. The regular graph blends a shoulder. A rise exceeding three full supports has space for two turns and a wall between them. The fit inserts two extra control rows on each side, spaced by one verification sample interval. Those rows cross the entire sheet. Away from the jump their heights follow the local slope in each direction with a convex weight towards the adjacent sample. The control grid stays ordered across consecutive changes, including ribs one cell wide. The finished Body is checked for bed contact, overhang, mass and equilibrium.
 
-## Continuation and connectivity
+## Adaptive density optimization
 
-Cubic splines describe the continuous material field. The finite element model uses trilinear solid elements. A graded element scales stiffness with the cube of its material fraction plus a residual stiffness near void. The gradient of each design move comes from the solved strain energy and the integrated spline basis. Density projections return the corresponding derivative to all contributors. The following decisions use the current displacement space and the current mass allowance.
+The first equilibrium gives a reference for the plots. All loads enter one right-hand side. Every subsequent density step solves the elastic system for the material distribution at that step. The search uses the prescribed material volume from the start. A mass on the plot during this phase is the integral of a projected density. Manufacturing and verification use the volume of the finished Body.
 
-| Observation | Next action |
+### Finite element mesh
+
+The mesh is an octree over the address lattice, a grid that only names positions. Eight root cubes span the longest side and the search starts at a quarter of a root. Each occupied leaf is a trilinear brick with internal bending modes eliminated by static condensation. Hanging nodes interpolate from the adjacent coarse brick and adjacent leaves differ by at most a factor of two. The tree resolves fixtures, prescribed regions and the boundary of the stock from the start. An elastic solve uses flexible conjugate gradients with a multigrid preconditioner whose finest product acts on element data.
+
+The computing time decides how fine the lattice is, because the border between solid and air needs most of the leaves. The lattice is bisected as long as a border of the area of a cube of the same volume, two leaves thick, fits the forecast of leaves for the sharp phase. On a bracket of 181 × 181 × 62 mm this gives the following sizes.
+
+| Computing time | Intervals on the longest side | Finest element | Elements in the sharp phase | Memory |
+|---|---|---|---|---|
+| 1 to 3 min | 128 | 1.4 mm | 45 000 to 100 000 | 1 to 2 GB |
+| 10 min | 256 | 0.7 mm | up to 590 000 | 5 GB |
+| 30 min | 512 | 0.35 mm | up to 2.2 million | 24 GB |
+
+| Decision | Rule |
 |---|---|
-| Initial full design | Take a small first reduction if less mass is required. |
-| New mass level | Hold the allowance to obtain comparable equilibria. Require two successive small changes while the mesh is growing. |
-| Large change in compliance or integrated material transfer | Continue redistributing material at constant allowance. |
-| Both changes small | Reduce the remaining mass in proportion to the observed settling speed. A step takes at most five percent of the present allowance. Stop reducing at the requested bound. |
-| Disconnected material | Release displacement nodes in the cells along the separation and the first layer of the gap. Couple a free component to a route through the gap. A detached prescribed region requires a solid bridge. Rebalance the field and check connectivity before solving. |
-| A free group has crossed into void and the remaining cuts fit within one sweep | At the next accepted mass decrease, halve the spline spans once by exact knot insertion. Use this window for separate cuts. |
-| Final allowance | Insert knots if still on the coarse lattice. Start the projection sequence at the current material distribution. |
-| Separate cuts, or a print that has needed a bridge | Compare pairs of solves at the same exponent. Once changes in work and material are both small and the newer solve released no new displacement nodes, double the exponent up to sixteen. Start a fresh comparison at each level. |
-| Other coupled updates | Spend four moves at each intermediate projection. |
-| Full projection | Require four consecutive small changes at the tighter final tolerances. |
-| Stable sharp field | Evaluate connected solid candidates with the void elements removed. Backtrack the exchange size when compliance stops improving. |
-| Search budget exhausted without settling | Report a convergence failure. The setup remains editable. |
+| Which leaves split | Those at the border between solid and air, that is an intermediate density or a jump to a neighbour, and those inside solid with a steep energy gradient. |
+| Which leaves merge | Uniform air down to one level below the initial mesh, and solid with little change in energy. |
+| Deepest level of the layout | One level beyond the initial mesh, or two if half of the layout's time suffices. The density is still blurred there, so finer leaves would fill whole regions. |
+| Deepest level of the sharp phase | The finest level at which the whole border fits the forecast. A border resolved evenly has no steps between fine and coarse patches. |
+| When a level is given up | Only if the minimum number of steps no longer fits. One slow solve does not discard the refinement. |
 
-The solver separates removal from redistribution when the initially free volume exceeds the combined volume of fixed, excluded and out-of-stock cells on the sampling lattice and there are no build-support inequalities. By partition of unity this compares the integrated spline weights inside and outside the free design. The comparison uses physical volume on graded and polar grids. The rule is a heuristic. When missing or fixed support dominates, independent cuts can starve narrow webs at stock boundaries. Such grids and ties keep growth available during each cut. Measuring the two volumes adds one linear scan at initialization and a flag per study.
+A free volume has one design variable per leaf. A section, a sector or a print keeps one per lattice cell, because its constraints relate single cells. Its mesh therefore follows other rules.
 
-A separate reduction and an exchange solve different constrained problems. The reduction can only decrease each control. It leaves the direction history of exchanges intact. The next equilibrium measures the new load path before any control grows. On the fixed allowance, a direction reversal halves the local move radius. Growth in response to a required cut therefore does not count as a reversal of that cut. The bounds apply to the spline update. A subsequent balance and connectivity projection can still move material to a prescribed region or a bridge. In a supported build the layer inequalities can require growth in another layer during a cut, so growth and removal share one damped update.
+| Constrained study | Rule |
+|---|---|
+| Prescribed cells | Stay leaves of their own. Supports hang on them, and a leaf that averages them with free cells hides the layout there. |
+| Border | Splits leaf by leaf in the order of importance within the forecast, because no variable lives on a leaf. |
+| Steps | At least 120, even beyond the computing time. A load path moves by about one cell per step, and a design cut short on a busy machine ends as a weaker layout. |
 
-The early refinement test compares the remaining reduction with five drops of the current absolute size. Five is the number of maximum undamped moves across the control range. At the fastest reduction this window spans a quarter of the current mass. It narrows when redistribution is slow. An opening is measured on the connected field of an initially available group. Excluded sites cannot trigger refinement. Bisection preserves the current field and clears the direction history because the supports of the new controls differ. The solver keeps the original sampling grid.
+### Density steps
 
-At equal allowance the relative transfer is the sum of absolute density changes weighted by group mass, divided by twice the current mass. Each transfer has a source and a destination. The change in work is relative to the preceding equilibrium. For continuation both magnitudes have to be within the fourth root of the equilibrium residual tolerance, about 3.16%. At full sharpness the limits are 0.1% for work and 0.5% for transfer. Each comparison uses the latest pair of solves at the same exponent. The final equilibrium on the reconstructed Body remains a separate check.
+| Quantity | Mapping |
+|---|---|
+| Length | The longest side of the stock box represents 200 mm. The Helmholtz radius is 16 mm at that scale unless the study gives a feature size. |
+| Smallest feature | In a free volume at least five elements of the finest mesh and at most 15 percent of the longest side. A smaller request is raised, and the panel says to what. |
+| Attachments | Transfer the loads and fixtures to their sampled Faces. A plate behind each loaded Face spreads the load. A flat fixture on the outer wall is optional, so the design chooses where it attaches. A recess or a bore stays whole. |
+| Symmetry | Tie density variables across the orbit. Analyze the complete geometry with the actual loads. |
+| Time | The density steps of a study that gets a smooth net take three quarters of the budget. The fit of the net gets the rest and can run beyond it. |
 
-The intermediate contour is the midpoint of the two density phases. Only a shared element side counts as a connection. A gap search minimizes the volume needed to reach the contour, then the number of cells, then the cell index. A component and its path receive a common volume-weighted value. The next equilibrium can increase or decrease both together. This operation preserves the unsharpened volume and the subsequent scalar balance restores the mass of the sharpened field. When a prescribed region is disconnected, only the missing route is tied to the prescribed density for that equilibrium. The solver searches for bridges again on the next step. The binary design must be a single connected solid.
+A scalar Helmholtz solve smooths the variables. In a free volume the filter continues into air beyond an open wall of the stock, so a solid has half its density there. A filter that ends at the wall would mirror the member and admit skins of half the feature size along the walls, which no net can follow. A normalized hyperbolic tangent maps the filtered density to a material fraction at the threshold that preserves the volume. The stiffness multiplier is 10⁻⁶ + (1 − 10⁻⁶)ρᵖ. An optimality criteria update limits each move and solves for a common volume multiplier.
 
-A bridge imposes equality for the rest of the current equilibrium. A build constraint imposes an inequality. For example, an upper layer denser than its base shares an average with the base during projection. If a bridge then fixes the base at full density, the upper layer can return to its own density. When a gap appears, the solver adds the bridge equalities, samples the current spline again and checks the support inequalities from scratch. Only constraints still active share a sensitivity. A print that has required a bridge uses measured settling to time subsequent sharpening because the set of supported cells can change at fixed mass.
+| State | Operation |
+|---|---|
+| Coarse layout | Increase the exponent to three. Leave the phase after six small work changes at cubic stiffness or after two fifths of the density budget. |
+| Sharpening | Raise the projection slope from one to sixteen, shorten the moves and tighten the equilibrium residual. |
+| Mesh adaptation | Every ten coarse or seven sharp steps. Balance the tree and transfer density by volume. |
+| End of layout | Filter the updated variables once more at full sharpness. Use the resulting nodal values and threshold for the volume surface. |
 
-Each new gap joins previously distinct sets across the contour. For N samples there are at most N − 1 such merges. The solver allocates a disjoint set table on the first gap, using nine bytes per sample on a 64-bit target. Each new projection evaluates the spline again, applies the accumulated equalities in a near-linear scan and repeats support and volume balance. The table is released after the equilibrium.
+With N lattice cells, L leaves and K nonzero nodal couplings, the field arrays occupy O(N) space and the hierarchy O(L + K) plus the small dense root. An elapsed-time budget can yield a different number of iterations on different runs, and with it a slightly different design. A checkpoint stores the chosen net, history and solved motion so reopening a part does not depend on repeating that search.
 
-Local equilibrium corrections act at independent fine nodes. Fixed nodes and nodes already represented by a coarse vertex remain in the base solve. The combined operator includes both directions of the coupling between the coarse shape functions and the independent nodal motions. New local degrees of freedom start at zero correction, which preserves the last displacement as the starting estimate. Residual refinement can also subdivide intervals in the background grid.
+### Watching a run
 
-For a grid of N cells, a component flood takes linear time and memory. When components separate, a priority queue visits at most N sites per component in O(N log N) time with linear reusable storage. Fields and the element operator use storage proportional to the active grid and the number of distinct element templates. The elapsed time estimate changes with redistribution speed, refinement, the linear solve and the cost of constructing the Body.
+The panel lists how many elements there are of each size. A section through the design space, normal to the shortest, middle or longest side, shows them as tiles in the colours of that list. Elements with material are opaque and empty ones faint. A changed section applies from the next iteration on.
 
-In a swept section, each independent control moves material across the whole depth. During the scalar multiplier solve the previous trust radius scales each control's volume derivative. This makes an exchange at fixed allowance conserve the linearized volume after local damping. The next move uses the radius updated for the current direction. Volumetric controls use the new radius immediately to damp local reversals. In both cases the projected volume is rebalanced before equilibrium.
+### Constrained material groups
+
+An extrusion ties its entire column together. On a polar grid all copies share a density. Print projection pools unsupported densities along the active support directions. The derivative follows the same pooled variables.
+
+The midpoint of the two density phases separates solid from air. Only a shared element side counts as a connection. When a constrained field separates at the final cut, a gap search minimizes the material needed to reconnect the components. Ties use path length and then cell index. A component and its path receive a common volume-weighted density. Reapply the support constraints and the volume projection after each merge. With N samples at most N − 1 merges are possible. A component flood costs O(N) and a priority search costs O(N log N) with linear storage.
 
 ## Searching for an allowable mass
 
-With a response limit and a binding mass cap, the solver first establishes load paths at that cap. Without a binding cap it reduces the allowance towards the mass of the mandatory regions. A mechanical bound stops the reduction. Once the projection reaches full sharpness, an excessive response calls for a search over mass even if the material is still moving. Each trial fits a sharp design and analyses the resulting Body. Its mass comes from the resulting volume. Its displacement and stress come from integrating the actual Body, including the stock and material tools.
+With a response limit and a binding mass cap, the solver first establishes load paths at that cap. Without a binding cap it starts midway between the mandatory and available masses. It orders the groups by the resulting field and brackets the lightest admissible finished solid.
 
 | Trial outcome | Next action |
 |---|---|
@@ -99,7 +123,7 @@ With a response limit and a binding mass cap, the solver first establishes load 
 
 For a stress or displacement bound, the verification mesh bisects every interval if all eight children per element fit in the direct analysis budget and the polar stiffness template budget. The splitting preserves the design grid, frame, supports and load resultants. It applies to each trial solid and to subsequent cage edits. Larger grids retain their existing verification spacing. The extra integration can cost up to eight times as many cells per trial before accounting for boundary samples and solver iterations. The verification mesh and the design mesh both enter the saved equilibrium identity.
 
-The bracket follows the same ordering of the spline field. A change in the topology of an opening can change stress discontinuously. The subsequent local search uses the energy distribution of the current incumbent. Rejected trials cannot replace it. The selected Body undergoes a final verification before its equilibrium is saved.
+The bracket follows the same ordering of the projected density field. A change in the topology of an opening can change stress discontinuously. The subsequent local search uses the energy distribution of the current incumbent. Rejected trials cannot replace it. The selected Body undergoes a final verification before its equilibrium is saved.
 
 ## Result and verification
 
@@ -107,7 +131,49 @@ The feature stores editable subdivision control geometry. The search grid descri
 
 ### Free volumes
 
-An optimized Cartesian volume with loads, fixtures, optional mirror constraints and any required or excluded regions has one closed control cage. Its Edges are smooth even where a web branches, turns inside a hole or crosses a mirror plane. The cage has no corner tags. Intersection with the original stock and its symmetry images supplies the stock rims. After clipping, the solver unites required material with the fitted volume and subtracts excluded material. These operations preserve exact tool Faces such as a bore wall or the outside of its required sleeve. Free portions of the web meet on the same limit surface throughout the Body.
+The result of a free volume is a smooth subdivision net. The fit aims at an even curvature without any imprint of the elements, not at the fewest control points. All lengths of this stage are proportional to the feature size, up to the default one.
+
+**Distance field.** The solver samples the filtered field on a padded grid with 64 or 96 intervals along the reference length and restores signed distances. Floating fragments go and enclosed pockets and narrow gaps close. Material continues through every support and load, on the outer walls as well as behind a recess or a bore, so that the final trim cuts exact Faces. The layout is then rounded by diffusion at three radii: three quarters, three eighths and three sixteenths of the feature size. A slender member rounds only in proportion to its thickness and keeps its core. After each lap a shift restores the volume.
+
+| Layout | Treatment |
+|---|---|
+| One piece after the least rounding | Use the continuous contour. |
+| In pieces | Read skins at the walls themselves and thicken all members by up to three samples until the pieces join, then take the volume back from the stout ones. |
+| Still in pieces | Use the connected cells of the sharp design. |
+
+**Starting net.** The occupied boxes of a coarse grid with twenty intervals along the longest side give a closed quad net of the same topology. A web thinner than a box counts as filling three quarters of one, so that none is lost.
+
+**Fit.** The net is wrapped onto the contour, fitted, divided once and settled. Each step moves samples of the limit surface along their normals and penalizes uneven spacing within the surface. The penalty falls over the steps. The normal part of the differences has a small constant weight. A larger one would press the staircase of the starting net into the shape, none at all would let a thin web ripple between the samples. Quads that fold in a notch relax towards their neighbours, and the relaxed patch grows by up to three rings while the fold persists.
+
+| Outcome | Next step |
+|---|---|
+| The net deviates by more than an eighth of the feature size or folds | Start again with a fifth more intervals. |
+| No density gives a net at this radius | Take the next smaller radius. |
+| No radius gives such a net | Measure the three closest ones. The measured solid decides. |
+| A net passes the trim, the contacts and all limits | Stop if its compliance is within the allowed loss of the layout. Otherwise compare the next smaller radius. |
+| Several nets passed | Take the smoothest within the allowed loss of the stiffest. |
+| None passed in a free volume | Both sides of a film may have met. Thicken the layout by one sample, at most three times, and start again with the largest radius. After that, fail. There is no fallback to a shape of single cells. |
+| None passed in a print | Use the height field of the design, see below. |
+
+The volume of the net is corrected along its normals on the measured, trimmed Body, at most six times per net.
+
+### Smooth prints
+
+A print on a Cartesian grid first gets the same smooth net, unless a mirror plane lies across the build direction. Its layout is a set of supported cells, and rounding it would bend a wall at the limit angle beyond that angle. Therefore every rounded layout is made to support itself before the fit.
+
+**Support.** The solver passes through the distance field from the top layer to the bed. Each sample gets at least the distance of the sample above it, less the pitch times the sine of an angle. Below a face that leans out by exactly this angle the distance falls by just that amount, so such a face stays, and a flatter one gets material below it. The sine is half of the admissible one, because a net bends some degrees beyond its target where a member widens. The net passes the plane of the bed by two of its intervals, so that its walls stand upright there and the trim cuts a flat base with sharp edges.
+
+**Check.** The overhang is checked on every patch of the finished solid, except for pieces of the net below the bed, which the trim removes. A net that fails gets a successor with more intervals and then a smaller radius.
+
+| Print | Solid |
+|---|---|
+| A net passes the overhang check and all limits | The net. |
+| No net passes, for example because the roof of an opening is round | The height field of the cells, if every column of material is free of gaps. |
+| There is no height field either, or it fails the check | Repeat the density steps with the next stricter support relation and start again with a net. The stepped surface of the cells is never a result. The run then takes longer than requested. |
+
+#### Resolving a constrained trim
+
+A study with a response limit measures many trial solids, and a full or prescribed blank needs no layout. The constrained reconstruction uses the sharp field on the actual design intervals to retain these sites. It also supplies the measured trials for a response bracket. The following rules apply to that construction.
 
 | Design or construction | Fit |
 | --- | --- |
@@ -121,7 +187,7 @@ An optimized Cartesian volume with loads, fixtures, optional mirror constraints 
 | Graded or smaller free volume | Use the original intervals directly. |
 | Integration of a fitted free volume loses a load node or a sampled attachment | Refit once with extra material backing the contact cells and repeat the same integration checks. |
 | A contact remains unsupported on the second fit | Reject the candidate as disconnected. |
-| Full blank, swept section, print or polar grid | Use the corresponding constrained construction below. |
+| Full blank, swept section, polar grid or a print without a smooth net | Use the corresponding constrained construction below. |
 
 Initial pairing is symmetric about each midplane. A group is occupied if it contains any material so a thin strut still contributes. Each control node has eight incident octants. The same occupancy patterns as in the material search detect four-way Edges and isolated diagonal contacts in the material or its complement. A void sample surrounded by six empty neighbours must keep at least one empty interval in that neighbourhood. A straight slot one or two samples wide also stays open when the same separation occurs at its four lateral neighbours. Pairing can suppress smaller interruptions.
 
@@ -186,6 +252,8 @@ For N sample cells and B exposed sides, constructing the net needs O(N + B log B
 ### Constrained profiles and thickness
 
 A section can use a swept cage. A print or polar grid with varying thickness can use a second editable control net intersected with the profile. A general solid uses a surface cage. Sharp boundaries and retained analytical Faces participate in the boundary representation. A local turn at a rim can have disjoint layer samples in neighboring columns. A short free gap can lie within the support of the cubic basis. A transverse row that carries the full interval establishes a solid return around the rim. A row that carries both tips across the same two columns with an empty layer between them identifies two separate walls. A separate pair of sheets can follow each resolved internal split. The fit checks the actual intersections, including mask cuts. The solver can move free sheet endpoints inward by up to half a layer to correct excess mass before removing more cells. A graded grid starts with the mean cell volume and corrects that estimate using the measured mass after all trimming. Protected columns keep their heights. A print can retain its entire base while moving the opposite end within a free top layer.
+
+A wall of the height field on an end plane of the stock may belong to a kept Face on a part of its height only. The stock plane then supplies the whole wall. A height field that runs along the normal of a mirror plane is preferred, since its two sheets are images of each other. A print has its height along the build direction, and the rows of its controls lie symmetrically about a mirror plane that contains this direction.
 
 For a kept cylindrical bore with two complete circular ends and transverse openings, the kernel can build the annular wall between the ends and recut the crossing holes with the source. This preserves the circular wall around the openings. The construction is restricted to studies without competing exclusions. Other Face tools follow the trimmed Face.
 

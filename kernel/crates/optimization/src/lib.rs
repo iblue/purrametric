@@ -4,10 +4,13 @@
 //! the boundary cage and the fields on its surface. Dimensions are mm, N and kg.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+mod clock;
+mod density;
 mod element;
+mod elements;
+pub use elements::{Elements, Section, Side};
 mod grid;
 mod guides;
-mod level_set;
 mod printing;
 pub use guides::{Guides, Mark};
 mod design;
@@ -19,7 +22,7 @@ mod solve;
 mod structure;
 mod surface;
 pub use field::{Fields, Sample};
-pub use solve::{Job, Progress, Report, Solution};
+pub use solve::{Job, Progress, Report, Solution, Stage};
 mod model;
 
 pub use model::*;

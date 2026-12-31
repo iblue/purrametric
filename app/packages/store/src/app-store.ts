@@ -52,6 +52,8 @@ import {
   type ModelViews,
   type NameId,
   type NumberKindView,
+  type ElementSection,
+  type ElementSizeView,
   type OptimizationProgress,
   type OccurrenceSolidView,
   type OccurrenceView,
@@ -109,6 +111,7 @@ import type { Font, FontLibrary } from './fonts';
 import {
   type DraftPick,
   type DraftPicks,
+  type CageStep,
   type FeatureDraft,
   isDecided,
   solvedDraft,
@@ -264,6 +267,8 @@ export interface AppState {
   readonly viewsShape: number;
   /** Bodies hidden for display in this document session. The input to modeling commands stays complete. */
   readonly hiddenBodies: ReadonlySet<NameId>;
+  /** Where a running optimization cuts its elements for display; none shows their number alone. */
+  readonly elementSection: ElementSection | null;
   readonly names: NameTable;
   /** The selected objects. In the model: Bodies, Faces, Edges, Vertices, regions, features; in a sketch: its objects. */
   readonly selection: readonly NameId[];
@@ -701,6 +706,8 @@ export interface AppActions {
   runOptimization(): Promise<void>;
   /** Stops the active step and drops its intermediate results, leaving the page open. */
   stopOptimization(): void;
+  /** Where the next steps of an optimization cut its elements for display; none shows their number alone. */
+  setElementSection(section: ElementSection | null): void;
   /**
    * Sets the expression of the number `number` of the draft to `text`, or removes it with none, and previews the
    * draft as it is previewable. The kernel evaluates it with the preview and the edit.
@@ -1060,6 +1067,7 @@ const INITIAL_STATE: AppState = {
   views: EMPTY_VIEWS,
   viewsShape: 0,
   hiddenBodies: new Set(),
+  elementSection: { side: 'shortest', position: 0.5 },
   names: EMPTY_NAMES,
   selection: [],
   hover: null,
@@ -2056,6 +2064,9 @@ export function createApp(dependencies: AppDependencies): App {
     }
     const incremental = draft.spec.type === 'optimizeTopology' && !finer;
     const history: Revived<OptimizationProgress>[] = [];
+    // Preserve the first fit and a bounded sample of later control nets. A finer redraw keeps the same run.
+    const cageSteps: CageStep[] = [];
+    const MAX_CAGE_STEPS = 16;
     const started = dependencies.now();
     const previous = shownAnswer(draft.preview);
     setDraft({
@@ -2063,33 +2074,51 @@ export function createApp(dependencies: AppDependencies): App {
       preview: {
         status: 'pending',
         previous,
-        ...(incremental && { optimization: { history: [], elapsed: 0, mesh: null } }),
+        ...(incremental && {
+          optimization: { history: [], elapsed: 0, mesh: null, elements: null, stage: null, net: null },
+        }),
       },
     });
     previewedCoarse = dragging && pixel !== null;
     const quality = dragging && pixel !== null ? dragQuality(pixel, judging) : shown;
-    const request = {
-      type: incremental ? 'advanceOptimization' : 'preview',
-      edit: draftEdit(draft),
-      quality,
-    } as const;
-    let outcome = await send(request, { replace: PREVIEW_TAG }, false, finer);
+    const edit = draftEdit(draft);
+    // Every step shows the elements in the section chosen by then.
+    const request = (): Parameters<typeof send>[0] =>
+      incremental
+        ? { type: 'advanceOptimization', edit, quality, section: store.getState().elementSection }
+        : { type: 'preview', edit, quality };
+    let elements: readonly Revived<ElementSizeView>[] | null = null;
+    let outcome = await send(request(), { replace: PREVIEW_TAG }, false, finer);
     while (outcome.kind === 'ok' && outcome.body.type === 'optimizationProgress') {
       const current = currentDraft();
       if (number !== draftNumber || current === null) return;
       const elapsed = dependencies.now() - started;
-      history.push(outcome.body.progress);
+      const { progress, mesh, stage, net } = outcome.body;
+      // The fit has no elements of its own. The number in the last layout stays readable.
+      elements = outcome.body.elements ?? elements;
+      if (net) {
+        const last = cageSteps.at(-1);
+        // Keep the latest positions when successive attempts end at the same stage and point count.
+        if (last && last.stage === stage && last.net.points.length === net.points.length) cageSteps.pop();
+        if (cageSteps.length >= MAX_CAGE_STEPS) {
+          const retained = cageSteps.filter((_, i) => i % 2 === 0);
+          cageSteps.splice(0, cageSteps.length, ...retained);
+        }
+        cageSteps.push({ stage, net });
+      }
+      // The fit can yield several control nets between two equilibria.
+      if (history.at(-1)?.iteration !== progress.iteration) history.push(progress);
       setDraft({
         ...current,
         preview: {
           status: 'pending',
           previous,
-          optimization: { history: [...history], elapsed, mesh: outcome.body.mesh },
+          optimization: { history: [...history], elapsed, mesh, elements, stage, net },
         },
       });
-      // One request advances one equilibrium solve. Only its reply decides whether to continue.
+      // One request advances a solve or a fitting step. Only its reply decides whether to continue.
       // oxlint-disable-next-line no-await-in-loop
-      outcome = await send(request, { replace: PREVIEW_TAG }, false);
+      outcome = await send(request(), { replace: PREVIEW_TAG }, false);
     }
     const current = currentDraft();
     if (number !== draftNumber || !current) {
@@ -2121,6 +2150,8 @@ export function createApp(dependencies: AppDependencies): App {
         preview: {
           status: 'shown',
           feature: previewedFeature(current, part),
+          ...(cageSteps.length > 0 && { cageSteps }),
+          ...(finer && previous?.status === 'shown' && previous.cageSteps && { cageSteps: previous.cageSteps }),
           parameters,
           connectors,
           instances,
@@ -2579,6 +2610,10 @@ export function createApp(dependencies: AppDependencies): App {
     stopOptimization() {
       const draft = currentDraft();
       if (draft?.spec.type === 'optimizeTopology' && draft.preview.status === 'pending') void preview(draft, false);
+    },
+
+    setElementSection(elementSection) {
+      store.setState({ elementSection });
     },
 
     setPreviewMode(previewMode) {

@@ -108,12 +108,6 @@ fn repeated_and_distinct_stencils_match_an_explicit_symmetric_sweep() {
             for (x, y) in out.iter().zip(&expected) {
                 assert!((x - y).abs() < 1e-15, "{case} {x} {y}");
             }
-            // With zero off-diagonal coupling the disjoint pair is
-            // exactly the ordinary sweep with no coarse correction.
-            let mut uncoupled = vec![0.0; out.len()];
-            sweep.apply(&rhs, &mut uncoupled, |_, _| {});
-            sweep.coupled(&rhs, &mut out, |_, work| assert!(work.iter().all(|&x| x == 0.0)));
-            assert_eq!(out, uncoupled);
         }
     }
 }

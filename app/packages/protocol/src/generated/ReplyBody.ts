@@ -17,6 +17,7 @@ import type { DebugInspection } from "./DebugInspection";
 import type { DefinitionMeshes } from "./DefinitionMeshes";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
+import type { ElementSizeView } from "./ElementSizeView";
 import type { ErrorView } from "./ErrorView";
 import type { EvaluationView } from "./EvaluationView";
 import type { F32Buffer } from "./F32Buffer";
@@ -39,7 +40,9 @@ import type { NameId } from "./NameId";
 import type { NormalMapView } from "./NormalMapView";
 import type { OccurrenceView } from "./OccurrenceView";
 import type { OptimizationGuidesView } from "./OptimizationGuidesView";
+import type { OptimizationNet } from "./OptimizationNet";
 import type { OptimizationProgress } from "./OptimizationProgress";
+import type { OptimizationStage } from "./OptimizationStage";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
 import type { PlaneDefinition } from "./PlaneDefinition";
@@ -151,6 +154,19 @@ error: ErrorView | null, } | { "type": "optimizationProgress",
  * Current equilibrium and remaining work.
  */
 progress: OptimizationProgress, 
+/**
+ * Operation in flight after this preview.
+ */
+stage: OptimizationStage, 
+/**
+ * Control net being fitted, reduced or checked.
+ */
+net: OptimizationNet | null, 
+/**
+ * The elements of the next equilibrium from the largest size to the smallest, none while no density is
+ * being optimized.
+ */
+elements: Array<ElementSizeView> | null, 
 /**
  * One subdivision of the last solved design, absent if its cage could not be displayed.
  */

@@ -11,8 +11,6 @@ use pm_numerics::{Comparison, ConjugateGradient, EQUILIBRIUM_RESIDUAL, compare_w
 /// vanish at fixed nodes and at nodes without any active cell.
 pub(super) struct Operator<'a> {
     pub(super) grid: &'a Grid,
-    /// Original plane numbers when the displacement space selects only some of them.
-    pub(super) lines: Option<&'a [Vec<usize>; 3]>,
     pub(super) cells: &'a [Cell],
     pub(super) matrices: &'a [&'a Stiffness],
     pub(super) load: &'a [f64],
@@ -52,13 +50,6 @@ impl Operator<'_> {
         self.iterate(previous, pm_numerics::MEASURE_ACCURACY)
     }
 
-    /// The energy error of the displacement solve is quadratic in the
-    /// residual. During a density update resolve the residual to the square
-    /// root of the tolerance of the independent final solve.
-    pub(super) fn search(&self, previous: &[f64]) -> Result<Equilibrium, Failure> {
-        self.iterate(previous, sqrt(EQUILIBRIUM_RESIDUAL))
-    }
-
     fn iterate(&self, previous: &[f64], relative: f64) -> Result<Equilibrium, Failure> {
         let solution = match Packing::new(self.grid, self.cells) {
             Some(packed) => packed.solve(self, previous, relative)?,
@@ -90,7 +81,7 @@ impl Operator<'_> {
         for &i in self.fixed {
             fixed[i] = true;
         }
-        let mut cycle = Cycle::new(self.grid, self.cells, self.matrices, &fixed, self.lines, sections);
+        let mut cycle = Cycle::new(self.grid, self.cells, self.matrices, &fixed, sections);
         let matrix = match &cycle {
             Cycle::Smooth(s, _) => Some(s.matrix.clone()),
             _ => None,
@@ -113,7 +104,7 @@ impl Operator<'_> {
     /// Apply preconditioned CG on a displacement space with a symmetric
     /// stiffness and a positive definite preconditioner on the free rows.
     /// A warm start uses the same load-relative target as a cold solve.
-    pub(super) fn iterate_with(
+    fn iterate_with(
         load: &[f64],
         previous: &[f64],
         relative: f64,

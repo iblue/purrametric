@@ -8,8 +8,8 @@
 //   pm_build() -> u32            the address of the build version, UTF-8
 //   pm_build_len() -> u32        its length
 //
-// and imports `env.pm_panic(ptr, len)`, called with the panic's message before the module traps. After a trap the
-// instance is dead.
+// and imports `env.pm_now()` (monotonic milliseconds) and `env.pm_panic(ptr, len)`, called with the panic's message
+// before the module traps. After a trap the instance is dead.
 
 import { decodeUtf8, unsignedFunction } from './wasm-exports';
 
@@ -82,7 +82,12 @@ export class PanicRecorder {
 
   /** The import object the module is instantiated with. */
   imports(): WebAssembly.Imports {
-    return { env: { pm_panic: (ptr: number, len: number) => this.record(ptr, len) } };
+    return {
+      env: {
+        pm_now: () => performance.now(),
+        pm_panic: (ptr: number, len: number) => this.record(ptr, len),
+      },
+    };
   }
 }
 
