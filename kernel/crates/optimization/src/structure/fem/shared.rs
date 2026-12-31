@@ -1,0 +1,152 @@
+//! Vectors of one triple per node that all members of a team read and write. Within a step
+//! no two of them write the same triple and none reads what another one writes, so plain
+//! loads and stores suffice.
+
+use pm_trace::Member;
+use std::array;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+/// Triples that a member takes at a time in a pass over a vector. They take about a microsecond.
+const PART: usize = 1024;
+
+/// A number with a cell that threads share.
+pub(super) trait Real: Copy + Default {
+    type Cell: Default + Send + Sync;
+
+    fn load(cell: &Self::Cell) -> Self;
+
+    fn store(self, cell: &Self::Cell);
+}
+
+impl Real for f32 {
+    type Cell = AtomicU32;
+
+    #[inline]
+    fn load(cell: &AtomicU32) -> f32 {
+        f32::from_bits(cell.load(Ordering::Relaxed))
+    }
+
+    #[inline]
+    fn store(self, cell: &AtomicU32) {
+        cell.store(self.to_bits(), Ordering::Relaxed);
+    }
+}
+
+impl Real for f64 {
+    type Cell = AtomicU64;
+
+    #[inline]
+    fn load(cell: &AtomicU64) -> f64 {
+        f64::from_bits(cell.load(Ordering::Relaxed))
+    }
+
+    #[inline]
+    fn store(self, cell: &AtomicU64) {
+        cell.store(self.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// One triple per node, zero at first.
+pub(super) struct Triples<T: Real>(Vec<[T::Cell; 3]>);
+
+impl<T: Real> Triples<T> {
+    pub(super) fn new(nodes: usize) -> Self {
+        Self((0..nodes).map(|_| Default::default()).collect())
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    pub(super) fn get(&self, i: usize) -> [T; 3] {
+        let [x, y, z] = &self.0[i];
+        [T::load(x), T::load(y), T::load(z)]
+    }
+
+    #[inline]
+    pub(super) fn set(&self, i: usize, value: [T; 3]) {
+        for (cell, v) in self.0[i].iter().zip(value) {
+            v.store(cell);
+        }
+    }
+
+    /// One step that sets every triple to the value at its index.
+    pub(super) fn fill(&self, member: &Member<'_>, value: impl Fn(usize) -> [T; 3]) {
+        member.each(self.len(), PART, |range| {
+            for i in range {
+                self.set(i, value(i));
+            }
+        });
+    }
+}
+
+/// The scalar product of two vectors, added in the order of the components.
+fn dot(a: &Triples<f64>, b: &Triples<f64>) -> f64 {
+    (0..a.len())
+        .flat_map(|i| {
+            let (a, b) = (a.get(i), b.get(i));
+            array::from_fn::<_, 3, _>(|k| a[k] * b[k])
+        })
+        .sum()
+}
+
+/// Steps for up to two scalar products, equal on every member. Each of them is added by
+/// one member, so the rounding is that of a single thread.
+pub(super) fn dots<const N: usize>(
+    member: &Member<'_>,
+    sums: &[AtomicU64; 2],
+    pairs: [(&Triples<f64>, &Triples<f64>); N],
+) -> [f64; N] {
+    const { assert!(N <= 2, "one cell per sum") };
+    member.each(N, 1, |range| {
+        for k in range {
+            let (a, b) = pairs[k];
+            dot(a, b).store(&sums[k]);
+        }
+    });
+    let result = array::from_fn(|k| f64::load(&sums[k]));
+    // All members have read the sums before one of them can write the next ones.
+    member.each(0, 1, |_| {});
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_products_have_the_bits_of_a_plain_sum_on_any_number_of_threads() {
+        let n = 3 * PART + 17;
+        let first = |i: usize| [1.0 / (i + 1) as f64, 0.1, i as f64];
+        let second = |i: usize| [1.0, -0.3 * i as f64, 1.0e-3];
+        let flat = |f: &dyn Fn(usize) -> [f64; 3]| (0..n).flat_map(f).collect::<Vec<_>>();
+        let plain = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>().to_bits();
+        let (x, y) = (flat(&first), flat(&second));
+        for participants in [1, 2, 5, 16] {
+            let (a, b, sums) = (Triples::new(n), Triples::new(n), Default::default());
+            let [ab, bb] = pm_trace::team(participants, |member| {
+                a.fill(member, first);
+                b.fill(member, second);
+                dots(member, &sums, [(&a, &b), (&b, &b)])
+            });
+            assert_eq!([ab.to_bits(), bb.to_bits()], [plain(&x, &y), plain(&y, &y)]);
+        }
+    }
+
+    #[test]
+    fn a_triple_keeps_its_bits_in_both_precisions() {
+        let (single, double) = (Triples::new(2), Triples::new(2));
+        single.set(1, [0.1f32, -0.0, f32::MIN_POSITIVE]);
+        double.set(1, [0.1f64, -0.0, f64::MAX]);
+        assert_eq!(
+            single.get(1).map(f32::to_bits),
+            [0.1f32, -0.0, f32::MIN_POSITIVE].map(f32::to_bits)
+        );
+        assert_eq!(
+            double.get(1).map(f64::to_bits),
+            [0.1f64, -0.0, f64::MAX].map(f64::to_bits)
+        );
+        assert_eq!((single.get(0), double.len()), ([0.0; 3], 2));
+    }
+}

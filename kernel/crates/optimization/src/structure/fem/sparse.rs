@@ -2,6 +2,7 @@
 //! slots, with the two factors of hanging-node interpolation already
 //! included in each scatter weight.
 
+use super::chunks::Chunks;
 use super::{Basis, CORNERS, Cell, Element, Failure, array, positive};
 use pm_numerics::{Comparison, EQUILIBRIUM_RESIDUAL, classify, sqrt};
 use std::ops::Range;
@@ -13,6 +14,8 @@ pub(super) struct Pattern {
     pub(super) rows: Vec<Range<usize>>,
     pub(super) diagonal: Vec<usize>,
     pub(super) columns: Vec<usize>,
+    /// The rows that several threads can relax, once all rows are appended.
+    pub(super) chunks: Chunks,
 }
 
 impl Pattern {
@@ -21,6 +24,7 @@ impl Pattern {
             rows: Vec::with_capacity(size),
             diagonal: Vec::with_capacity(size),
             columns: Vec::new(),
+            chunks: Chunks::default(),
         }
     }
 
@@ -60,7 +64,13 @@ impl Pattern {
             }
             pattern.append(&mut columns);
         }
+        pattern.divide();
         pattern
+    }
+
+    /// Divide the rows among threads once all of them are appended.
+    pub(super) fn divide(&mut self) {
+        self.chunks = Chunks::new(&self.rows, &self.columns);
     }
 
     fn slot(&self, row: usize, column: usize) -> u32 {

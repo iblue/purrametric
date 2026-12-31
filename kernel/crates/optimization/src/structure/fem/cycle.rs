@@ -1,10 +1,14 @@
 //! Geometric multigrid on successive truncations of the octree.
-//! Each level combines two adjoint block sweeps and the Galerkin
+//! Each level combines two adjoint block sweeps, in the rounding of a single thread, and the Galerkin
 //! correction obtained with trilinear interpolation at independent nodes.
 
+use super::shared::Triples;
 use super::sparse::{Block, Pattern};
 use super::{Basis, Cube, Failure, Structure, array};
 use pm_numerics::{Cholesky, MEASURE_ACCURACY, Mat3, SymmetricEnvelope, largest_exact};
+use pm_trace::{Marks, Member};
+use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 
 /// A full root mesh of eight by eight by one cubes has 162 nodes.
 /// Keep the same direct solve budget for other aspect ratios.
@@ -78,6 +82,7 @@ impl Link {
                 }
                 output.append(&mut columns);
             }
+            output.divide();
             masters = coarse.masters;
             let locked: Vec<_> = masters
                 .iter()
@@ -131,10 +136,13 @@ impl Link {
     }
 }
 
-/// One forward sweep, restricted residual and coarse solution are
-/// allocated once for all search directions of an equilibrium solve.
+/// Fewer rows are not worth the exchange between threads. One member takes them.
+const SMALL: usize = 2048;
+
+/// One V-cycle. The vectors of the coarse levels are allocated once for all search
+/// directions of an equilibrium solve. The members of a team share it.
 pub(super) enum Cycle<'a> {
-    Root(Cholesky, Vec<f64>),
+    Root(Cholesky, Mutex<Vec<f64>>),
     Level(Box<Sweeps<'a>>),
 }
 
@@ -143,8 +151,13 @@ pub(super) struct Sweeps<'a> {
     blocks: Vec<Block>,
     inverse: Vec<Block>,
     link: &'a Link,
-    rhs: Vec<Triple>,
-    update: Vec<Triple>,
+    /// The chunks of rows done in a sweep.
+    marks: Marks,
+    /// Residual of the forward sweep.
+    residual: Triples<f32>,
+    /// Restricted residual and correction on the next level.
+    rhs: Triples<f32>,
+    update: Triples<f32>,
     coarse: Cycle<'a>,
 }
 
@@ -198,7 +211,7 @@ impl<'a> Cycle<'a> {
                 .cholesky_raised(maximum * MEASURE_ACCURACY)
                 .or_else(|_| root.cholesky_raised(maximum * f64::from(f32::EPSILON)))
                 .map_err(|_| Failure::Equilibrium)?;
-            return Ok(Self::Root(factor, vec![0.0; 3 * n]));
+            return Ok(Self::Root(factor, Mutex::new(vec![0.0; 3 * n])));
         };
         let mut inverse = Vec::with_capacity(n);
         for &d in &pattern.diagonal {
@@ -206,77 +219,78 @@ impl<'a> Cycle<'a> {
             inverse.push(Block(inv.values.map(|x| x as f32)));
         }
         let coarse = Self::new(&link.pattern, next.expect("one aggregate per link"), &link.fixed, tail)?;
-        let rhs = vec![[0.0; 3]; link.transpose.len()];
         Ok(Self::Level(Box::new(Sweeps {
             pattern,
             blocks,
             inverse,
             link,
-            update: rhs.clone(),
-            rhs,
+            marks: Marks::new(pattern.chunks.count()),
+            residual: Triples::new(n),
+            rhs: Triples::new(link.transpose.len()),
+            update: Triples::new(link.transpose.len()),
             coarse,
         })))
     }
 
-    pub(super) fn apply(&mut self, b: &[Triple], x: &mut [Triple]) {
+    /// Steps that approximate the solution `x` for the load `b`. The linear map is symmetric.
+    pub(super) fn apply(&self, member: &Member<'_>, b: &Triples<f32>, x: &Triples<f32>) {
         match self {
-            Self::Root(l, work) => {
-                for (p, &v) in work.iter_mut().zip(b.as_flattened()) {
-                    *p = f64::from(v);
+            Self::Root(l, work) => member.once(|| {
+                let mut work = work.lock().unwrap_or_else(PoisonError::into_inner);
+                for (i, p) in work.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                    *p = b.get(i).map(f64::from);
                 }
-                l.solve_in_place(work);
-                for (u, &v) in x.as_flattened_mut().iter_mut().zip(work.iter()) {
-                    *u = v as f32;
+                l.solve_in_place(&mut work);
+                for (i, p) in work.as_chunks::<3>().0.iter().enumerate() {
+                    x.set(i, p.map(|v| v as f32));
                 }
-            }
-            Self::Level(s) => s.apply(b, x),
+            }),
+            Self::Level(s) if b.len() < SMALL => member.once(|| s.apply(&Member::alone(), b, x)),
+            Self::Level(s) => s.apply(member, b, x),
         }
     }
 }
 
 impl Sweeps<'_> {
+    /// Subtract the products of a range of blocks from a triple.
     #[inline]
-    fn subtract(&self, k: usize, x: &[Triple], out: Triple) -> Triple {
-        let v = self.blocks[k].times(x[self.pattern.columns[k]]);
-        array::from_fn(|a| out[a] - v[a])
+    fn subtract(&self, range: Range<usize>, x: &Triples<f32>, from: Triple) -> Triple {
+        let columns = &self.pattern.columns[range.clone()];
+        self.blocks[range].iter().zip(columns).fold(from, |out, (block, &j)| {
+            let v = block.times(x.get(j));
+            array::from_fn(|a| out[a] - v[a])
+        })
     }
 
-    fn apply(&mut self, b: &[Triple], x: &mut [Triple]) {
-        let pattern = self.pattern;
-        for (i, row) in pattern.rows.iter().enumerate() {
-            let mut v = b[i];
-            for k in row.start..pattern.diagonal[i] {
-                v = self.subtract(k, x, v);
-            }
-            x[i] = self.inverse[i].times(v);
-        }
-        self.rhs.fill([0.0; 3]);
-        for (i, row) in pattern.rows.iter().enumerate() {
-            let mut r = [0.0; 3];
-            for k in pattern.diagonal[i] + 1..row.end {
-                r = self.subtract(k, x, r);
-            }
-            for &(j, w) in &self.link.p[i] {
-                self.rhs[j] = array::from_fn(|a| self.rhs[j][a] + w as f32 * r[a]);
-            }
-        }
-        for &i in &self.link.fixed {
-            self.rhs[i] = [0.0; 3];
-        }
-        self.coarse.apply(&self.rhs, &mut self.update);
-        for (v, p) in x.iter_mut().zip(&self.link.p) {
-            for &(j, w) in p {
-                *v = array::from_fn(|a| v[a] + w as f32 * self.update[j][a]);
-            }
-        }
-        for (i, row) in pattern.rows.iter().enumerate().rev() {
-            let mut v = b[i];
-            for k in row.clone() {
-                if k != pattern.diagonal[i] {
-                    v = self.subtract(k, x, v);
-                }
-            }
-            x[i] = self.inverse[i].times(v);
-        }
+    fn apply(&self, member: &Member<'_>, b: &Triples<f32>, x: &Triples<f32>) {
+        let Pattern {
+            rows, diagonal, chunks, ..
+        } = self.pattern;
+        chunks.ascend(member, &self.marks, |i| {
+            let v = self.subtract(rows[i].start..diagonal[i], x, b.get(i));
+            x.set(i, self.inverse[i].times(v));
+        });
+        // The rows before a row are in balance, those after it have changed since.
+        self.residual
+            .fill(member, |i| self.subtract(diagonal[i] + 1..rows[i].end, x, [0.0; 3]));
+        self.rhs.fill(member, |j| {
+            self.link.transpose[j].iter().fold([0.0; 3], |sum, &(i, w)| {
+                let r = self.residual.get(i);
+                array::from_fn(|a| sum[a] + w as f32 * r[a])
+            })
+        });
+        member.once(|| self.link.fixed.iter().for_each(|&j| self.rhs.set(j, [0.0; 3])));
+        self.coarse.apply(member, &self.rhs, &self.update);
+        x.fill(member, |i| {
+            self.link.p[i].iter().fold(x.get(i), |sum, &(j, w)| {
+                let u = self.update.get(j);
+                array::from_fn(|a| sum[a] + w as f32 * u[a])
+            })
+        });
+        chunks.descend(member, &self.marks, |i| {
+            let v = self.subtract(rows[i].start..diagonal[i], x, b.get(i));
+            let v = self.subtract(diagonal[i] + 1..rows[i].end, x, v);
+            x.set(i, self.inverse[i].times(v));
+        });
     }
 }

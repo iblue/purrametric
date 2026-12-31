@@ -2,7 +2,10 @@
 //! finest address space is the study grid. A volume average associates
 //! each field with the leaves of a balanced octree on that lattice.
 
+mod chunks;
 mod cycle;
+mod incidence;
+mod shared;
 mod sites;
 mod sparse;
 mod tree;
@@ -11,15 +14,27 @@ pub(crate) use sites::Sites;
 use super::{CORNERS, Cell, Failure, Grid, Response, Structure, Vec3, array, positive};
 use crate::element::Element;
 use cycle::{Cycle, Link};
+use incidence::Incidence;
 use pm_numerics::{Comparison, MEASURE_ACCURACY, compare_with_tolerance, larger_exact, sqrt};
+use pm_trace::Member;
+use shared::{Triples, dots};
 use sparse::Assembly;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use tree::{Basis, Cube, Tree};
 
 /// Relative allowance for retaining a warm start after a change of
 /// stiffness. Discard a residual over 0.01 percent above a cold start.
 const RESTART: f64 = 1.0001;
+
+/// Elements or nodes that a member takes at a time in a product. They take some ten microseconds.
+const GRAIN: usize = 128;
+/// Independent nodes for each further thread of a solve.
+const NODES_PER_THREAD: usize = 2048;
+/// The most threads of a solve. The dependencies between the rows of an adaptive mesh let
+/// hardly more of them work at the same time in a sweep.
+const THREADS: usize = 8;
 
 /// Lattice cells that need more than a coarse average, one entry per cell or none at all.
 #[derive(Clone, Debug, Default)]
@@ -48,6 +63,7 @@ pub(crate) struct Fem {
     load: Vec<f64>,
     assembly: Assembly,
     links: Vec<Link>,
+    incidence: Incidence,
 }
 
 impl Fem {
@@ -267,6 +283,7 @@ impl Fem {
         let walls: Vec<_> = tree.cubes.iter().map(|cube| cube.wall(grid, &borders.open)).collect();
         let assembly = Assembly::new(&basis, &cells, &elements, &walls, radius)?;
         let links = Link::hierarchy(system, &tree.cubes, &basis, &assembly.pattern);
+        let incidence = Incidence::new(&basis, &cells);
         Ok(Self {
             active: active.to_vec(),
             locked,
@@ -280,6 +297,7 @@ impl Fem {
             load,
             assembly,
             links,
+            incidence,
         })
     }
 
@@ -389,8 +407,8 @@ impl Fem {
             }
         }
         let values = self.assembly.stiffness(&cells, &self.elements);
-        let mut cycle = Cycle::new(&self.assembly.pattern, values, &self.fixed, &self.links)?;
-        let (u, rounds) = self.iterate(&cells, previous, tol, maxit, &mut cycle)?;
+        let cycle = Cycle::new(&self.assembly.pattern, values, &self.fixed, &self.links)?;
+        let (u, rounds) = self.iterate(&cells, previous, (tol, maxit), &cycle, self.threads())?;
         let full = self.expand(&u);
         let mut sensitivity = Vec::with_capacity(self.count());
         let mut stress = Vec::with_capacity(self.count());
@@ -429,132 +447,212 @@ impl Fem {
         full
     }
 
-    fn constrain(&self, x: &mut [f64]) {
-        for &i in &self.fixed {
-            x[3 * i..3 * i + 3].fill(0.0);
-        }
+    /// One step that clears the motion of the fixed nodes.
+    fn constrain(&self, member: &Member<'_>, x: &Triples<f64>) {
+        member.once(|| self.fixed.iter().for_each(|&i| x.set(i, [0.0; 3])));
     }
 
-    /// Matrix-free Hᵀ K H in double precision. Only the V-cycle
-    /// uses single precision and explicit block storage.
-    fn apply(&self, cells: &[Cell], x: &[f64], out: &mut [f64]) {
-        out.fill(0.0);
-        for cell in cells {
-            let mut u = [[0.0; 3]; CORNERS];
-            for (&node, v) in cell.nodes.iter().zip(&mut u) {
-                for &(i, w) in self.basis.row(node) {
-                    for a in 0..3 {
-                        v[a] += w * x[3 * i + a];
+    /// Steps for the matrix-free Hᵀ K H in double precision. Only the V-cycle
+    /// uses single precision and explicit block storage. Every node adds the `forces` at the
+    /// corners of its elements in the order of the elements.
+    fn apply(&self, member: &Member<'_>, cells: &[Cell], x: &Triples<f64>, forces: &Triples<f64>, out: &Triples<f64>) {
+        member.each(cells.len(), GRAIN, |range| {
+            for e in range {
+                let cell = &cells[e];
+                let mut u = [[0.0; 3]; CORNERS];
+                for (&node, v) in cell.nodes.iter().zip(&mut u) {
+                    for &(i, w) in self.basis.row(node) {
+                        let p = x.get(i);
+                        for a in 0..3 {
+                            v[a] += w * p[a];
+                        }
                     }
                 }
-            }
-            let displacement = u.as_flattened().try_into().expect("three components per corner");
-            let f = self.elements[cell.template].stiffness.product(displacement);
-            for (&node, v) in cell.nodes.iter().zip(f.as_chunks::<3>().0) {
-                for &(i, w) in self.basis.row(node) {
-                    let weight = w * cell.scale;
-                    for a in 0..3 {
-                        out[3 * i + a] += v[a] * weight;
-                    }
+                let displacement = u.as_flattened().try_into().expect("three components per corner");
+                let f = self.elements[cell.template].stiffness.product(displacement);
+                for (corner, &v) in f.as_chunks::<3>().0.iter().enumerate() {
+                    forces.set(CORNERS * e + corner, v);
                 }
             }
-        }
-        self.constrain(out);
+        });
+        member.each(out.len(), GRAIN, |range| {
+            for i in range {
+                let sum = self.incidence.of(i).iter().fold([0.0; 3], |sum, &(corner, w)| {
+                    let corner = corner as usize;
+                    let weight = w * cells[corner / CORNERS].scale;
+                    let v = forces.get(corner);
+                    array::from_fn(|a| sum[a] + v[a] * weight)
+                });
+                out.set(i, sum);
+            }
+        });
+        self.constrain(member, out);
     }
 
-    /// Flexible conjugate gradients. The preconditioned residual
-    /// difference accounts for roundoff in the variable V-cycle.
+    /// The threads that a solve on this mesh is worth.
+    fn threads(&self) -> usize {
+        (1 + self.basis.masters.len() / NODES_PER_THREAD).min(THREADS)
+    }
+
+    /// Flexible conjugate gradients on up to `threads` threads. The preconditioned
+    /// residual difference accounts for roundoff in the variable V-cycle. The result
+    /// does not depend on the number of threads.
     fn iterate(
         &self,
         cells: &[Cell],
         previous: &[f64],
-        tol: f64,
-        maxit: usize,
-        cycle: &mut Cycle<'_>,
+        limits: (f64, usize),
+        cycle: &Cycle<'_>,
+        threads: usize,
     ) -> Result<(Vec<f64>, usize), Failure> {
-        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
-        let norm = |a: &[f64]| sqrt(dot(a, a));
-        let n = self.load.len();
-        let load = norm(&self.load);
-        if !positive(load) {
+        let n = self.load.len() / 3;
+        assert!(
+            previous.is_empty() || previous.len() == 3 * n,
+            "warm start on the same mesh"
+        );
+        let load = self.load.as_chunks::<3>().0;
+        let work = Work::new(n, cells.len());
+        let rounds = pm_trace::team(threads, |member| {
+            work.load.fill(member, |i| load[i]);
+            if let Some(start) = previous.as_chunks::<3>().0.get(..n) {
+                work.x.fill(member, |i| start[i]);
+                self.constrain(member, &work.x);
+            }
+            self.descend(member, cells, limits, cycle, &work)
+        })?;
+        Ok(((0..n).flat_map(|i| work.x.get(i)).collect(), rounds))
+    }
+
+    /// The program of one thread of [`Self::iterate`]. It starts at `work.x` and leaves the
+    /// solution there. All threads compute the same scalars and take the same branches.
+    fn descend(
+        &self,
+        member: &Member<'_>,
+        cells: &[Cell],
+        (tol, maxit): (f64, usize),
+        cycle: &Cycle<'_>,
+        work: &Work,
+    ) -> Result<usize, Failure> {
+        let Work {
+            load,
+            x,
+            r,
+            old,
+            z,
+            p,
+            q,
+            rhs,
+            correction,
+            forces,
+            sums,
+        } = work;
+        let norm = |a| {
+            let [square] = dots(member, sums, [(a, a)]);
+            sqrt(square)
+        };
+        let size = norm(load);
+        if !positive(size) {
             return Err(Failure::Load);
         }
-        let mut x = vec![0.0; n];
-        if !previous.is_empty() {
-            assert_eq!(previous.len(), n, "warm start on the same mesh");
-            x.copy_from_slice(previous);
-            self.constrain(&mut x);
-        }
-        let mut q = vec![0.0; n];
-        self.apply(cells, &x, &mut q);
-        let mut r: Vec<_> = self.load.iter().zip(&q).map(|(f, y)| f - y).collect();
-        let mut residual = norm(&r);
+        self.apply(member, cells, x, forces, q);
+        r.fill(member, |i| {
+            let (f, y) = (load.get(i), q.get(i));
+            array::from_fn(|a| f[a] - y[a])
+        });
+        let mut residual = norm(r);
         if !residual.is_finite() {
             return Err(Failure::Equilibrium);
         }
-        match compare_with_tolerance(residual, RESTART * load, MEASURE_ACCURACY * load) {
+        match compare_with_tolerance(residual, RESTART * size, MEASURE_ACCURACY * size) {
             Comparison::Less => {}
             Comparison::Greater | Comparison::Within => {
-                x.fill(0.0);
-                r.copy_from_slice(&self.load);
-                residual = load;
+                x.fill(member, |_| [0.0; 3]);
+                r.fill(member, |i| load.get(i));
+                residual = size;
             }
         }
-        let mut old = vec![0.0; n];
-        let mut z = vec![0.0; n];
-        let mut p = vec![0.0; n];
-        let mut rhs = vec![[0.0; 3]; n / 3];
-        let mut correction = rhs.clone();
         let mut rz = 0.0;
         let mut rounds = 0;
         while rounds < maxit {
-            match compare_with_tolerance(residual, 0.0, tol * load) {
+            match compare_with_tolerance(residual, 0.0, tol * size) {
                 Comparison::Less | Comparison::Within => break,
                 Comparison::Greater => {}
             }
-            for (v, &u) in rhs.as_flattened_mut().iter_mut().zip(&r) {
-                *v = u as f32;
-            }
-            cycle.apply(&rhs, &mut correction);
-            for (v, &u) in z.iter_mut().zip(correction.as_flattened()) {
-                *v = f64::from(u);
-            }
-            self.constrain(&mut z);
-            let next = dot(&r, &z);
+            rhs.fill(member, |i| r.get(i).map(|v| v as f32));
+            cycle.apply(member, rhs, correction);
+            z.fill(member, |i| correction.get(i).map(f64::from));
+            self.constrain(member, z);
+            let [next, last] = dots(member, sums, [(r, z), (old, z)]);
             if !positive(next) {
                 return Err(Failure::Equilibrium);
             }
             let beta = if rounds == 0 {
                 0.0
             } else {
-                larger_exact(
-                    0.0,
-                    (next - dot(&old, &z)) / rz,
-                    "restart flexible CG on negative conjugacy",
-                )
+                larger_exact(0.0, (next - last) / rz, "restart flexible CG on negative conjugacy")
             };
             rz = next;
-            for i in 0..n {
-                p[i] = z[i] + beta * p[i];
-            }
-            self.apply(cells, &p, &mut q);
-            let curvature = dot(&p, &q);
+            p.fill(member, |i| {
+                let (z, p) = (z.get(i), p.get(i));
+                array::from_fn(|a| z[a] + beta * p[a])
+            });
+            self.apply(member, cells, p, forces, q);
+            let [curvature] = dots(member, sums, [(p, q)]);
             if !positive(curvature) {
                 return Err(Failure::Equilibrium);
             }
             let step = rz / curvature;
-            old.copy_from_slice(&r);
-            for i in 0..n {
-                x[i] += step * p[i];
-                r[i] -= step * q[i];
-            }
-            residual = norm(&r);
+            x.fill(member, |i| {
+                let (x, p) = (x.get(i), p.get(i));
+                array::from_fn(|a| x[a] + step * p[a])
+            });
+            r.fill(member, |i| {
+                let (r, q) = (r.get(i), q.get(i));
+                old.set(i, r);
+                array::from_fn(|a| r[a] - step * q[a])
+            });
+            residual = norm(r);
             if !residual.is_finite() {
                 return Err(Failure::Equilibrium);
             }
             rounds += 1;
         }
-        Ok((x, rounds))
+        Ok(rounds)
+    }
+}
+
+/// The vectors of a conjugate gradient solve, allocated once for all rounds.
+struct Work {
+    load: Triples<f64>,
+    x: Triples<f64>,
+    /// The residual and the one of the round before.
+    r: Triples<f64>,
+    old: Triples<f64>,
+    z: Triples<f64>,
+    p: Triples<f64>,
+    q: Triples<f64>,
+    rhs: Triples<f32>,
+    correction: Triples<f32>,
+    /// Three components per corner of every element.
+    forces: Triples<f64>,
+    sums: [AtomicU64; 2],
+}
+
+impl Work {
+    fn new(nodes: usize, elements: usize) -> Self {
+        Self {
+            load: Triples::new(nodes),
+            x: Triples::new(nodes),
+            r: Triples::new(nodes),
+            old: Triples::new(nodes),
+            z: Triples::new(nodes),
+            p: Triples::new(nodes),
+            q: Triples::new(nodes),
+            rhs: Triples::new(nodes),
+            correction: Triples::new(nodes),
+            forces: Triples::new(CORNERS * elements),
+            sums: Default::default(),
+        }
     }
 }
 

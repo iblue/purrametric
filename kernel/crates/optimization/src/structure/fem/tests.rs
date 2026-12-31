@@ -375,3 +375,87 @@ fn a_resolved_cell_stays_a_leaf_of_its_own() {
         assert_eq!(mesh.width(mesh.leaves()[single]), 1);
     }
 }
+
+/// A bar with fine leaves in one half, coarser ones in the other and hanging nodes between.
+fn graded_mesh() -> (Structure, Fem) {
+    let (domain, system, mut mesh) = bar_mesh(Resolution::Volume(0.008));
+    let depth = mesh.tree.depth;
+    let half = domain.grid.n[0] / 2;
+    for _ in 0..depth {
+        let level = |leaf| depth - usize::from(mesh.span(&domain.grid, leaf).0[0] >= half);
+        let want: Vec<_> = (0..mesh.count()).map(level).collect();
+        mesh = mesh.adapt(&system, &want, depth).unwrap();
+    }
+    (system, mesh)
+}
+
+#[test]
+fn the_product_on_several_threads_has_the_bits_of_adding_element_by_element() {
+    let (_, mesh) = graded_mesh();
+    let mut cells = mesh.cells.clone();
+    for (e, cell) in cells.iter_mut().enumerate() {
+        cell.scale = 1.0 / (1 + e % 7) as f64;
+    }
+    let n = mesh.basis.masters.len();
+    let x: Vec<[f64; 3]> = (0..n).map(|i| [1.0 / (i + 1) as f64, (i % 13) as f64, -0.1]).collect();
+    let mut plain = vec![[0.0; 3]; n];
+    for cell in &cells {
+        let mut u = [[0.0; 3]; CORNERS];
+        for (&node, v) in cell.nodes.iter().zip(&mut u) {
+            for &(i, w) in mesh.basis.row(node) {
+                *v = array::from_fn(|a| v[a] + w * x[i][a]);
+            }
+        }
+        let f = mesh.elements[cell.template]
+            .stiffness
+            .product(u.as_flattened().try_into().unwrap());
+        for (&node, v) in cell.nodes.iter().zip(f.as_chunks::<3>().0) {
+            for &(i, w) in mesh.basis.row(node) {
+                plain[i] = array::from_fn(|a| plain[i][a] + v[a] * (w * cell.scale));
+            }
+        }
+    }
+    for &i in &mesh.fixed {
+        plain[i] = [0.0; 3];
+    }
+    assert!(
+        cells
+            .iter()
+            .flat_map(|cell| cell.nodes)
+            .any(|node| mesh.basis.row(node).len() > 1)
+    );
+    for threads in [1, 3, 8] {
+        let (input, forces, out) = (Triples::new(n), Triples::new(CORNERS * cells.len()), Triples::new(n));
+        pm_trace::team(threads, |member| {
+            input.fill(member, |i| x[i]);
+            mesh.apply(member, &cells, &input, &forces, &out);
+        });
+        let bits = |v: [f64; 3]| v.map(f64::to_bits);
+        assert!((0..n).all(|i| bits(out.get(i)) == bits(plain[i])), "{threads}");
+    }
+}
+
+#[test]
+fn a_solve_on_several_threads_has_the_bits_of_a_single_one() {
+    let (_, mesh) = graded_mesh();
+    assert!(mesh.threads() > 1);
+    let mut cells = mesh.cells.clone();
+    for (e, cell) in cells.iter_mut().enumerate() {
+        cell.scale = if e % 5 == 0 { 1.0e-3 } else { 1.0 };
+    }
+    let values = mesh.assembly.stiffness(&cells, &mesh.elements);
+    let cycle = Cycle::new(&mesh.assembly.pattern, values, &mesh.fixed, &mesh.links).unwrap();
+    let solve = |previous: &[f64], tol, threads| {
+        let (u, rounds) = mesh.iterate(&cells, previous, (tol, 150), &cycle, threads).unwrap();
+        (u.into_iter().map(f64::to_bits).collect::<Vec<_>>(), rounds)
+    };
+    let cold = solve(&[], 1e-4, 1);
+    assert!(cold.1 > 1);
+    let start: Vec<_> = cold.0.iter().copied().map(f64::from_bits).collect();
+    let warm = solve(&start, 1e-7, 1);
+    assert!(warm.1 > 1);
+    for threads in [2, 5, 8] {
+        assert_eq!(solve(&[], 1e-4, threads), cold, "{threads}");
+        assert_eq!(solve(&start, 1e-7, threads), warm, "{threads}");
+    }
+}

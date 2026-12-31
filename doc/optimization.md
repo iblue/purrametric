@@ -50,6 +50,8 @@ The first equilibrium gives a reference for the plots. All loads enter one right
 
 The mesh is an octree over the address lattice, a grid that only names positions. Eight root cubes span the longest side and the search starts at a quarter of a root. Each occupied leaf is a trilinear brick with internal bending modes eliminated by static condensation. Hanging nodes interpolate from the adjacent coarse brick and adjacent leaves differ by at most a factor of two. The tree resolves fixtures, prescribed regions and the boundary of the stock from the start. An elastic solve uses flexible conjugate gradients with a multigrid preconditioner whose finest product acts on element data.
 
+A solve runs on up to eight threads and has the bits of a solve on one. The block Gauss–Seidel sweeps of the preconditioner read the new values of the rows before them, so their rows are divided into chunks that end where a row is not coupled to its predecessor. Each chunk waits for the chunks whose rows it reads. The threads take the chunks by the earliest time at which enough threads could start them. On an adaptive mesh these dependencies let about eight chunks run side by side. Restriction and the finest product add at each node in the order of the rows and elements, and one thread adds each scalar product in the order of the components.
+
 The computing time is a budget of work. It counts seconds of a reference processor that runs one thread, computed from the elements and solver rounds of each step, and no clock is read. The same study therefore takes the same steps on the same meshes on every machine and under any load, and a faster machine finishes sooner.
 
 | Work | Reference time |
