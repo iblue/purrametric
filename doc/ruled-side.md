@@ -16,7 +16,7 @@ The side costs what its construction costs: the surface and the curves of its fo
 | the line at the end of share s ∈ {0, 1}, from image i to image 1 − i, over [0, L] | the line u = s, v from i to 1 − i in proportion to τ / L | the larger distance of its two ends from the ends of the ruling at s: the difference of two segments is affine along them |
 | any other curve that closes the side at an end: a new edge of an offset in the plane across an edge, the section with the Face across at the end of a step | its curve on the surface, found as on any surface | measured |
 
-A closing curve that lies farther than the tolerance from the side does not close it: a clean failure (`SidesDoNotClose`, `Steps`).
+A closing curve that lies farther from the side than the tolerance of the Edge and that of the images of the Vertex it joins does not close it: a clean failure (`SidesDoNotClose`, `Steps`).
 
 **Special cases are analytic surfaces that are the loft within the tolerance,** taken for the closed forms of intersections and projections downstream. A candidate is proposed from the edge and taken where both images lie on it and the loft meets it at 5 × 5 places across and along, within the tolerance: the test of the special case against the general one, at run time.
 
@@ -33,7 +33,7 @@ The facing of the side is read at the middle of the loft, (u, v) = (0.5, 0.5); o
 
 ## The loft over any curve
 
-The sections of a loft were limited to lines, circles, ellipses and polynomial NURBS curves, because the loft gave its fourth derivatives in closed form from those of its curves. The images of an edge are curves on offset surfaces, on blends, or rational NURBS from an import. The loft now takes every curve; it has fourth derivatives exactly where every curve of a section has them (`Curve::has_higher_derivatives`), as the sweep surface does with its profile. Everything else the loft computes from its curves (points, derivatives to the third order, boxes, bounds, domains, spans) every curve has.
+The sections of a loft were limited to lines, circles, ellipses and polynomial NURBS curves, because the loft gave its fourth derivatives in closed form from those of its curves. The images of an edge are curves on offset surfaces, on blends, or rational NURBS from an import. The loft now takes every curve; it has fourth derivatives exactly where every curve of a section has them (`Curve::has_fourth_derivative`): a curve drawn on a cylinder, a cone, a spline surface, an extrusion or a loft has them by the chain rule, one on a sphere, a torus, an offset or a round has none. Everything else the loft computes from its curves (points, derivatives to the third order, boxes, bounds, domains, spans) every curve has.
 
 ## What the loft needs of its curves
 

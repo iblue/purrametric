@@ -3141,7 +3141,10 @@ fn two_lines_from_the_centre_of_an_instance_stay_as_they_were_drawn_when_it_goes
         let lines = ends.map(|end| line(&mut s, from, end));
         let [line_a, line_b] = lines.map(|l| named(&s.entity(l).name));
         let held = match is_across {
-            true => G::Perpendicular { line_a, line_b },
+            true => G::Perpendicular {
+                curve_a: line_a,
+                curve_b: line_b,
+            },
             false => G::Collinear { line_a, line_b },
         };
         let drawn = edited(&s, condition(held));

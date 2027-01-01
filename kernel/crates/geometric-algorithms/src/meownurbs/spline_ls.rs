@@ -14,8 +14,9 @@
         reason = "ported solver, to be brought to the three-valued comparisons"
     )
 )]
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Comparison, Vec2, Vec3, compare_with_tolerance, parameter_resolution_at, total_order_key};
 
+use super::domain::greville;
 use super::support::{Banded, MAX_DERS, MAX_ORDER, V3, ders_basis_funs, find_span, powi, v2};
 use pm_numerics::gauss_legendre;
 
@@ -72,6 +73,14 @@ fn unrolled(base: &[f64], p: usize) -> Vec<f64> {
     out.extend_from_slice(base);
     out.extend((1..=p).map(|j| base[j] + l));
     out
+}
+
+/// The place of the i-th of n things in a ring, i taken modulo n, in an order that takes them from both ends of 0 … n −
+/// 1 in turn: things k apart round the ring lie at most 2k apart in it.
+#[inline]
+pub fn folded(i: usize, n: usize) -> usize {
+    let i = i % n;
+    if 2 * i < n { 2 * i } else { 2 * (n - 1 - i) + 1 }
 }
 
 /// Basis values and derivatives at a point: per direction, ders[k][j] for
@@ -167,17 +176,15 @@ impl Grid {
     pub fn apart(&self, a: Vec2, b: Vec2) -> f64 {
         (Vec2::new(self.unwrap_near(a.x, b.x), a.y) - b).length()
     }
-    /// The coordinate x of the axis (0: u, 1: v), in the period of a closed u.
-    fn coordinate(&self, axis: usize, x: f64) -> f64 {
-        if axis == 0 { self.wrap_u(x) } else { x }
-    }
     /// The grid of `new` with a knot line of multiplicity `mult` at each of `us` (the lines u = x) and `vs` (v = y):
-    /// per line the uniform interior knot nearest to it gives way to it, so that the spans stay about as long as
-    /// before. More freedom about the lines than elsewhere, at the cost of `mult` − 1 more control points across each.
+    /// per line the uniform interior knot nearest to it that is left within one span gives way to it, so that the
+    /// spans stay about as long as before. Where lines lie closer together than the spans, the ones without such a knot
+    /// come in addition: no knot farther away goes, for its span has no line of its own. More freedom about the lines
+    /// than elsewhere, at the cost of `mult` − 1 more control points across each, `mult` where no knot gives way.
     ///
     /// # Preconditions
-    /// Each line lies inside the range of its axis; the lines of an axis lie apart and are at most as many as the
-    /// uniform interior knots of that axis; `mult` is at most the degree less two (the curvature stays continuous).
+    /// Each line lies inside the range of its axis; the lines of an axis lie apart; `mult` is at most the degree less
+    /// two (the curvature stays continuous).
     pub fn with_lines(mut self, us: &[f64], vs: &[f64], mult: usize) -> Grid {
         let p = self.p;
         assert!(
@@ -188,7 +195,8 @@ impl Grid {
             let count = k.len() - p - 1;
             let (lo, hi) = (k[p], k[count]);
             let mut uniform: Vec<f64> = k[p + 1..count].to_vec();
-            assert!(lines.len() <= uniform.len(), "at most one line per uniform knot");
+            let span = (hi - lo) / (uniform.len() + 1) as f64;
+            let resolution = parameter_resolution_at(lo.abs().max(hi.abs()));
             let mut inner = Vec::with_capacity(uniform.len() + lines.len() * mult);
             for &x in lines {
                 assert!(
@@ -196,9 +204,13 @@ impl Grid {
                     "a knot line inside the range, got {x} in [{lo}, {hi}]"
                 );
                 let nearest = (0..uniform.len())
-                    .min_by(|&a, &b| (uniform[a] - x).abs().total_cmp(&(uniform[b] - x).abs()))
-                    .expect("a uniform knot is left");
-                uniform.remove(nearest);
+                    .min_by_key(|&k| total_order_key((uniform[k] - x).abs()))
+                    .filter(|&k| {
+                        compare_with_tolerance((uniform[k] - x).abs(), span, resolution) != Comparison::Greater
+                    });
+                if let Some(nearest) = nearest {
+                    uniform.remove(nearest);
+                }
                 inner.extend(std::iter::repeat_n(x, mult));
             }
             inner.extend(uniform);
@@ -262,16 +274,6 @@ impl Grid {
         self.v_inner = closed || self.cv <= self.cu;
         self
     }
-    /// The knot interval of the axis (0: u, 1: v) that holds x, the last one for x at the end of the range.
-    pub fn interval(&self, axis: usize, x: f64) -> (f64, f64) {
-        let (knots, count) = if axis == 0 {
-            (&self.ku, self.cu)
-        } else {
-            (&self.kv, self.cv)
-        };
-        let s = find_span(count - 1, self.p, self.coordinate(axis, x), knots);
-        (knots[s], knots[s + 1])
-    }
     /// The parameters of `per` equal steps in every knot interval of the axis (0: u, 1: v), each at the middle of its
     /// step.
     pub fn within_intervals(&self, axis: usize, per: usize) -> Vec<f64> {
@@ -319,17 +321,33 @@ impl Grid {
     pub fn idx(&self, iu: usize, iv: usize, c: usize) -> usize {
         self.at_scalar(iu, iv) * 3 + c
     }
+    /// The place of function iu along u in the unknowns' order: closed round u the [`folded`] one, so that functions
+    /// with a common cell lie at most 2p apart; iu itself otherwise.
+    #[inline]
+    pub fn folded(&self, iu: usize) -> usize {
+        if self.period.is_some() {
+            folded(iu, self.functions_u())
+        } else {
+            iu
+        }
+    }
+    /// The functions of an axis (0: u, 1: v) at the points of a rule.
+    ///
+    /// # Cost
+    /// O(p²) per point, and as much per cell for the products of its functions.
+    pub fn axis(&self, axis: usize, rule: Rule) -> Axis {
+        if axis == 0 {
+            Axis::new(self.p, &self.ku, self.cu, rule)
+        } else {
+            Axis::new(self.p, &self.kv, self.cv, rule)
+        }
+    }
     /// The unknown of control point (iu, iv) of a scalar field (one per distinct control point, the order of `idx`):
     /// closed round u, function iu is that of iu mod N, in the folded order.
     #[inline]
     pub fn at_scalar(&self, iu: usize, iv: usize) -> usize {
         match self.period {
-            Some(_) => {
-                let n = self.cu - self.p;
-                let i = iu % n;
-                let folded = if 2 * i < n { 2 * i } else { 2 * (n - 1 - i) + 1 };
-                folded * self.cv + iv
-            }
+            Some(_) => self.folded(iu) * self.cv + iv,
             None if self.v_inner => iu * self.cv + iv,
             None => iv * self.cu + iu,
         }
@@ -380,6 +398,47 @@ impl Grid {
         }
         s
     }
+
+    /// The blend of the sides of the net `x`: straight from side to side as far as the sides let it, and `x` along
+    /// them. It takes the positions of the sides only.
+    ///
+    /// Over a grid clamped both ways it is the bilinearly blended patch P + Q − PQ, with P ruled between the sides u =
+    /// start and u = end and Q between v = start and v = end. Round a closed u only the sides of v exist, and it is
+    /// ruled between them.
+    ///
+    /// The result is a net of the same grid: a line lies in its spline space, with the mean of the knots inside the
+    /// support of a function as its control value. It depends linearly on the control points on the border of `x` and
+    /// on no others, it is its own blend, and it is the same whichever side is named first and whichever way the
+    /// parameters run.
+    ///
+    /// # Cost
+    /// Eight control points read per control point written at most, and a net of storage.
+    pub fn blended(&self, x: &[f64]) -> Vec<f64> {
+        let (nu, nv) = (self.functions_u(), self.cv);
+        let share = |knots: &[f64], count: usize, i: usize| {
+            let (start, end) = (knots[self.p], knots[count]);
+            (greville(knots, self.p, i) - start) / (end - start)
+        };
+        let mut blend = vec![0.0; x.len()];
+        for iv in 0..nv {
+            let v = share(&self.kv, self.cv, iv);
+            for iu in 0..nu {
+                for c in 0..3 {
+                    let at = |iu: usize, iv: usize| x[self.idx(iu, iv, c)];
+                    let across_v = |iu: usize| at(iu, 0) * (1.0 - v) + at(iu, nv - 1) * v;
+                    blend[self.idx(iu, iv, c)] = across_v(iu)
+                        + if self.period.is_some() {
+                            0.0
+                        } else {
+                            let u = share(&self.ku, self.cu, iu);
+                            (at(0, iv) - across_v(0)) * (1.0 - u) + (at(nu - 1, iv) - across_v(nu - 1)) * u
+                        };
+                }
+            }
+        }
+        blend
+    }
+
     /// The grid's rectangle: its parameters' ranges, closed round u its period.
     pub fn rectangle(&self) -> [(f64, f64); 2] {
         [(self.ku[self.p], self.ku[self.cu]), (self.kv[self.p], self.kv[self.cv])]
@@ -416,7 +475,7 @@ impl Rule {
 
 /// The Gauss points of one direction: cell by cell, piece by piece, point by
 /// point, with the basis functions' derivatives there.
-struct Axis {
+pub struct Axis {
     rule: Rule,
     /// The rule's weights on [−1, 1].
     gw: Vec<f64>,
@@ -424,9 +483,9 @@ struct Axis {
     len: Vec<f64>,
     /// Per point: its parameter, the first function not zero there (span −
     /// p), and the derivatives 0 ..= rule.ders of the p + 1 functions.
-    x: Vec<f64>,
-    first: Vec<usize>,
-    d: Vec<[[f64; ORDER]; ORDERS]>,
+    pub x: Vec<f64>,
+    pub first: Vec<usize>,
+    pub d: Vec<[[f64; ORDER]; ORDERS]>,
     /// Per cell and derivative order a the integrals over the cell of the
     /// products of its functions' a-th derivatives, ∫ N_i^(a) N_k^(a) (by its
     /// points): a cell's energy where it lies on one side of the rim is
@@ -517,6 +576,13 @@ impl Axis {
     fn per_cell(&self) -> usize {
         self.rule.points * self.rule.pieces
     }
+    /// Per point what it weighs in an integral over the direction; 0 in a cell of no length.
+    pub fn weights(&self) -> Vec<f64> {
+        let points = self.rule.points;
+        (0..self.x.len())
+            .map(|q| self.gw[q % points] * 0.5 * self.len[q / points])
+            .collect()
+    }
 }
 
 /// The grid's basis at the Gauss points of a rule, both ways (computed once
@@ -529,8 +595,8 @@ pub struct TensorGrid {
 impl TensorGrid {
     pub fn new(grid: &Grid, rule: Rule) -> TensorGrid {
         TensorGrid {
-            u: Axis::new(grid.p, &grid.ku, grid.cu, rule),
-            v: Axis::new(grid.p, &grid.kv, grid.cv, rule),
+            u: grid.axis(0, rule),
+            v: grid.axis(1, rule),
         }
     }
 }
@@ -1070,6 +1136,7 @@ pub enum Op {
 /// values of its operator there (from control point (su, sv) on), the
 /// direction in space it measures (the full fill: dir · S), and its weight.
 /// A row of a scalar field (`Layout::Scalar`) measures the field itself.
+#[derive(Clone, PartialEq)]
 pub struct Rows {
     p: usize,
     first: Vec<(usize, usize)>,

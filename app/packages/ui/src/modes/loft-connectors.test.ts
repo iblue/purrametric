@@ -306,6 +306,7 @@ describe('the connectors of the open page', () => {
               twist: 0,
               result: { type: 'solid', operation: { type: 'newBody' } },
               direction: null,
+              orientation: 'followsPath',
             },
       awaiting: [],
       previewable: true,

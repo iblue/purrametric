@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use pm_analysis::AnalysisFaceRef;
-use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::BlendSection;
 use pm_naming::Name;
@@ -19,6 +18,8 @@ use crate::{BoolOp, OperationsWorld};
 pub(super) struct Rims {
     pub(super) edges: [EdgeId; 2],
     pub(super) section: Arc<BlendSection>,
+    /// The radius of the section.
+    radius: f64,
 }
 
 impl Rims {
@@ -52,6 +53,7 @@ impl Rims {
         Some(Self {
             edges,
             section: section.clone(),
+            radius: a.radius,
         })
     }
 
@@ -76,7 +78,7 @@ impl Rims {
         sorted.sort();
         if support_pair(seam)? != sorted
             || seam.is_closed()
-            || !matches!(seam.convexity((seam.t0() + seam.t1()) / 2.0), Convexity::Concave(_))
+            || !seam.convexity((seam.t0() + seam.t1()) / 2.0, self.radius).is_concave()
         {
             return None;
         }
@@ -166,7 +168,7 @@ impl Rims {
         if !result.edges().any(|e| {
             e.faces().all(|f| faces.contains(&f.id()))
                 && bands.iter().all(|n| e.faces().any(|f| f.name() == n))
-                && matches!(e.convexity((e.t0() + e.t1()) / 2.0), Convexity::Concave(_))
+                && e.convexity((e.t0() + e.t1()) / 2.0, self.radius).is_concave()
         }) || result.faces().any(|f| !f.loop_crossings().is_empty())
             || result.crosses_itself()
         {

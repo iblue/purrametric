@@ -12,16 +12,13 @@
 //! Only a line and an arc run on beyond their ends; on any other curve the foot is sought between them.
 
 use std::f64::consts::{PI, TAU};
-use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, representative_from};
 use pm_numerics::{Mat3, Vec3};
 
-use crate::curve::{PlacedCurve, placed_curve};
-use crate::curve_change::CurveChange;
-use crate::entity::EntityGeometry;
-use crate::own_nodes::lying_with_nodes;
+use crate::curve::PlacedCurve;
+use crate::moving_curve::MovingCurve;
 
 /// An end of a curve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,10 +31,7 @@ pub(crate) enum CurveEnd {
 #[derive(Clone, Debug)]
 pub(crate) struct Parallel<P> {
     /// The curve it is beside.
-    pub source: EntityGeometry<P>,
-    /// The places of the fit points the nodes of a spline with nodes of its own belong to ([`lying_with_nodes`]); none
-    /// for every other curve.
-    pub laid: Option<Arc<Vec<Vec3>>>,
+    pub source: MovingCurve<P>,
     /// How far it lies to the left of that; below 0 to the right.
     pub distance: f64,
 }
@@ -84,14 +78,6 @@ fn foot_on(placed: &PlacedCurve, point: Vec3, near: Option<CurveEnd>) -> f64 {
 }
 
 impl<P: Clone> Parallel<P> {
-    /// The source as it lies where `at` puts its points, with how it changes; none where these give no curve.
-    fn placed(&self, at: impl Fn(&P) -> Vec3) -> Option<(PlacedCurve, CurveChange)> {
-        let geometry = lying_with_nodes(&self.source, self.laid.as_ref().map(|laid| laid.as_slice()), at);
-        let placed = placed_curve(&geometry).ok()??;
-        let change = CurveChange::of(&geometry, &placed)?;
-        Some((placed, change))
-    }
-
     /// How far `point` lies from the parallel, the points of the source where `at` puts them.
     ///
     /// # Parameters
@@ -104,9 +90,9 @@ impl<P: Clone> Parallel<P> {
     /// The source is a line, an arc, an ellipse or an arc of one, a conic, a spline or a fixed curve.
     ///
     /// # Cost
-    /// That of the curve and its change ([`CurveChange::of`]), and a projection onto it.
+    /// That of the curve and its change ([`MovingCurve::placed`]), and a projection onto it.
     pub(crate) fn apart(&self, point: Vec3, near: Option<CurveEnd>, at: impl Fn(&P) -> Vec3) -> Option<Apart> {
-        let (placed, change) = self.placed(at)?;
+        let (placed, change) = self.source.placed(at)?;
         let t = foot_on(&placed, point, near);
         let normal = Vec3::Z.cross(placed.curve.derivative(t).normalized()?);
         let changes = change.at(t);
@@ -126,9 +112,9 @@ impl<P: Clone> Parallel<P> {
     /// Those of [`Parallel::apart`]; the source has two ends.
     ///
     /// # Cost
-    /// That of the curve and its change ([`CurveChange::of`]).
+    /// That of the curve and its change ([`MovingCurve::placed`]).
     pub(crate) fn end(&self, end: CurveEnd, at: impl Fn(&P) -> Vec3) -> Option<ParallelEnd> {
-        let (placed, change) = self.placed(at)?;
+        let (placed, change) = self.source.placed(at)?;
         let t = match end {
             CurveEnd::Start => placed.t0,
             CurveEnd::End => placed.t1,
@@ -151,7 +137,9 @@ mod tests {
     use pm_numerics::cos;
 
     use super::*;
-    use crate::entity::{ArcEntity, ConicEntity, ControlPointSplineEntity, InterpolatingSplineEntity, LineEntity};
+    use crate::entity::{
+        ArcEntity, ConicEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
+    };
 
     /// The step by which a point is moved for a difference, in mm.
     const STEP: f64 = 1e-4;
@@ -212,8 +200,10 @@ mod tests {
         for (source, places) in sources() {
             for distance in [1.5, -1.5] {
                 let parallel = Parallel {
-                    source: source.clone(),
-                    laid: None,
+                    source: MovingCurve {
+                        geometry: source.clone(),
+                        laid: None,
+                    },
                     distance,
                 };
                 let end_at = |end, places: &[Vec3]| parallel.end(end, |&p| places[p]).expect("a parallel").place;
@@ -247,8 +237,10 @@ mod tests {
     fn the_end_of_a_parallel_lies_on_it_to_the_left_of_its_source() {
         for (source, places) in sources() {
             let parallel = Parallel {
-                source,
-                laid: None,
+                source: MovingCurve {
+                    geometry: source,
+                    laid: None,
+                },
                 distance: 2.0,
             };
             for end in [CurveEnd::Start, CurveEnd::End] {
@@ -261,11 +253,13 @@ mod tests {
             }
         }
         let line = Parallel {
-            source: EntityGeometry::Line(LineEntity {
-                start: Vec3::ZERO,
-                end: Vec3::X,
-            }),
-            laid: None,
+            source: MovingCurve {
+                geometry: EntityGeometry::Line(LineEntity {
+                    start: Vec3::ZERO,
+                    end: Vec3::X,
+                }),
+                laid: None,
+            },
             distance: 2.0,
         };
         let end = line.end(CurveEnd::End, |&p| p).expect("a parallel").place;
@@ -275,11 +269,13 @@ mod tests {
     #[test]
     fn a_line_and_an_arc_run_on_beyond_their_ends() {
         let line = Parallel {
-            source: EntityGeometry::Line(LineEntity {
-                start: Vec3::ZERO,
-                end: Vec3::X,
-            }),
-            laid: None,
+            source: MovingCurve {
+                geometry: EntityGeometry::Line(LineEntity {
+                    start: Vec3::ZERO,
+                    end: Vec3::X,
+                }),
+                laid: None,
+            },
             distance: 2.0,
         };
         let beyond = line.apart(Vec3::new(7.0, 2.0, 0.0), None, |&p| p).expect("a foot");
@@ -287,13 +283,15 @@ mod tests {
         // A quarter of the circle of the radius 5, counterclockwise, whose left is its inside.
         let on = |angle: f64| Vec3::new(cos(angle), cos(angle - PI / 2.0), 0.0) * 5.0;
         let arc = Parallel {
-            source: EntityGeometry::Arc(ArcEntity {
-                center: Vec3::ZERO,
-                start: on(0.0),
-                mid: on(PI / 4.0),
-                end: on(PI / 2.0),
-            }),
-            laid: None,
+            source: MovingCurve {
+                geometry: EntityGeometry::Arc(ArcEntity {
+                    center: Vec3::ZERO,
+                    start: on(0.0),
+                    mid: on(PI / 4.0),
+                    end: on(PI / 2.0),
+                }),
+                laid: None,
+            },
             distance: 1.0,
         };
         let beyond = arc.apart(Vec3::new(-4.0, 0.0, 0.0), None, |&p| p).expect("a foot");

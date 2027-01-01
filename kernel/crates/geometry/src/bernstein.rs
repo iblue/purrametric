@@ -624,9 +624,19 @@ fn continued_controls<T: Copy, S: JetScalar>(
     blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (at(a), at(b)), out, blend, |n| n);
 }
 
+/// Whether a part of a piece is the whole of it, whose coefficients are then those of the part as they stand.
+fn is_whole(piece: (f64, f64), part: (f64, f64)) -> bool {
+    equal_exact(
+        &part,
+        &piece,
+        "the ends of a part and of its piece, the same numbers where it is whole",
+    )
+}
+
 /// [`continued_controls`] of controls on ranges over [t0, t1] to [a, b], on their middles with a radius per control
 /// ([`blossoms_around`]). The coefficients hold those of the polynomial over exactly [a, b] that every choice of the
-/// controls in their ranges gives, as the blossom in interval arithmetic does, at a fraction of its operations.
+/// controls in their ranges gives, as the blossom in interval arithmetic does, at a fraction of its operations; over
+/// the whole piece they are the controls themselves.
 ///
 /// # Preconditions
 /// t0 < t1 and a ≤ b, all finite; the ranges are finite; `controls` has at most [`SEGMENT_CAPACITY`] entries and
@@ -641,6 +651,10 @@ fn continued_controls_around(
     out: &mut [[Range; 3]],
 ) {
     let n = controls.len();
+    if is_whole((t0, t1), (a, b)) {
+        out.copy_from_slice(controls);
+        return;
+    }
     let width = Range::point(t1).minus(Range::point(t0));
     let at = |x: f64| {
         let fraction = Range::point(x).minus(Range::point(t0)).over(width);
@@ -1435,16 +1449,14 @@ impl<P: InnerProductSpace> Segment<P> {
     /// it has a direction everywhere ([`Segment::unproven_regularity`]).
     ///
     /// The coefficients of the derivative are the differences of neighbouring control points, which such a move changes
-    /// by 2 · `apart`, and by half as much with every halving. A part has a direction whatever the move where they lie
-    /// in a cone below π/2 with that as their noise; it is halved until it has one, or until all of its coefficients are
-    /// no longer than that.
+    /// by up to 2 · `apart`, and with them every value of the derivative: it vanishes where it comes that near to zero
+    /// ([`Segment::comes_near_zero`]).
     ///
     /// # Preconditions
     /// The piece is polynomial; `apart` > 0.
     ///
     /// # Cost
-    /// The cone of the coefficients, O(degree); per place where the piece turns sharply up to log₂(length / `apart`)
-    /// halvings of one or two parts each.
+    /// That of [`Segment::comes_near_zero`] for the derivative: O(degree) where the piece turns nowhere sharply.
     ///
     /// # Examples
     /// ```
@@ -1466,30 +1478,59 @@ impl<P: InnerProductSpace> Segment<P> {
             compare_exact(apart, 0.0, "a bound as given, checked as the precondition") == Ordering::Greater,
             "a piece stands still within a distance above 0, got {apart}"
         );
-        self.vanishes_within(2.0 * apart)
+        let (coefficients, n) = self.derivative_coefficients();
+        // The derivative of a point is zero.
+        n == 0
+            || Segment::polynomial(0.0, 1.0, &coefficients[..n]).comes_near_zero(2.0 * apart, self.coefficient_noise())
     }
 
-    /// [`Segment::stands_still_within`] of a piece whose coefficients of the derivative are moved by up to `change`.
-    fn vanishes_within(&self, change: f64) -> bool {
-        let (coefficients, n) = self.derivative_coefficients();
-        let coefficients = &coefficients[..n];
-        let is_longer = |c: &P| {
+    /// Whether a value of a polynomial piece lies within `near` of zero, up to `rounding`: a least distance between
+    /// `near` and `near` + `rounding` may be told either way.
+    ///
+    /// 1. It does if the value at an end of the piece does, the first or the last coefficient.
+    /// 2. It does not if all coefficients lie farther than `near` along one direction, that of their sum: every value
+    ///    is a mean of them.
+    /// 3. Otherwise both halves are asked. Their coefficients are means of those of the piece, so nothing cancels, and
+    ///    come together with every halving; once they lie within `rounding` of each other, 1 or 2 holds.
+    ///
+    /// # Preconditions
+    /// The piece is polynomial; `near` > 0; `rounding` is some roundings of the coefficients, 0 only for a constant.
+    ///
+    /// # Cost
+    /// O(degree) for a piece that keeps to one side of zero; per place where it comes near zero without coming within
+    /// `near` up to log₂(largest coefficient / `rounding`) halvings of one or two parts, O(degree²) each.
+    fn comes_near_zero(&self, near: f64, rounding: f64) -> bool {
+        let coefficients = &self.points[..=self.degree];
+        let is_beyond = |length: f64, bound: f64| {
             compare_exact(
-                sqrt(c.dot(*c)),
-                change,
-                "a length against the bound of its change: up to it the coefficient may be 0",
+                length,
+                bound,
+                "a length against a bound, which is one up to its rounding by the contract of this function",
             ) == Ordering::Greater
         };
-        if !coefficients.iter().any(is_longer) {
+        let ends = [coefficients[0], coefficients[self.degree]];
+        if ends.iter().any(|end| !is_beyond(sqrt(end.dot(*end)), near + rounding)) {
             return true;
         }
-        if coefficients.iter().all(is_longer) && coefficient_cone_within(coefficients.iter().copied(), change).is_some()
-        {
+        if self.degree == 0 {
             return false;
         }
-        let middle = (self.t0 + self.t1) / 2.0;
-        self.subdivided(self.t0, middle).vanishes_within(change / 2.0)
-            || self.subdivided(middle, self.t1).vanishes_within(change / 2.0)
+        let sum = coefficients.iter().fold(P::ZERO, |sum, &c| sum + c);
+        let length = sqrt(sum.dot(sum));
+        if coefficients.iter().all(|c| is_beyond(c.dot(sum), near * length)) {
+            return false;
+        }
+        self.subdivided(0.0, 0.5).over_unit().comes_near_zero(near, rounding)
+            || self.subdivided(0.5, 1.0).over_unit().comes_near_zero(near, rounding)
+    }
+
+    /// The same piece over the parameters [0, 1], whose middle is exact however often it is halved.
+    fn over_unit(self) -> Segment<P> {
+        Segment {
+            t0: 0.0,
+            t1: 1.0,
+            ..self
+        }
     }
 
     /// Every part of the piece whose regularity stays unproven ([`Segment::unproven_regularity`] finds the first),
@@ -1548,24 +1589,202 @@ impl<P: InnerProductSpace> Segment<P> {
     }
 }
 
+/// The Bernstein coefficients of a polynomial and its first K − 1 derivatives over one part of its parameter, computed
+/// on numbers, with one bound per order: the exact coefficients lie within `radius[k]` of `points[k]` in every
+/// coordinate ([`PartControls::over`]). `count` of them belong to the polynomial itself, one fewer to each derivative,
+/// down to one.
+struct PartControls<const K: usize, const P: usize> {
+    points: [[[f64; 3]; P]; K],
+    radius: [UpperBound; K],
+    count: usize,
+}
+
+/// The roundings of a derived coefficient s (q − p), s the degree over the width, in units of u times its magnitude:
+/// the difference one, the width one and the factor by it one, their product one, four, and one more for the second
+/// order and for the magnitude as computed. Follows from the steps in [`PartControls::over`].
+const DERIVATION_ROUNDINGS: f64 = 5.0;
+
+/// The roundings of one step a + (b − a) x at an argument x that is itself computed, as the fraction (t − t₀) / (t₁ −
+/// t₀), in units of u · max(1, |x|) (|a| + |b|): [`STEP_ROUNDINGS`] at the number x, and three of x itself with one for
+/// the second order, which move the step by 4u |x| |b − a|. Follows from the step.
+const FRACTION_STEP_ROUNDINGS: f64 = STEP_ROUNDINGS + 4.0;
+
+impl<const K: usize, const P: usize> PartControls<K, P> {
+    /// The coefficients of the polynomial piece `piece` over `part`, which may reach beyond it. The derivatives are
+    /// formed over the whole piece and then taken to the part by their blossoms, on numbers alone.
+    ///
+    /// The bound of an order, with M its largest coefficient over the piece: a derived coefficient carries what the two
+    /// it is taken from carry, 2s E for the factor s, and its own roundings ([`DERIVATION_ROUNDINGS`]). A step at x
+    /// takes a deviation E of both coefficients to at most g E, g = |1 − x| + |x|, which is 1 within the piece, and
+    /// their magnitude likewise, and adds [`FRACTION_STEP_ROUNDINGS`] · u · max(1, |x|) · 2M. So after n steps with the
+    /// larger g and |x| of both ends the deviation is at most gⁿ (E + n (2 · 9u · max(1, |x|) · M + the subnormal
+    /// part)), the growth of the magnitude by the roundings themselves within [`CUT_GROWTH`]. Over the whole piece no
+    /// step is taken.
+    ///
+    /// # Preconditions
+    /// `piece` is polynomial with at most P coefficients, over a finite range of positive width; the ends of `part` are
+    /// finite and ordered.
+    ///
+    /// # Cost
+    /// O(K · degree²) steps on numbers, about ten operations on bounds per order, no allocation.
+    fn over(piece: &Segment<Vec3>, part: (f64, f64)) -> Self {
+        let count = piece.degree + 1;
+        let width = piece.t1 - piece.t0;
+        let at = |t: f64| (t - piece.t0) / width;
+        let ends = [at(part.0), at(part.1)];
+        let whole = is_whole((piece.t0, piece.t1), part);
+        let widened = |x: UpperBound| x.scaled(1.0 + 2.0 * FRACTION_STEP_ROUNDINGS * UNIT_ROUNDOFF);
+        let (mut reach, mut growth) = (UpperBound::new(1.0), UpperBound::new(1.0));
+        for (t, x) in [(part.0, ends[0]), (part.1, ends[1])] {
+            let size = widened(UpperBound::new(x.abs()));
+            reach = reach.larger(size);
+            // Within the piece both weights are positive and add up to one, exactly.
+            let inside = compare_exact(t, piece.t0, "an end of a part against the piece") != Ordering::Less
+                && compare_exact(t, piece.t1, "an end of a part against the piece") != Ordering::Greater;
+            if !inside {
+                growth = growth.larger(widened(UpperBound::apart(1.0, x)) + size);
+            }
+        }
+        let step = UpperBound::new(2.0 * FRACTION_STEP_ROUNDINGS * UNIT_ROUNDOFF) * reach;
+        let mut controls = [[0.0; 3]; P];
+        for (slot, &p) in controls.iter_mut().zip(&piece.points[..count]) {
+            *slot = p.coordinates();
+        }
+        let mut result = Self {
+            points: [[[0.0; 3]; P]; K],
+            radius: [UpperBound::ZERO; K],
+            count,
+        };
+        let mut carried = UpperBound::ZERO;
+        for k in 0..K {
+            let n = result.count_of(k);
+            if k > 0 {
+                if k >= count {
+                    // The derivatives above the degree vanish, exactly.
+                    break;
+                }
+                let scale = n as f64 / width;
+                for i in 0..n {
+                    let (p, q) = (controls[i], controls[i + 1]);
+                    controls[i] = std::array::from_fn(|d| (q[d] - p[d]) * scale);
+                }
+                carried =
+                    carried.scaled(2.0) * UpperBound::new(scale).scaled(1.0 + DERIVATION_ROUNDINGS * UNIT_ROUNDOFF);
+            }
+            let largest = controls[..n]
+                .iter()
+                .flatten()
+                .fold(UpperBound::ZERO, |m, c| m.larger(UpperBound::new(c.abs())));
+            if k > 0 {
+                carried =
+                    carried + largest.scaled(DERIVATION_ROUNDINGS * UNIT_ROUNDOFF) + UpperBound::new(STEP_UNDERFLOW);
+            }
+            if whole || n == 1 {
+                result.points[k] = controls;
+                result.radius[k] = carried;
+                continue;
+            }
+            let blend =
+                |p: [f64; 3], q: [f64; 3], x: f64| -> [f64; 3] { std::array::from_fn(|d| p[d] + (q[d] - p[d]) * x) };
+            let ends = (ends[0], ends[1]);
+            blossom_row::<P, _, _>(&controls[..n], ends, &mut result.points[k][..n], blend, |n| {
+                n.div_ceil(2)
+            });
+            let steps = UpperBound::new((n - 1) as f64);
+            let added = steps * (step * largest.scaled(CUT_GROWTH) + UpperBound::new(STEP_UNDERFLOW));
+            result.radius[k] = growth.power(n - 1) * (carried + added);
+        }
+        result
+    }
+
+    /// The number of coefficients of the derivative of order `k`.
+    fn count_of(&self, k: usize) -> usize {
+        self.count.saturating_sub(k).max(1)
+    }
+
+    /// The two sets of coefficients of order `k` as they are compared.
+    fn against<'a>(&'a self, other: &'a Self, k: usize) -> ControlsOnPart<'a> {
+        let n = self.count_of(k);
+        ControlsOnPart {
+            points: [&self.points[k][..n], &other.points[k][..n]],
+            radii: [self.radius[k], other.radius[k]],
+        }
+    }
+}
+
+/// The Bernstein coefficients of one derivative of two polynomials of the same degree over the same part of their
+/// parameter ([`Segment::compare_polynomial_controls_over`]): each polynomial there is a convex combination of its own
+/// with the same weights as the other.
+///
+/// Invariant: the exact coefficients lie within `radii[i]` of `points[i]` in every coordinate, and both have as many.
+pub struct ControlsOnPart<'a> {
+    points: [&'a [[f64; 3]]; 2],
+    radii: [UpperBound; 2],
+}
+
+impl ControlsOnPart<'_> {
+    /// An upper bound of the distance of the two at corresponding parameters: the largest difference of two
+    /// coefficients, the difference of the polynomials being the convex combination of these.
+    ///
+    /// # Cost
+    /// O(degree) operations.
+    pub fn distance(&self) -> UpperBound {
+        let differences = self.points[0]
+            .iter()
+            .zip(self.points[1])
+            .map(|(p, q)| std::array::from_fn::<_, 3, _>(|d| Range::point(UpperBound::apart(p[d], q[d]).value())));
+        let radius = self.radii[0] + self.radii[1];
+        UpperBound::longest_over(differences) + UpperBound::length_over([Range::point(radius.value()); 3])
+    }
+
+    /// Whether the dot product of the two is proven positive at every pair of parameters of the part, not only at
+    /// corresponding ones: that of every pair of coefficients is.
+    ///
+    /// # Cost
+    /// O(degree²) operations on numbers.
+    pub fn point_the_same_way(&self) -> bool {
+        // Each coordinate of a coefficient is at most `size`, exact ones included, so a product of two vectors errs by
+        // the products of the radii with the sizes, and by its own roundings: three products and two sums, at most 5u
+        // times the sum of three products of the sizes, with one for the second order.
+        const DOT_ROUNDINGS: f64 = 6.0;
+        let size = |i: usize| {
+            let largest = self.points[i]
+                .iter()
+                .flatten()
+                .fold(UpperBound::ZERO, |m, c| m.larger(UpperBound::new(c.abs())));
+            largest + self.radii[i]
+        };
+        let [p, q] = [size(0), size(1)];
+        let moved = self.radii[0] * q + self.radii[1] * p + (p * q).scaled(DOT_ROUNDINGS * UNIT_ROUNDOFF);
+        let error = moved.scaled(3.0) + UpperBound::new(3.0 * STEP_UNDERFLOW);
+        self.points[0].iter().all(|a| {
+            self.points[1].iter().all(|b| {
+                let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                compare_exact(dot, error.value(), "a product against the bound of its error") == Ordering::Greater
+            })
+        })
+    }
+}
+
 impl Segment<Vec3> {
-    /// Visit corresponding Bernstein coefficients of two polynomials and their first K − 1
-    /// derivatives. Uses the same parameter interval for both, including continuations.
+    /// Compare two polynomials of the same degree and their first K − 1 derivatives over a part of their parameter by
+    /// their Bernstein coefficients there. Uses the same parameter interval for both, including continuations.
     ///
     /// # Parameters
     /// - `other` supplies the second polynomial.
     /// - `part` is the closed interval for the comparison.
-    /// - `visit` receives the order, then the two enclosures in control order.
+    /// - `visit` receives each order from 0 and the coefficients of both polynomials for it.
     ///
     /// # Returns
-    /// Per derivative order, an upper bound on the separation at corresponding parameters.
-    /// The difference polynomial lies in the convex hull of the coefficient differences.
+    /// Per derivative order, an upper bound on the separation at corresponding parameters
+    /// ([`ControlsOnPart::distance`]).
     ///
     /// # Preconditions
     /// The degrees agree. Both pieces and `part` satisfy [`Self::polynomial_controls_over`].
     ///
     /// # Cost
-    /// Two calls of [`Self::polynomial_controls_over`] and K fixed buffers on the stack.
+    /// O(K · degree²) steps on numbers and O(K) operations on bounds per polynomial ([`PartControls::over`]), none of
+    /// the steps for a polynomial whose piece is the part itself; fixed buffers on the stack, no allocation.
     ///
     /// # Examples
     /// ```
@@ -1574,36 +1793,61 @@ impl Segment<Vec3> {
     ///
     /// let a = Segment::polynomial(0.0, 1.0, &[Vec3::ZERO, Vec3::X]);
     /// let b = Segment::polynomial(1.0, 2.0, &[Vec3::X, Vec3::X * 2.0]);
-    /// a.compare_polynomial_controls_over::<2>(&b, (0.5, 1.5), |_, left, right| {
-    ///     // These lines have the same continuation and slope on the common interval.
-    ///     for (p, q) in left.iter().zip(right) {
-    ///         assert!(p[0].meet_exact(q[0]).is_some());
-    ///     }
+    /// // These lines have the same continuation and slope on the common interval: what is left are the roundings.
+    /// let [apart, turned] = a.compare_polynomial_controls_over::<2>(&b, (0.5, 1.5), |order, both| {
+    ///     assert!(order == 0 || both.point_the_same_way());
     /// });
+    /// assert!(apart.value() < 1e-13 && turned.value() < 1e-13);
     /// ```
     pub fn compare_polynomial_controls_over<const K: usize>(
         &self,
         other: &Self,
         part: (f64, f64),
-        mut visit: impl FnMut(usize, &[[Range; 3]], &[[Range; 3]]),
+        visit: impl FnMut(usize, ControlsOnPart<'_>),
     ) -> [UpperBound; K] {
         assert_eq!(
             self.degree, other.degree,
             "coefficient comparison requires the same degree"
         );
-        let mut controls = [[[Range::point(0.0); 3]; SEGMENT_CAPACITY]; K];
-        self.polynomial_controls_over::<K>(part, |k, x| controls[k][..x.len()].copy_from_slice(x));
-        let mut distance = [UpperBound::ZERO; K];
-        other.polynomial_controls_over::<K>(part, |k, y| {
-            let x = &controls[k][..y.len()];
-            distance[k] = x
-                .iter()
-                .zip(y)
-                .map(|(a, b)| UpperBound::length_over::<3>(std::array::from_fn(|i| a[i].minus(b[i]))))
-                .fold(UpperBound::ZERO, UpperBound::larger);
-            visit(k, x, y);
+        // As in [`derivative_coefficient_ranges`]: the buffers of nearly every piece need only the places of a quintic.
+        const QUINTIC_POINTS: usize = 6;
+        if self.degree < QUINTIC_POINTS {
+            self.compare_within::<K, QUINTIC_POINTS>(other, part, visit)
+        } else {
+            self.compare_within::<K, SEGMENT_CAPACITY>(other, part, visit)
+        }
+    }
+
+    /// [`Self::compare_polynomial_controls_over`] with buffers of P places, at least as many as there are coefficients.
+    fn compare_within<const K: usize, const P: usize>(
+        &self,
+        other: &Self,
+        part: (f64, f64),
+        mut visit: impl FnMut(usize, ControlsOnPart<'_>),
+    ) -> [UpperBound; K] {
+        let [p, q] = [self, other].map(|piece| {
+            piece.assert_polynomial_over(part);
+            PartControls::<K, P>::over(piece, part)
         });
-        distance
+        std::array::from_fn(|k| {
+            let distance = p.against(&q, k).distance();
+            visit(k, p.against(&q, k));
+            distance
+        })
+    }
+
+    /// Asserts the preconditions of [`Self::polynomial_controls_over`].
+    fn assert_polynomial_over(&self, part: (f64, f64)) {
+        assert!(!self.rational, "derivative polynomials require a polynomial piece");
+        assert!(
+            pm_numerics::is_finite_range(self.t0, self.t1)
+                && compare_exact(self.t0, self.t1, "the two knots defining the piece") == Ordering::Less,
+            "a derivative polynomial requires a finite span of positive width"
+        );
+        assert!(
+            pm_numerics::is_finite_range(part.0, part.1),
+            "the ends must be finite and ordered"
+        );
     }
 
     /// Calls `visit` for orders 0 through K − 1 with enclosures of the Bernstein coefficients
@@ -1647,16 +1891,7 @@ impl Segment<Vec3> {
         part: (f64, f64),
         mut visit: impl FnMut(usize, &[[Range; 3]]),
     ) {
-        assert!(!self.rational, "derivative polynomials require a polynomial piece");
-        assert!(
-            pm_numerics::is_finite_range(self.t0, self.t1)
-                && compare_exact(self.t0, self.t1, "the two knots defining the piece") == Ordering::Less,
-            "a derivative polynomial requires a finite span of positive width"
-        );
-        assert!(
-            pm_numerics::is_finite_range(part.0, part.1),
-            "the ends must be finite and ordered"
-        );
+        self.assert_polynomial_over(part);
         let domain = (self.t0, self.t1);
         let mut points = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
         for (slot, &p) in points.iter_mut().zip(&self.points[..=self.degree]) {
@@ -1772,14 +2007,6 @@ impl<P: VectorSpace> Segment<P> {
     {
         let n = self.degree;
         let span = (self.t0, self.t1);
-        let of_moved = |coefficients: &[[Range; D]], by: [Range; D]| {
-            with_places::<SEGMENT_CAPACITY, _, _>(coefficients.len(), [Range::point(0.0); D], |moved| {
-                for (moved, c) in moved.iter_mut().zip(coefficients) {
-                    *moved = std::array::from_fn(|d| c[d].plus(by[d]));
-                }
-                norms(moved)
-            })
-        };
         let by = ranges_of(shift);
         let mut bounds = [[UpperBound::ZERO; K]; M];
         let set = |bounds: &mut [[UpperBound; K]; M], k: usize, values: [UpperBound; M]| {
@@ -1790,7 +2017,7 @@ impl<P: VectorSpace> Segment<P> {
         let points = self.point_ranges();
         if !self.rational {
             derivative_coefficient_ranges::<D, K>(&points[..=n], span, part, |k, c| {
-                let values = if k == 0 { of_moved(c, by) } else { norms(c) };
+                let values = if k == 0 { norms_of_moved(c, by, norms) } else { norms(c) };
                 set(&mut bounds, k, values);
             });
             return bounds;
@@ -1799,57 +2026,118 @@ impl<P: VectorSpace> Segment<P> {
         for (slot, &w) in weights.iter_mut().zip(&self.weights[..=n]) {
             *slot = [Range::point(w)];
         }
-        // The projected points of the part, H / w on ranges, and the least weight there.
-        let mut projected = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
-        let mut lightest = f64::INFINITY;
-        let mut cut_weights = [Range::point(1.0); SEGMENT_CAPACITY];
-        derivative_coefficient_ranges::<1, 1>(&weights[..=n], span, part, |_, c| {
-            for (slot, w) in cut_weights.iter_mut().zip(c) {
-                *slot = w[0];
-                lightest = smaller_exact(
-                    lightest,
-                    w[0].lo(),
-                    "weights of one piece, the lightest of which bounds it; a tie changes nothing",
-                );
-            }
-        });
-        derivative_coefficient_ranges::<D, 1>(&points[..=n], span, part, |_, c| {
-            for ((slot, h), w) in projected.iter_mut().zip(c).zip(&cut_weights) {
-                *slot = std::array::from_fn(|d| h[d].over(*w));
-            }
-        });
-        let projected = &projected[..=n];
-        set(&mut bounds, 0, of_moved(projected, by));
         let centre = self.subdivided(part.0, part.1).hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
-        let centre = ranges_of(centre);
-        // G = H − c w on ranges.
-        let mut centred = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
-        for (slot, (h, w)) in centred.iter_mut().zip(points[..=n].iter().zip(&weights[..=n])) {
-            *slot = std::array::from_fn(|d| h[d].minus(centre[d].times(w[0])));
-        }
-        let lightest = LowerBound::new(lightest);
-        let mut about = [[UpperBound::ZERO; K]; M];
-        let negative: [Range; D] = std::array::from_fn(|d| Range::point(0.0).minus(centre[d]));
-        set(&mut about, 0, of_moved(projected, negative));
-        let mut changes = [UpperBound::ZERO; K];
-        derivative_coefficient_ranges::<1, K>(&weights[..=n], span, part, |k, c| {
-            changes[k] = magnitude_of(c);
-        });
-        let mut centred_bounds = [[UpperBound::ZERO; K]; M];
-        derivative_coefficient_ranges::<D, K>(&centred[..=n], span, part, |k, c| {
-            set(&mut centred_bounds, k, norms(c));
-        });
-        for i in 0..M {
-            for m in 1..K {
-                let carried: UpperBound = (1..=m)
-                    .map(|k| UpperBound::new(binomial(m, k)) * (changes[k] * about[i][m - k]))
-                    .sum();
-                about[i][m] = (centred_bounds[i][m] + carried).over(lightest);
-                bounds[i][m] = about[i][m];
-            }
-        }
-        bounds
+        quotient_bounds(
+            &points[..=n],
+            &weights[..=n],
+            (span, part),
+            (ranges_of(centre), by),
+            norms,
+        )
     }
+}
+
+/// The largest of the `coefficients`, each moved by `by`, in each of the seminorms `norms`.
+fn norms_of_moved<const D: usize, const M: usize>(
+    coefficients: &[[Range; D]],
+    by: [Range; D],
+    norms: impl Fn(&[[Range; D]]) -> [UpperBound; M],
+) -> [UpperBound; M] {
+    with_places::<SEGMENT_CAPACITY, _, _>(coefficients.len(), [Range::point(0.0); D], |moved| {
+        for (moved, c) in moved.iter_mut().zip(coefficients) {
+            *moved = std::array::from_fn(|d| c[d].plus(by[d]));
+        }
+        norms(moved)
+    })
+}
+
+/// The bounds of [`Segment::derivative_bounds_over`] for a rational piece H / w, from the ranges of its homogeneous
+/// points and of its weights.
+///
+/// # Parameters
+/// - `points`, `weights`: the Bernstein coefficients of H and of w, each a range that holds the exact one.
+/// - `span`, `part`: the range of the piece and the part of it the bounds hold over.
+/// - `centre`, `by`: the point c about which the quotient is taken, any point, best one amid the piece, and the vector
+///   by which the value is moved for its own bound (entry 0).
+/// - `norms`: as there.
+///
+/// # Preconditions
+/// Those of [`Segment::derivative_bounds_over`]; as many weights as points, all positive.
+///
+/// # Cost
+/// That of [`Segment::derivative_bounds_over`].
+fn quotient_bounds<const D: usize, const K: usize, const M: usize>(
+    points: &[[Range; D]],
+    weights: &[[Range; 1]],
+    (span, part): ((f64, f64), (f64, f64)),
+    (centre, by): ([Range; D], [Range; D]),
+    norms: impl Fn(&[[Range; D]]) -> [UpperBound; M] + Copy,
+) -> [[UpperBound; K]; M] {
+    let n = points.len() - 1;
+    let mut bounds = [[UpperBound::ZERO; K]; M];
+    let set = |bounds: &mut [[UpperBound; K]; M], k: usize, values: [UpperBound; M]| {
+        for (b, v) in bounds.iter_mut().zip(values) {
+            b[k] = v;
+        }
+    };
+    // The projected points of the part, H / w on ranges, and the least weight there.
+    let mut projected = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+    let mut lightest = f64::INFINITY;
+    let mut cut_weights = [Range::point(1.0); SEGMENT_CAPACITY];
+    derivative_coefficient_ranges::<1, 1>(weights, span, part, |_, c| {
+        for (slot, w) in cut_weights.iter_mut().zip(c) {
+            *slot = w[0];
+            lightest = smaller_exact(
+                lightest,
+                w[0].lo(),
+                "weights of one piece, the lightest of which bounds it; a tie changes nothing",
+            );
+        }
+    });
+    derivative_coefficient_ranges::<D, 1>(points, span, part, |_, c| {
+        for ((slot, h), w) in projected.iter_mut().zip(c).zip(&cut_weights) {
+            *slot = std::array::from_fn(|d| h[d].over(*w));
+        }
+    });
+    let projected = &projected[..=n];
+    set(&mut bounds, 0, norms_of_moved(projected, by, norms));
+    // G = H − c w on ranges.
+    let mut centred = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+    for (slot, (h, w)) in centred.iter_mut().zip(points.iter().zip(weights)) {
+        *slot = std::array::from_fn(|d| h[d].minus(centre[d].times(w[0])));
+    }
+    let lightest = LowerBound::new(lightest);
+    let mut about = [[UpperBound::ZERO; K]; M];
+    let negative: [Range; D] = std::array::from_fn(|d| Range::point(0.0).minus(centre[d]));
+    set(&mut about, 0, norms_of_moved(projected, negative, norms));
+    let mut changes = [UpperBound::ZERO; K];
+    derivative_coefficient_ranges::<1, K>(weights, span, part, |k, c| {
+        changes[k] = magnitude_of(c);
+    });
+    let mut centred_bounds = [[UpperBound::ZERO; K]; M];
+    derivative_coefficient_ranges::<D, K>(&centred[..=n], span, part, |k, c| {
+        set(&mut centred_bounds, k, norms(c));
+    });
+    for i in 0..M {
+        for m in 1..K {
+            let carried: UpperBound = (1..=m)
+                .map(|k| UpperBound::new(binomial(m, k)) * (changes[k] * about[i][m - k]))
+                .sum();
+            about[i][m] = (centred_bounds[i][m] + carried).over(lightest);
+            bounds[i][m] = about[i][m];
+        }
+    }
+    bounds
+}
+
+/// The factor between the k-th derivative of a polynomial of degree n over the range and the k-th differences of its
+/// Bernstein coefficients: n!/(n − k)! / widthᵏ, multiplied out factor by factor, on ranges rounded outward.
+///
+/// # Preconditions
+/// k ≤ n; the range has a width.
+fn difference_factor(n: usize, k: usize, (lo, hi): (f64, f64)) -> Range {
+    let width = Range::point(hi).minus(Range::point(lo));
+    ((n - k + 1)..=n).fold(Range::point(1.0), |f, m| f.times(Range::point(m as f64).over(width)))
 }
 
 /// Bounds of the mixed partial derivatives of a patch, entry [i][j] of ∂uⁱ ∂vʲ, up to the order
@@ -1872,6 +2160,11 @@ pub struct Patch {
     pub(crate) points: [Vec3; PATCH_CAPACITY],
     pub(crate) weights: [f64; PATCH_CAPACITY],
     pub(crate) rational: bool,
+    /// Whether the patch is known to have the same weights in every row, up to the rounding of the cuts that made it:
+    /// they change only along v. Its derivatives along u then have the denominator w(v) as well, which bounds them
+    /// more tightly ([`Patch::higher_derivative_bounds`]). Set by a surface whose control points are weighted so, and
+    /// kept by a cut; false says nothing.
+    pub(crate) weights_only_across: bool,
 }
 
 /// The projected points H / w of the coefficients `points` with their `weights`; the points as they stand where there
@@ -1977,6 +2270,7 @@ impl Patch {
             points: [Vec3::ZERO; PATCH_CAPACITY],
             weights: [1.0; PATCH_CAPACITY],
             rational,
+            weights_only_across: false,
         }
     }
 
@@ -2296,11 +2590,6 @@ impl Patch {
         );
         let (p, q) = (self.degree_u, self.degree_v);
         let r = self.region;
-        // n!/(n − k)! / widthᵏ, multiplied out factor by factor, on ranges rounded outward.
-        let factor = |n: usize, k: usize, lo: f64, hi: f64| {
-            let width = Range::point(hi).minus(Range::point(lo));
-            ((n - k + 1)..=n).fold(Range::point(1.0), |f, m| f.times(Range::point(m as f64).over(width)))
-        };
         // The orders of the derivatives in each direction, 0 to the fourth; the bound of (i, j) at i · ORDERS + j.
         const ORDERS: usize = NEXT_DERIVATIVE_ORDER + 1;
         let mut bounds = [UpperBound::ZERO; ORDERS * ORDERS];
@@ -2348,8 +2637,8 @@ impl Patch {
                         .take(p - i + 1)
                         .flat_map(|row| row[..=q - j].iter().copied()),
                 );
-                let scale = factor(p, i, r.min.x, r.max.x)
-                    .times(factor(q, j, r.min.y, r.max.y))
+                let scale = difference_factor(p, i, (r.min.x, r.max.x))
+                    .times(difference_factor(q, j, (r.min.y, r.max.y)))
                     .largest_magnitude();
                 bounds[i * ORDERS + j] = largest * UpperBound::new(scale);
             }
@@ -2370,7 +2659,8 @@ impl Patch {
     /// largest distance of a projected point from c (S is their convex combination, the weights being positive), and
     /// A_α = (|∂^α G| + Σ C(α, β) |∂^β w| A_{α−β}) / w_min, the derivatives of the polynomials G and w bounded by their
     /// coefficients ([`Patch::coefficient_derivative_bounds`]) and w_min the lightest weight. Every quantity on ranges
-    /// rounded outward or as an [`UpperBound`].
+    /// rounded outward or as an [`UpperBound`]. Rational with weights that change only along v: row by row
+    /// ([`Patch::bounds_by_rows`]).
     ///
     /// # Preconditions
     /// The region has a width in both directions.
@@ -2399,6 +2689,9 @@ impl Patch {
                 Range::coordinates_of(self.points[k])
             });
             return taken(&bounds);
+        }
+        if self.weights_only_across {
+            return taken(&self.bounds_by_rows(highest));
         }
         let count = self.places();
         let projected = |k: usize| Range::coordinates_of(self.points[k]).map(|h| h.over(Range::point(self.weights[k])));
@@ -2443,6 +2736,66 @@ impl Patch {
             }
         }
         taken(&about)
+    }
+
+    /// Bounds of |∂uᵃ ∂vᵇ S| over the patch for a + b ≤ `highest`, the others 0, of a rational patch whose weights
+    /// change only along v.
+    ///
+    /// The denominator w(v) does not depend on u. So S = Σᵢ Bᵢ(u) Hᵢ(v) / w(v) with the row Hᵢ of the homogeneous
+    /// points, and ∂uᵃ S is the same sum of the rows of the a-th differences along u, times p!/(p − a)! / Δuᵃ: a convex
+    /// combination of rational curves in v, each bounded about its own centroid ([`quotient_bounds`]). A derivative
+    /// across the patch so depends on the width of its rows and not on their distance from one another, by which a
+    /// bound about one centre of the whole patch grows with the length of the patch along u.
+    ///
+    /// # Preconditions
+    /// The patch is rational and has [`Patch::weights_only_across`]; `highest` ≤ [`NEXT_DERIVATIVE_ORDER`]. The region
+    /// has a width in both directions.
+    ///
+    /// # Cost
+    /// [`quotient_bounds`] for each row of the differences of the orders 0 to `highest`, at most 5 (p + 1); no
+    /// allocation.
+    fn bounds_by_rows(&self, highest: usize) -> MixedBounds {
+        const ORDERS: usize = NEXT_DERIVATIVE_ORDER + 1;
+        assert!(
+            self.rational && self.weights_only_across,
+            "the weights of the patch change only along v"
+        );
+        let (p, across) = (self.degree_u, self.degree_v + 1);
+        let r = self.region;
+        let (along_u, along_v) = ((r.min.x, r.max.x), (r.min.y, r.max.y));
+        let mut weights = [[Range::point(1.0); 1]; SEGMENT_CAPACITY];
+        for (slot, &w) in weights.iter_mut().zip(&self.weights[..across]) {
+            *slot = [Range::point(w)];
+        }
+        let weights = &weights[..across];
+        let still = [Range::point(0.0); 3];
+        let mut rows = [still; PATCH_CAPACITY];
+        for (slot, &h) in rows.iter_mut().zip(&self.points[..self.places()]) {
+            *slot = Range::coordinates_of(h);
+        }
+        let mut bounds: MixedBounds = [[UpperBound::ZERO; ORDERS]; ORDERS];
+        for (a, bounds) in bounds.iter_mut().enumerate().take(p.min(highest) + 1) {
+            if a > 0 {
+                for k in 0..(p - a + 1) * across {
+                    rows[k] = std::array::from_fn(|d| rows[k + across][d].minus(rows[k][d]));
+                }
+            }
+            let scale = UpperBound::new(difference_factor(p, a, along_u).largest_magnitude());
+            for row in rows.chunks_exact(across).take(p - a + 1) {
+                let sum = row.iter().zip(weights).fold([0.0; 3], |sum, (h, w)| {
+                    std::array::from_fn(|d| sum[d] + h[d].middle() / w[0].middle())
+                });
+                let centre = sum.map(|x| Range::point(x / across as f64));
+                let [of_row] =
+                    quotient_bounds::<3, ORDERS, 1>(row, weights, (along_v, along_v), (centre, still), |vectors| {
+                        [length_of(vectors)]
+                    });
+                for (bound, of_row) in bounds.iter_mut().zip(of_row).take(highest - a + 1) {
+                    *bound = bound.larger(of_row * scale);
+                }
+            }
+        }
+        bounds
     }
 
     /// The column j (all i) as a segment in u.
@@ -2547,6 +2900,7 @@ impl Patch {
         out.degree_u = self.degree_u;
         out.degree_v = self.degree_v;
         out.rational = self.rational;
+        out.weights_only_across = self.weights_only_across;
         let across = self.degree_v + 1;
         let count = (self.degree_u + 1) * across;
         let (points, weights) = (&mut out.points[..count], &mut out.weights[..count]);
@@ -2596,7 +2950,9 @@ impl Patch {
 
     /// The coordinate ranges of the partial derivative in u (`along_u`) or v.
     /// Encloses the convex hull of [the derivative coefficients](Self::partial_coefficients)
-    /// of the stored polynomial, rounding each operation outwards.
+    /// of the stored polynomial, rounding each operation outwards. A rational patch S = H / w has
+    /// the derivative ((H − c w)′ − (S − c) w′) / w for every point c; with c in the middle of its
+    /// points each factor is enclosed on its own.
     ///
     /// # Parameters
     /// - `along_u` selects the u derivative when true and the v derivative otherwise.
@@ -2605,10 +2961,11 @@ impl Patch {
     /// Enclosures of the x, y and z components over the whole patch.
     ///
     /// # Preconditions
-    /// The patch is not rational and has a positive width in the chosen direction.
+    /// The patch has a positive width in the chosen direction.
     ///
     /// # Cost
-    /// One pass over adjacent pairs of controls, without allocation.
+    /// One pass over adjacent pairs of controls, without allocation; for a rational patch
+    /// two more over its controls.
     ///
     /// # Examples
     /// ```
@@ -2626,6 +2983,9 @@ impl Patch {
     /// assert!(z.lo() <= 0.0 && z.hi() >= 1.0);
     /// ```
     pub fn partial_ranges(&self, along_u: bool) -> [Range; 3] {
+        if self.rational {
+            return self.rational_partial_ranges(along_u);
+        }
         let (degree, lo, hi, pairs) = self.partial_pairs(along_u);
         let scale = Range::point(degree as f64).over(Range::point(hi).minus(Range::point(lo)));
         pairs
@@ -2638,12 +2998,52 @@ impl Patch {
             .map(|d| d.times(scale))
     }
 
+    /// [`Self::partial_ranges`] of a rational patch.
+    fn rational_partial_ranges(&self, along_u: bool) -> [Range; 3] {
+        let count = (self.degree_u + 1) * (self.degree_v + 1);
+        let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
+        let weight = |k: usize| Range::point(self.weights[k]);
+        let shifted = |k: usize| -> [Range; 3] {
+            let (point, c) = (Range::coordinates_of(self.points[k]), Range::coordinates_of(centre));
+            std::array::from_fn(|i| point[i].minus(c[i].times(weight(k))))
+        };
+        let union = |a: [Range; 3], b: [Range; 3]| std::array::from_fn(|i| a[i].union(b[i]));
+        let offset = (0..count)
+            .map(|k| shifted(k).map(|h| h.over(weight(k))))
+            .reduce(union)
+            .expect("a patch has controls");
+        let weights = (0..count)
+            .map(weight)
+            .reduce(Range::union)
+            .expect("a patch has controls");
+        let (degree, lo, hi, places) = self.partial_places(along_u);
+        let scale = Range::point(degree as f64).over(Range::point(hi).minus(Range::point(lo)));
+        let slopes = places
+            .map(|(a, b)| {
+                let (from, to) = (shifted(a), shifted(b));
+                let slope: [Range; 3] = std::array::from_fn(|i| to[i].minus(from[i]));
+                (slope, weight(b).minus(weight(a)))
+            })
+            .reduce(|(a, s), (b, t)| (union(a, b), s.union(t)));
+        let Some((slope, change)) = slopes else {
+            return [Range::point(0.0); 3];
+        };
+        std::array::from_fn(|i| slope[i].minus(offset[i].times(change)).times(scale).over(weights))
+    }
+
     /// Degree, interval and consecutive controls in the direction of the derivative.
     fn partial_pairs(&self, along_u: bool) -> (usize, f64, f64, impl Iterator<Item = (Vec3, Vec3)> + Clone + '_) {
         assert!(
             !self.rational,
             "the partial coefficients are those of a patch that is not rational"
         );
+        let (degree, lo, hi, places) = self.partial_places(along_u);
+        let pairs = places.map(|(a, b)| (self.points[a], self.points[b]));
+        (degree, lo, hi, pairs)
+    }
+
+    /// Degree, interval and the places of consecutive controls in the direction of the derivative.
+    fn partial_places(&self, along_u: bool) -> (usize, f64, f64, impl Iterator<Item = (usize, usize)> + Clone + '_) {
         let (p, q) = (self.degree_u, self.degree_v);
         let r = self.region;
         let (degree, lo, hi, rows, columns) = if along_u {
@@ -2654,7 +3054,7 @@ impl Patch {
         let pairs = (0..rows).flat_map(move |i| {
             (0..columns).map(move |j| {
                 let next = if along_u { (i + 1, j) } else { (i, j + 1) };
-                (self.points[self.index(i, j)], self.points[self.index(next.0, next.1)])
+                (self.index(i, j), self.index(next.0, next.1))
             })
         });
         (degree, lo, hi, pairs)
@@ -3319,6 +3719,39 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_whose_derivative_is_as_long_as_the_move_of_its_points_is_told() {
+        // A cubic whose last two control points lie 1.7 times the bound apart, 30 mm off the origin: at its end the
+        // derivative is within what a move of the points changes it by, and only there. Its control points, halved
+        // until they lie that near to each other, would be told apart by their rounding alone.
+        const APART: f64 = 1e-6;
+        let points = [
+            Vec3::new(-77.03671920937175, -86.1937015451255, 0.0),
+            Vec3::new(-58.20209089114375, -84.00236342010584, 0.0),
+            Vec3::new(11.89059468074455, 26.592979013633418, 0.0),
+            Vec3::new(26.768188164286343, -11.615422959495207, 0.0),
+            Vec3::new(26.768188016751555, -11.615424630971953, 0.0),
+        ];
+        let start = Vec3::new(-91.2277051252537, -87.84476935191593, 0.0);
+        let knots = [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.6940498126085068,
+            0.9211601175776796,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+        ];
+        let control = std::iter::once(start).chain(points).collect();
+        let knots = crate::KnotVector::new(3, knots.to_vec(), false).expect("a clamped cubic");
+        let curve = crate::NurbsCurve::new(std::sync::Arc::new(knots), control, Vec::new()).expect("regular");
+        assert!(curve.stands_still_within(APART));
+        assert!(!curve.stands_still_within(APART / 2.0));
+    }
+
+    #[test]
     fn a_kept_patch_comes_back_with_its_degrees_its_places_and_its_weights() {
         for rational in [false, true] {
             let mut patch = Patch::new(3, 2, Box2::new(Vec2::new(0.0, -1.0), Vec2::new(2.0, 1.0)), rational);
@@ -3633,26 +4066,113 @@ mod tests {
                     vec![Vec3::ZERO],
                 ];
                 let mut count = 0;
-                let gaps = piece.compare_polynomial_controls_over::<4>(&p, (a, b), |k, controls, original| {
+                let gaps = piece.compare_polynomial_controls_over::<4>(&p, (a, b), |k, both| {
                     assert_eq!(k, count);
-                    for (left, right) in controls.iter().zip(original) {
-                        for i in 0..3 {
-                            assert!(left[i].meet_exact(right[i]).is_some());
-                        }
-                    }
                     count += 1;
-                    assert_eq!(controls.len(), expected[k].len());
-                    for (bounds, point) in controls.iter().zip(&expected[k]) {
-                        for (i, c) in bounds.iter().enumerate() {
-                            assert!(c.lo() <= point[i] && point[i] <= c.hi());
-                            assert!(c.hi() - c.lo() < 1e-12);
+                    for (controls, radius) in both.points.iter().zip(both.radii) {
+                        assert_eq!(controls.len(), expected[k].len());
+                        assert!(radius.value() < 1e-12);
+                        for (control, point) in controls.iter().zip(&expected[k]) {
+                            for (i, c) in control.iter().enumerate() {
+                                assert!((c - point[i]).abs() <= radius.value(), "{k} {c} {point:?} {radius:?}");
+                            }
                         }
                     }
                 });
                 assert_eq!(count, expected.len());
-                assert!(gaps.into_iter().all(|d| d.value() < 1e-12));
+                assert!(gaps.into_iter().all(|d| d.value() < 1e-11));
             }
         }
+    }
+
+    /// The comparison on numbers against the enclosures in interval arithmetic of the same coefficients: both hold the
+    /// exact ones, so they meet, and the distances agree to rounding, for every degree of a piece, inside, across and a
+    /// tenth beyond the pieces. A piece compared over its own range keeps its coefficients as they stand.
+    #[test]
+    fn a_comparison_on_numbers_agrees_with_the_one_in_interval_arithmetic() {
+        const K: usize = 3;
+        let points = |shift: f64| {
+            std::array::from_fn::<_, SEGMENT_CAPACITY, _>(|i| {
+                let t = i as f64 + shift;
+                Vec3::new(40.0 * t, 7.0 * t * t, 100.0 / (1.0 + t))
+            })
+        };
+        for n in 0..SEGMENT_CAPACITY {
+            let p = Segment::polynomial(-1.0, 2.5, &points(0.0)[..=n]);
+            let q = Segment::polynomial(-0.8, 2.3, &points(0.25)[..=n]);
+            for part in [(0.5, 1.5), (-1.0, 2.5), (-0.8, 2.3), (1.9, 2.75), (0.7, 0.7)] {
+                let mut enclosed = [(); 2].map(|_| Vec::new());
+                for (piece, orders) in [&p, &q].into_iter().zip(&mut enclosed) {
+                    piece.polynomial_controls_over::<K>(part, |_, cs| orders.push(cs.to_vec()));
+                }
+                // The rounding counts by the size of the derivatives and, beyond a piece, by its continuation.
+                let mut sizes = [0.0_f64; K];
+                let gaps = p.compare_polynomial_controls_over::<K>(&q, part, |k, both| {
+                    for (i, controls) in enclosed.iter().enumerate() {
+                        assert_eq!(both.points[i].len(), controls[k].len());
+                        for (c, range) in both.points[i].iter().zip(&controls[k]) {
+                            for d in 0..3 {
+                                let here = Range::around(c[d], both.radii[i].value());
+                                assert!(
+                                    here.meet_exact(range[d]).is_some(),
+                                    "{n} {part:?} {k}: {here:?} {range:?}"
+                                );
+                            }
+                        }
+                        let largest = controls[k].iter().flatten().fold(0.0, |m: f64, r| m.max(r.hi().abs()));
+                        sizes[k] = sizes[k].max(largest);
+                        assert!(
+                            both.radii[i].value() <= 1e-9 * (1.0 + largest),
+                            "{n} {part:?} {k} {:?}",
+                            both.radii
+                        );
+                    }
+                });
+                for k in 0..K {
+                    let general = enclosed[0][k]
+                        .iter()
+                        .zip(&enclosed[1][k])
+                        .map(|(a, b)| UpperBound::length_over::<3>(std::array::from_fn(|i| a[i].minus(b[i]))))
+                        .fold(UpperBound::ZERO, UpperBound::larger);
+                    let difference = (gaps[k].value() - general.value()).abs();
+                    assert!(
+                        difference <= 1e-8 * (1.0 + sizes[k]),
+                        "{n} {part:?} {k}: {gaps:?} {general:?}"
+                    );
+                }
+            }
+            p.compare_polynomial_controls_over::<1>(&q, (-1.0, 2.5), |_, both| {
+                assert_eq!(both.radii[0], UpperBound::ZERO);
+                for (c, point) in both.points[0].iter().zip(p.hull()) {
+                    assert_eq!(*c, point.coordinates());
+                }
+            });
+        }
+    }
+
+    /// Two tangents point the same way where the products of all their coefficients are proven positive: not where one
+    /// pair is perpendicular, though the tangents agree at every common parameter.
+    #[test]
+    fn tangents_point_the_same_way_where_every_product_is_proven() {
+        let line = |d: Vec3| Segment::polynomial(0.0, 1.0, &[Vec3::ZERO, d]);
+        // The tangent turns from x to y: its two coefficients are perpendicular to each other.
+        let turning = Segment::polynomial(0.0, 1.0, &[Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y]);
+        let tangents = |p: &Segment<Vec3>, q: &Segment<Vec3>, part: (f64, f64)| {
+            let mut same = false;
+            p.compare_polynomial_controls_over::<2>(q, part, |k, both| {
+                if k == 1 {
+                    same = both.point_the_same_way();
+                }
+            });
+            same
+        };
+        assert!(tangents(&line(Vec3::X), &line(Vec3::X + Vec3::Y), (0.0, 1.0)));
+        assert!(!tangents(&line(Vec3::X), &line(Vec3::Y), (0.0, 1.0)));
+        assert!(!tangents(&line(Vec3::X), &line(-Vec3::X), (0.0, 1.0)));
+        assert!(!tangents(&turning, &turning, (0.0, 1.0)));
+        assert!(tangents(&turning, &turning, (0.0, 0.5)));
+        // A product no larger than its rounding proves nothing.
+        assert!(!tangents(&line(Vec3::X), &line(Vec3::Y + Vec3::X * 1e-17), (0.0, 1.0)));
     }
 
     #[test]
@@ -4173,6 +4693,78 @@ mod tests {
         }
     }
 
+    /// A rational patch of degree (5, 2) over [0, 1] × [−1, 1], `length` long and one wide, with the weights 1,
+    /// `middle`, 1 in every row, and with an S-shaped path along u.
+    fn long_patch(length: f64, middle: f64) -> Patch {
+        let mut p = Patch::new(5, 2, Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0)), true);
+        p.weights_only_across = true;
+        for i in 0..=5 {
+            for (j, w) in [1.0, middle, 1.0].into_iter().enumerate() {
+                let k = p.index(i, j);
+                let along = i as f64 / 5.0;
+                let x = Vec3::new(
+                    length * along,
+                    j as f64 / 2.0,
+                    0.1 * f64::from(j == 1) + 0.3 * along * along,
+                );
+                (p.points[k], p.weights[k]) = (x * w, w);
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn the_bounds_by_rows_hold_the_derivatives_and_do_not_grow_with_the_length_of_the_patch() {
+        for middle in [0.11, 0.25, 1.0, 4.0, 9.0] {
+            let p = long_patch(100.0, middle);
+            let part = Box2::new(Vec2::new(0.3, -0.2), Vec2::new(0.6, 0.1));
+            for p in [p, p.subdivided(part)] {
+                let general = Patch {
+                    weights_only_across: false,
+                    ..p
+                };
+                let r = p.region();
+                let (rows, whole) = (p.higher_derivative_bounds(true), general.higher_derivative_bounds(true));
+                // Across the patch, where the length counts in the general bound alone.
+                assert!(
+                    rows.third[0].value() <= whole.third[0].value() * (1.0 + 1e-9),
+                    "{middle}"
+                );
+                assert!(
+                    rows.fourth[0].value() <= whole.fourth[0].value() * (1.0 + 1e-9),
+                    "{middle}"
+                );
+                for k in 0..=8 {
+                    for l in 0..=8 {
+                        let u = r.min.x + (r.max.x - r.min.x) * k as f64 / 8.0;
+                        let v = r.min.y + (r.max.y - r.min.y) * l as f64 / 8.0;
+                        for (i, (d, bound)) in p.fourth_derivatives_at(u, v).iter().zip(rows.fourth).enumerate() {
+                            // The derivative at a point is rounded, by its size and that of the points.
+                            let slack = 1e-9 * (d.length() + 100.0);
+                            assert!(
+                                d.length() <= bound.value() + slack,
+                                "{middle}, entry {i} at ({u}, {v}): {} against {}",
+                                d.length(),
+                                bound.value()
+                            );
+                        }
+                    }
+                }
+            }
+            // A straight path along the patch adds the same to every point of a row, and nothing across it.
+            let across = |length: f64| {
+                let bounds = long_patch(length, middle).higher_derivative_bounds(true);
+                [bounds.third[0].value(), bounds.fourth[0].value()]
+            };
+            for (long, short) in across(100.0).into_iter().zip(across(1.0)) {
+                assert!(
+                    (long - short).abs() <= 1e-9 * (1.0 + short),
+                    "{middle}: {long} against {short}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_third_derivative_bounds_of_a_patch_are_the_same_with_and_without_the_fourth() {
         // Not asked, the fourth are no statement; the third do not depend on it, rational or not.
@@ -4347,7 +4939,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "not rational")]
     fn a_rational_partial_is_not_the_difference_of_neighbouring_controls() {
-        sample_patch(true).partial_ranges(false);
+        let _ = sample_patch(true).partial_coefficients(false).count();
     }
 
     #[test]
@@ -4363,6 +4955,39 @@ mod tests {
         }
         let line = Patch::new(0, 1, p.region(), false);
         assert_eq!(line.partial_ranges(true), [Range::point(0.0); 3]);
+    }
+
+    #[test]
+    fn signed_partial_ranges_enclose_the_partials_of_a_rational_patch() {
+        // The step of the central difference: its error, about the square, lies far below the slack asked for.
+        const STEP: f64 = 1e-5;
+        const SLACK: f64 = 1e-8;
+        let mut p = sample_patch(true);
+        for (k, weight) in [1.0, 0.25, 0.5, 2.0, 1.5, 0.7].into_iter().enumerate() {
+            p.points[k] = p.points[k] * weight;
+            p.weights[k] = weight;
+        }
+        for (along_u, step) in [(true, Vec2::X * STEP), (false, Vec2::Y * STEP)] {
+            let bounds = p.partial_ranges(along_u);
+            for (u, v) in [(0.1, 0.1), (0.5, 1.0), (0.9, 0.2), (0.2, 1.9), (0.9, 1.9)] {
+                let [ahead, behind] = [1.0, -1.0].map(|side| eval_patch(&p, u + side * step.x, v + side * step.y));
+                let slope = (ahead - behind) * (0.5 / STEP);
+                for (value, bound) in [slope.x, slope.y, slope.z].into_iter().zip(bounds) {
+                    assert!(
+                        value > bound.lo() - SLACK && value < bound.hi() + SLACK,
+                        "{value}, {bound:?}"
+                    );
+                }
+            }
+        }
+        // Equal weights: the derivative of the polynomial patch, within the rounding.
+        let [equal, own] = [true, false].map(|rational| sample_patch(rational).partial_ranges(false));
+        for (a, b) in equal.into_iter().zip(own) {
+            assert!(
+                (a.lo() - b.lo()).abs() < 1e-12 && (a.hi() - b.hi()).abs() < 1e-12,
+                "{a:?}, {b:?}"
+            );
+        }
     }
 
     #[test]

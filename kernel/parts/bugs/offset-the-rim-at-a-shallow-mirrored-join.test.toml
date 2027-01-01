@@ -1,9 +1,5 @@
-description = "Offset the three Faces at a shallow mirrored join by 5 mm. The offsets cut into each other over a sharp Edge whose end lies between two rims that both lean out of the plane across it. The boundary of the offset is a section with the sides over them there, which is not built yet, so the offset is refused with the Vertex."
+description = "Offset the three Faces at a shallow mirrored join by 5 mm. The offsets cut into each other over a sharp Edge whose end lies between two rims that both lean out of the plane across it. There the offset of the one Face ends in the side over the rim of the other, and that of the other goes on free up to the image of the Vertex."
 # The sheet built before left out what lies above 9.17 mm² of the Faces, up to 3.11 mm away.
-
-[fails]
-feature = "OffsetSurface 1"
-error = "Operation.Offset.OverlapsAtRim"
 
 [[bodies]]
 name = "Loft 1 · Body()"
@@ -15,3 +11,12 @@ genus = 0
 volume = 591295.4119332507
 area = 51675.07396927602
 centroid = [0.000002967026491330272, 0.6263255392002983, 18.33545861121682]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 3
+edges = 15
+vertices = 13
+genus = 0
+area = 8497.754439833876

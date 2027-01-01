@@ -1,5 +1,6 @@
-// The history a mode edits in place of the part's: the open sketch and the open cage each have steps of their own, which the
-// commands Undo and Redo walk while the mode is open. A mode that has none (the model, a feature's page) does not appear.
+// The history a mode edits in place of the part's: the open sketch, the open cage and the open page of a feature each have
+// steps of their own, which the commands Undo and Redo walk while the mode is open. A mode that has none (the model) does
+// not appear.
 import type { App, AppState, Mode } from '@purrametric/store';
 
 import type { UiState } from '../ui-store';
@@ -32,5 +33,11 @@ export const MODE_HISTORY: Readonly<Partial<Record<Mode['kind'], ModeHistory>>> 
     canRedo: (state) => state.subd?.canRedo ?? false,
     undo: (app) => void app.actions.undoSubd(),
     redo: (app) => void app.actions.redoSubd(),
+  },
+  editFeature: {
+    canUndo: (state) => state.draftHistory.past.length > 0,
+    canRedo: (state) => state.draftHistory.future.length > 0,
+    undo: (app) => app.actions.undoDraft(),
+    redo: (app) => app.actions.redoDraft(),
   },
 };

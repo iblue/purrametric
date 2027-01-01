@@ -49,27 +49,27 @@ function directionsOnTurn(directions: readonly Direction[], turn: Revived<TurnVi
   }));
 }
 
-/** What the lookup of a sketch does not hold of the curves outside it, as far as they tell. */
-export interface OutsideCurves {
-  /** The centre of a circle or an arc outside the sketch, or none for another object. */
-  center(name: NameId): SketchPosition | null;
-  /** The unit direction of a line outside the sketch, or none for another object. */
-  direction(name: NameId): Planar | null;
-}
-
-/** Nothing known outside the sketch. */
-export const NO_OUTSIDE_CURVES: OutsideCurves = { center: () => null, direction: () => null };
-
-/** The direction of the tangent at a point of a circle of the main turn around a centre, as a guide runs both ways. */
-function tangentDirection(curve: NameId, at: SketchPosition, center: SketchPosition): Direction {
+/**
+ * The directions at a point of a circle of the main turn around a centre, along its tangent and across the circle, along
+ * its radius, with the relations that follow them; as a guide runs both ways, so does each.
+ */
+function tangentAndRadius(
+  curve: NameId,
+  at: SketchPosition,
+  center: SketchPosition,
+): readonly [tangent: Direction, radius: Direction] {
   const radial = unit(sub(onPlane(at), onPlane(center)), X_DIRECTION);
-  return { inference: { kind: 'tangent', curve, turn: 0 }, direction: [-radial[1], radial[0]] };
+  return [
+    { inference: { kind: 'tangent', curve, turn: 0 }, direction: [-radial[1], radial[0]] },
+    { inference: { kind: 'perpendicular', curve, turn: 0 }, direction: radial },
+  ];
 }
 
 /**
- * The directions a line can leave a position on a curve in, as found on its turn: the tangent of a circle or an arc
- * there, along and across a line; of the sketch or outside it. An ellipse offers none, as it takes no such relation,
- * and neither does a turn that is not shown.
+ * The directions a line can leave a position on a curve in, as found on its turn: along the tangent of a circle or an
+ * arc there and along its radius, along and across a line; of the sketch, or what a curve outside it becomes in it, so
+ * that a circle seen edge-on offers those of a line. An ellipse offers none, as it takes no such relation, and neither
+ * does a turn that is not shown.
  *
  * # Preconditions
  * `at` lies on the curve as it lies on its turn.
@@ -77,46 +77,34 @@ function tangentDirection(curve: NameId, at: SketchPosition, center: SketchPosit
  * # Cost
  * O(1).
  */
-export function directionsOn(
-  curve: Seen,
-  at: SketchPosition,
-  lookup: SketchLookup,
-  outside: OutsideCurves = NO_OUTSIDE_CURVES,
-): readonly Direction[] {
+export function directionsOn(curve: Seen, at: SketchPosition, lookup: SketchLookup): readonly Direction[] {
   const turn = lookup.turn(curve.turn);
-  return turn ? directionsOnTurn(directionsOnMain(curve.name, offTurn(turn, at), lookup, outside), turn) : [];
+  return turn ? directionsOnTurn(directionsOnMain(curve.name, offTurn(turn, at), lookup), turn) : [];
 }
 
 /** `directionsOn` for a curve of the main turn. */
-function directionsOnMain(
-  curve: NameId,
-  at: SketchPosition,
-  lookup: SketchLookup,
-  outside: OutsideCurves,
-): readonly Direction[] {
+function directionsOnMain(curve: NameId, at: SketchPosition, lookup: SketchLookup): readonly Direction[] {
   const geometry = lookup.entity(curve)?.geometry;
   if (geometry?.type === 'line') {
     const along = lineDirection(geometry, lookup);
     return along ? alongAndAcross(curve, along) : [];
   }
-  const center =
-    geometry?.type === 'circle' || geometry?.type === 'arc'
-      ? lookup.position(geometry.center)
-      : geometry
-        ? null
-        : outside.center(curve);
-  if (center) {
-    return [tangentDirection(curve, at, center)];
+  if (geometry?.type === 'circle' || geometry?.type === 'arc') {
+    const center = lookup.position(geometry.center);
+    return center ? tangentAndRadius(curve, at, center) : [];
   }
-  const direction = geometry ? null : outside.direction(curve);
-  return direction ? alongAndAcross(curve, direction) : [];
+  const image = geometry ? null : lookup.image(curve);
+  if (image?.type === 'round') {
+    return tangentAndRadius(curve, at, image.center);
+  }
+  return image?.type === 'line' ? alongAndAcross(curve, onPlane(image.direction)) : [];
 }
 
 /**
  * The directions a line can leave an existing point in, as found on its turn: along and across the lines at the point
- * (the previous segment of a chain among them), along the tangent of the arcs that end there, and those of the curves a
- * `PointOnCurve` keeps the point on. None on a turn that is not shown, and none of what a preview adds to the sketch:
- * a relation to it would name what the sketch does not hold.
+ * (the previous segment of a chain among them), along the tangent and the radius of the arcs that end there, and those
+ * of the curves a `PointOnCurve` keeps the point on. None on a turn that is not shown, and none of what a preview adds
+ * to the sketch: a relation to it would name what the sketch does not hold.
  *
  * # Preconditions
  * `point` names a point of the sketch `lookup` holds.
@@ -124,11 +112,7 @@ function directionsOnMain(
  * # Cost
  * O(entities + constraints).
  */
-export function directionsAt(
-  point: Seen,
-  lookup: SketchLookup,
-  outside: OutsideCurves = NO_OUTSIDE_CURVES,
-): readonly Direction[] {
+export function directionsAt(point: Seen, lookup: SketchLookup): readonly Direction[] {
   const at = lookup.position(point.name);
   const turn = lookup.turn(point.turn);
   if (!at || !turn) {
@@ -141,12 +125,12 @@ export function directionsAt(
       (geometry.type === 'line' || geometry.type === 'arc') &&
       (geometry.start === point.name || geometry.end === point.name);
     if (ends && !previewed.has(name)) {
-      directions.push(...directionsOnMain(name, at, lookup, outside));
+      directions.push(...directionsOnMain(name, at, lookup));
     }
   }
   for (const { name, constraint } of lookup.sketch.constraints) {
     if (constraint.type === 'pointOnCurve' && constraint.point === point.name && !previewed.has(name)) {
-      directions.push(...directionsOnMain(constraint.curve, at, lookup, outside));
+      directions.push(...directionsOnMain(constraint.curve, at, lookup));
     }
   }
   return directionsOnTurn(directions, turn);
@@ -199,7 +183,7 @@ function pathsOfMain(lookup: SketchLookup): readonly PathRay[] {
       for (const end of [geometry.start, geometry.end]) {
         const origin = lookup.position(end);
         if (center && mid && origin) {
-          const { direction } = tangentDirection(name, origin, center);
+          const [{ direction }] = tangentAndRadius(name, origin, center);
           // The arc itself lies on the side of its middle.
           const away = dot(direction, sub(onPlane(mid), onPlane(origin))) > 0;
           paths.push({
@@ -249,7 +233,7 @@ function leavingOn(directions: readonly Direction[]): Leaving | null {
  * # Cost
  * O(entities + constraints).
  */
-export function leavingPoint(point: Seen, lookup: SketchLookup, outside: OutsideCurves): Leaving | null {
+export function leavingPoint(point: Seen, lookup: SketchLookup): Leaving | null {
   const at = lookup.position(point.name);
   const turn = lookup.turn(point.turn);
   if (!at || !turn) {
@@ -264,7 +248,7 @@ export function leavingPoint(point: Seen, lookup: SketchLookup, outside: Outside
         direction: turnedDirection(turn, path.direction),
         fixed: true,
       }
-    : leavingOn(directionsAt(point, lookup, outside));
+    : leavingOn(directionsAt(point, lookup));
 }
 
 /** How an arc of a 3D sketch leaves a point: as `Leaving`, with the direction in the sketch's coordinates. */
@@ -322,14 +306,9 @@ function alongArc(
  * # Cost
  * O(curves).
  */
-export function leavingCurves(
-  curves: readonly Seen[],
-  at: SketchPosition,
-  lookup: SketchLookup,
-  outside: OutsideCurves,
-): Leaving | null {
+export function leavingCurves(curves: readonly Seen[], at: SketchPosition, lookup: SketchLookup): Leaving | null {
   for (const curve of curves) {
-    const leaving = leavingOn(directionsOn(curve, at, lookup, outside));
+    const leaving = leavingOn(directionsOn(curve, at, lookup));
     if (leaving) {
       return leaving;
     }

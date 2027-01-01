@@ -43,8 +43,9 @@ pub const CARRIAGE_CONE_HALF_ANGLE_MAX: f64 = FRAC_PI_4;
 /// Why a chain has no carriage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CarriageError {
-    /// The curve of the piece has no higher derivatives in closed form (a curve on a surface that is no helix), which
-    /// the frame of a sweep needs ([`Curve::has_higher_derivatives`]).
+    /// The curve of the piece lacks its fourth or its fifth derivative in closed form (a curve on a surface along
+    /// anything but a straight line of its parameter plane), and the frame of a sweep needs both
+    /// ([`Curve::has_higher_derivatives`]).
     Unsupported {
         /// The piece, by its position in the chain.
         piece: usize,

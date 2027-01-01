@@ -1,0 +1,102 @@
+{
+  "test": "bugs/report-202502-curvature-round-r5-of-the-top-rim-of-a-loft",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 36,
+      "vertices": 24,
+      "genus": 0,
+      "volume": 670163.6733105353,
+      "area": 48079.43164463111,
+      "centroid": [
+        -1.3866695249433671,
+        -0.002717360915049686,
+        29.66383018372895
+      ],
+      "min": [
+        -79.19602329159655,
+        -49.22352184851511,
+        -1.2224379494774068e-13
+      ],
+      "max": [
+        79.19602329159655,
+        49.22352184851512,
+        55.00001000003478
+      ],
+      "faceNames": [
+        "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 1), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 3), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 4), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 68,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 60
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 1439,
+        "CurveSurfaceIntersections": 12,
+        "Projections": 20,
+        "QuadratureIntervals": 20,
+        "SurfaceEvaluations": 494
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BandParts": 362,
+        "BlendSections": 1843,
+        "Classifications": 297,
+        "CurveEvaluations": 986616,
+        "CurveSurfaceIntersections": 355,
+        "Fits": 10,
+        "IsolationParts": 3342,
+        "LeafCopies": 57,
+        "MarchingSteps": 3417,
+        "MatrixRounds": 48332,
+        "NewtonSolves": 101181,
+        "NewtonSteps": 196139,
+        "NotConverged": 814,
+        "Projections": 9453,
+        "RootSteps": 4709,
+        "SurfaceEvaluations": 887254,
+        "SurfaceIntersections": 27,
+        "UncertainRegions": 3
+      }
+    }
+  ]
+}

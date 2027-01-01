@@ -1,0 +1,179 @@
+{
+  "test": "knit/a-sheet-along-rails-of-rounds-closes-a-shell",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 24,
+      "edges": 57,
+      "vertices": 35,
+      "genus": 0,
+      "volume": 611852.7015378703,
+      "area": 55981.42725473287,
+      "centroid": [
+        23.374036723849073,
+        -38.11474200251813,
+        24.86454145418678
+      ],
+      "min": [
+        -49.46955719557196,
+        -133.52358185130072,
+        -25.007943510647326
+      ],
+      "max": [
+        136.64668896690335,
+        23.654810384133842,
+        66.6541875911598
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 1), Import 1 · Face(Import 1 / Face 3)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 1))›)",
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 1), Import 1 · Face(Import 1 / Face 7)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 1))›)",
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 1), Import 1 · Face(Import 1 / Face 8)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 1))›)",
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 10), Import 1 · Face(Import 1 / Face 12)) ‹Import 1: Twin, Around(Import 1 · Face(Import 1 / Face 6), Import 1 · Face(Import 1 / Face 11))› ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 10))›)",
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 10), Import 1 · Face(Import 1 / Face 12)) ‹Import 1: Twin, Around(Import 1 · Face(Import 1 / Face 8))› ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 10))›)",
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 10), Import 1 · Face(Import 1 / Face 12)) ‹Import 1: Twin› ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 10))›)",
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 3), Import 1 · Face(Import 1 / Face 11)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 3))›)",
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 6), Import 1 · Face(Import 1 / Face 11)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 6))›)",
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 7), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 7))›)",
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 8), Import 1 · Face(Import 1 / Face 10)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 8))›)",
+        "Import 1 · Face(Import 1 / Face 1)",
+        "Import 1 · Face(Import 1 / Face 11)",
+        "Import 1 · Face(Import 1 / Face 2)",
+        "Import 1 · Face(Import 1 / Face 3)",
+        "Import 1 · Face(Import 1 / Face 4)",
+        "Import 1 · Face(Import 1 / Face 5)",
+        "Import 1 · Face(Import 1 / Face 7)",
+        "Import 1 · Face(Import 1 / Face 8)",
+        "Import 1 · Face(Import 1 / Face 9)",
+        "Loft 1 · Side(Edge(Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 10), Import 1 · Face(Import 1 / Face 12)) ‹Import 1: Twin, Around(Import 1 · Face(Import 1 / Face 8))› ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 10))›), Import 1 · Face(Import 1 / Face 12)), Edge(Import 1 · Face(Import 1 / Face 7), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 7))›, Edge(Import 1 · Face(Import 1 / Face 8), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 8))›, Edge(Import 1 · Face(Import 1 / Face 11), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 11))›)",
+        "Loft 1 · Side(Edge(Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 7), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 7))›), Import 1 · Face(Import 1 / Face 12)), Edge(Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 10), Import 1 · Face(Import 1 / Face 12)) ‹Import 1: Twin, Around(Import 1 · Face(Import 1 / Face 6), Import 1 · Face(Import 1 / Face 11))› ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 10))›), Import 1 · Face(Import 1 / Face 12)), Edge(Import 1 · Face(Import 1 / Face 8), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 8))›, Edge(Import 1 · Face(Import 1 / Face 11), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 11))›)",
+        "Loft 1 · Side(Edge(Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 7), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 7))›), Import 1 · Face(Import 1 / Face 12)), Edge(Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 10), Import 1 · Face(Import 1 / Face 12)) ‹Import 1: Twin, Around(Import 1 · Face(Import 1 / Face 8))› ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 10))›), Import 1 · Face(Import 1 / Face 12)), Edge(Import 1 · Face(Import 1 / Face 8), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 8))›, Edge(Import 1 · Face(Import 1 / Face 11), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 11))›)",
+        "Loft 1 · Side(Edge(Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 7), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 7))›), Import 1 · Face(Import 1 / Face 12)), Edge(Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 10), Import 1 · Face(Import 1 / Face 12)) ‹Import 1: Twin› ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 10))›), Import 1 · Face(Import 1 / Face 12)), Edge(Import 1 · Face(Import 1 / Face 8), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 8))›, Edge(Import 1 · Face(Import 1 / Face 11), Import 1 · Face(Import 1 / Face 12)) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 11))›)",
+        "Merged(Import 1 · Face(Import 1 / Face 6), Import 1 · Face(Import 1 / Face 10))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Import 1",
+      "counters": {
+        "Classifications": 14,
+        "CurveEvaluations": 15262,
+        "CurveSurfaceIntersections": 47,
+        "Fits": 14,
+        "MatrixRounds": 465,
+        "NewtonSolves": 3040,
+        "NewtonSteps": 4045,
+        "Projections": 520,
+        "RootSteps": 26,
+        "StepInstances": 1808,
+        "SurfaceEvaluations": 24832,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Unknit 1",
+      "counters": {
+        "CurveEvaluations": 2010,
+        "LeafCopies": 43,
+        "Projections": 44,
+        "SurfaceEvaluations": 1580
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "BandParts": 36,
+        "CandidatePairs": 872,
+        "Classifications": 30,
+        "CurveEvaluations": 7299,
+        "CurveSurfaceIntersections": 169,
+        "LeafCopies": 57,
+        "NewtonSolves": 1488,
+        "NewtonSteps": 616,
+        "Projections": 1326,
+        "RootSteps": 59,
+        "SurfaceEvaluations": 12776
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 27,
+        "BlendSections": 1039,
+        "Classifications": 120,
+        "CurveEvaluations": 34017,
+        "CurveSurfaceIntersections": 160,
+        "FaceIntersections": 4,
+        "Fits": 20,
+        "IsolationParts": 706,
+        "LeafCopies": 74,
+        "MarchingSteps": 176,
+        "MatrixRounds": 1479,
+        "NewtonSolves": 4490,
+        "NewtonSteps": 3649,
+        "NotConverged": 6,
+        "Projections": 3660,
+        "RootSteps": 1052,
+        "SurfaceEvaluations": 61006,
+        "SurfaceIntersections": 9
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "Classifications": 13,
+        "CurveEvaluations": 3392,
+        "CurveSurfaceIntersections": 24,
+        "FaceIntersections": 2,
+        "LeafCopies": 16,
+        "NewtonSolves": 185,
+        "NewtonSteps": 96,
+        "Projections": 637,
+        "RootSteps": 228,
+        "SurfaceEvaluations": 4087,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 37796,
+        "NewtonSolves": 132,
+        "NewtonSteps": 167,
+        "Projections": 451,
+        "QuadratureIntervals": 553,
+        "RootSteps": 50,
+        "SurfaceEvaluations": 35627
+      }
+    },
+    {
+      "feature": "Knit 2",
+      "counters": {
+        "BandParts": 24,
+        "BlendSections": 4,
+        "CandidatePairs": 235,
+        "Classifications": 127,
+        "CurveEvaluations": 719302,
+        "CurveSurfaceIntersections": 138,
+        "FaceIntersections": 6,
+        "Fits": 4,
+        "IsolationParts": 7055,
+        "LeafCopies": 48,
+        "MatrixRounds": 275,
+        "NewtonSolves": 27494,
+        "NewtonSteps": 32625,
+        "NotConverged": 9,
+        "Projections": 26928,
+        "RootSteps": 4171,
+        "SubdivisionPairs": 636,
+        "SurfaceEvaluations": 537073,
+        "SurfaceIntersections": 6
+      }
+    }
+  ]
+}

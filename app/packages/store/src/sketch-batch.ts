@@ -14,7 +14,7 @@ export type Ref = Revived<SketchRef>;
 export type Op = Revived<SketchOp>;
 
 /** The reference to an existing object. */
-export function named(name: NameId): Ref {
+export function named(name: NameId): Extract<Ref, { readonly type: 'name' }> {
   return { type: 'name', name };
 }
 

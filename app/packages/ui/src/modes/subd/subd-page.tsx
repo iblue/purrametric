@@ -1,7 +1,8 @@
-// The page of the feature settings while a cage is open: the page of the chosen tool, the selection as counts per kind
-// with the kinds a click selects, the display, the option of the feature, what Check finds, and why the last request or
-// the conversion failed (its elements are highlighted while the pointer is over the message). The commands that end the
-// mode are the buttons of its head.
+// The page of the feature settings while a cage is open: first why the last request or the conversion failed (its elements
+// are highlighted while the pointer is over the message), then the settings of the handle on the selection or the page of
+// the chosen tool. Below them, folded until the user opens them: the selection as counts per kind with the kinds a click
+// selects, the matches, the display with the option of the feature, and what Check finds. The commands that end the mode
+// are the buttons of its head.
 import type { Revived, SubdElement, SubdFindingsView, SubdKind, SubdMatchView } from '@purrametric/protocol';
 import { selectedOfKind, type SubdDisplay, type SubdRefusal, type SubdState } from '@purrametric/store';
 
@@ -13,6 +14,7 @@ import { CheckField, ChoiceField, type ChoiceOption, ObjectList, Section, ValueR
 import { requestErrorMessage } from '../../i18n/errors';
 import { Icon } from '../../icons';
 import type { ModePageProps } from '../mode';
+import { HandleSection } from './handle-section';
 import { ToolSection } from './tool-page';
 
 /** The kinds of elements, in the order the page lists them, with the key of the field that switches the kind. */
@@ -38,7 +40,7 @@ function SelectionSection({ open }: { readonly open: SubdState }) {
   const t = useTranslate();
   const { app } = useUiContext();
   return (
-    <Section title="subd.selection" icon="select">
+    <Section title="subd.selection" icon="select" closed>
       {KINDS.map(({ kind, key }) => (
         <div className="pm-row" key={kind}>
           <span className="pm-label">
@@ -98,13 +100,21 @@ function Checked({ findings }: { readonly findings: Revived<SubdFindingsView> })
   );
 }
 
-/** The findings of the cage as the last view counted them, and the button that checks with the elements. */
+/**
+ * The findings of the cage as the last view counted them, and the button that checks with the elements. A check opens the
+ * section to show what it found; the next edit, which makes that void, folds it.
+ */
 function FindingsSection({ open }: { readonly open: SubdState }) {
   const t = useTranslate();
   const context = useCommandContext();
   const { findings } = open;
   return (
-    <Section title="subd.findings" icon="subdCheck">
+    <Section
+      key={open.checked === null ? 'counted' : 'checked'}
+      title="subd.findings"
+      icon="subdCheck"
+      closed={open.checked === null}
+    >
       <ValueRow
         label="subd.findings.irregular"
         value={t('subd.findings.irregularValue', {
@@ -159,7 +169,7 @@ function MatchesSection({ open }: { readonly open: SubdState }) {
   }
   const keys = matchKeys(open.matches);
   return (
-    <Section title="subd.matches" icon="subdMatch">
+    <Section title="subd.matches" icon="subdMatch" closed>
       {open.matches.map((match, index) => (
         <div
           key={keys[index]}
@@ -214,9 +224,24 @@ function Failure({ error }: { readonly error: SubdRefusal }) {
   );
 }
 
+/** What the page shows first: the chosen tool, the handle on the selection, or how to begin. */
+function FirstSection({ open }: { readonly open: SubdState }) {
+  const t = useTranslate();
+  if (open.tool !== null) {
+    return <ToolSection open={{ ...open, tool: open.tool }} />;
+  }
+  if (open.selection.size > 0) {
+    return <HandleSection />;
+  }
+  return (
+    <Section title="subd.tool" icon="subd">
+      <div className="pm-note">{t('subd.hint.chooseTool')}</div>
+    </Section>
+  );
+}
+
 /** The page of the open cage. */
 export function SubdColumn({ confirmation }: ModePageProps) {
-  const t = useTranslate();
   const nameLabel = useNameLabel();
   const context = useCommandContext();
   const { app } = useUiContext();
@@ -224,6 +249,8 @@ export function SubdColumn({ confirmation }: ModePageProps) {
   if (open === null || confirmation === null) {
     return null;
   }
+  const cages = context.state.part?.features.find((feature) => feature.name === open.feature)?.optimizationCages;
+  const { mode } = context.state;
   const failure: SubdRefusal | null =
     open.refusal ?? (open.error === null ? null : { type: 'subd', error: open.error });
   return (
@@ -235,28 +262,27 @@ export function SubdColumn({ confirmation }: ModePageProps) {
         cancel={commandAction(context, confirmation.cancel)}
       />
       {failure !== null && <Failure error={failure} />}
-      {open.tool === null ? (
-        <Section title="subd.tool" icon="subd">
-          <div className="pm-note">{t('subd.hint.chooseTool')}</div>
-        </Section>
-      ) : (
-        <ToolSection open={{ ...open, tool: open.tool }} />
+      {cages?.thickness && mode.kind === 'subd' && (
+        <div className="pm-note">{context.t(mode.thickness ? 'opt.editThickness' : 'opt.editProfile')}</div>
       )}
+      <FirstSection open={open} />
       <SelectionSection open={open} />
       <MatchesSection open={open} />
-      <Section title="subd.display" icon="subdDisplayBoth">
+      <Section title="subd.display" icon="subdDisplayBoth" closed>
         <ChoiceField
           label="subd.display"
           value={open.display}
           options={DISPLAYS}
           change={(display) => app.actions.setSubdDisplay(display)}
         />
-        <ChoiceField
-          label="subd.faces"
-          value={open.facesOption}
-          options={FACES}
-          change={(faces) => app.actions.setSubdFaces(faces)}
-        />
+        {!cages && (
+          <ChoiceField
+            label="subd.faces"
+            value={open.facesOption}
+            options={FACES}
+            change={(faces) => app.actions.setSubdFaces(faces)}
+          />
+        )}
       </Section>
       <FindingsSection open={open} />
     </>

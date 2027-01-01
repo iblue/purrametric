@@ -1,8 +1,13 @@
 //! Bounds for the inverse of a polynomial Surface over a sequence of
 //! consecutive knot domains, including across a periodic seam.
 
+use std::cmp::Ordering;
+
+use crate::{DomainLimit, SurfaceEval, SurfaceSide};
 use crate::{NurbsSurface, Patch};
-use pm_numerics::{Box3, BoxTree, LINEAR_RESOLUTION, LowerBound, Range, UpperBound, cross_of_ranges, equal_exact};
+use pm_numerics::{
+    Box2, Box3, BoxTree, LINEAR_RESOLUTION, LowerBound, Range, UpperBound, compare_exact, cross_of_ranges, equal_exact,
+};
 
 /// Coordinate bounds on the partials over one or more complete spans.
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +34,107 @@ impl Tangents {
     }
 }
 
+/// A rectangle within one span of a net.
+type Part<'a> = (&'a NurbsSurface, Box2);
+
+/// The most pairs of parts that [`inverse_of_parts`] compares for one pair of
+/// spans. Each cut of a pair gives four, of which about two still touch, so
+/// this follows the common side of two neighbours through hundreds of parts,
+/// and ends a pair that never settles.
+const INVERSE_MAX_PAIRS: usize = 1 << 12;
+
+/// Whether a rectangle cut from others has a width in both directions.
+fn is_wide(part: &Box2) -> bool {
+    let less = |a, b| compare_exact(a, b, "the ends of a cut from the same knots") == Ordering::Less;
+    less(part.min.x, part.max.x) && less(part.min.y, part.max.y)
+}
+
+/// The direction, 0 for u and 1 for v, in which the patch is longer by the
+/// least length of the partial there, or by the largest where both can
+/// vanish. A wedge is cut along its course by it, until its parts are as
+/// long as they are wide at the thin end and the width of each changes
+/// little.
+fn longer_at_the_thinnest(span: &Patch) -> usize {
+    let (r, Tangents(partials)) = (span.region(), Tangents::over(span));
+    let size = r.max - r.min;
+    let least = partials.map(|p| LowerBound::length_over(p).value());
+    let most = partials.map(|p| UpperBound::length_over(p).value());
+    let order = |[a, b]: [f64; 2]| {
+        compare_exact(
+            b * size.y,
+            a * size.x,
+            "either direction gives parts that hold the same points",
+        )
+    };
+    usize::from(order(least).then(order(most)) == Ordering::Greater)
+}
+
+/// The bounds of the inverse ([`NurbsSurface::inverse_bounds`]) for the two
+/// spans `pair` from their parts, where the partials over both and all spans
+/// between them leave too much room. So they do on a band that gets thin: the
+/// partial across it changes by a large factor from one end of two spans to
+/// the other. Both spans are halved, each in the direction in which the part
+/// is longer at its thinnest place ([`longer_at_the_thinnest`]), until the
+/// parts of a pair lie apart or the partials over the rectangle around both
+/// settle.
+///
+/// # Preconditions
+/// `between` holds the spans of the rectangle around the pair, both with it.
+///
+/// # Returns
+/// The largest bounds over all pairs of parts within linear resolution of one
+/// another; none if [`INVERSE_MAX_PAIRS`] pairs do not settle it, or a part
+/// is too small to be cut.
+///
+/// # Cost
+/// Per pair of parts two subdivisions of a span and one per span between.
+fn inverse_of_parts<'a>(between: &[Part<'a>], pair: [Part<'a>; 2]) -> Option<[UpperBound; 2]> {
+    let mut maximum = [UpperBound::ZERO; 2];
+    let mut pending = vec![pair];
+    let mut compared = 0;
+    while let Some([a, b]) = pending.pop() {
+        compared += 1;
+        if compared > INVERSE_MAX_PAIRS {
+            return None;
+        }
+        let [near, far] = [a, b].map(|(net, r)| net.exact_patch(r));
+        let (near, far) = (near?, far?);
+        let reach = Box3::from_points(near.hull()).expanded(LINEAR_RESOLUTION);
+        if !reach.intersects(&Box3::from_points(far.hull())) {
+            continue;
+        }
+        let around = a.1.union(&b.1);
+        let bounds = between
+            .iter()
+            .map(|(net, r)| (net, r.intersection(&around)))
+            .filter(|(_, part)| is_wide(part))
+            .map(|(net, part)| net.exact_patch(part))
+            .try_fold(None, |all: Option<Tangents>, part| {
+                let part = Tangents::over(&part?);
+                Some(Some(all.map_or(part, |all| all.union(part))))
+            })??
+            .inverse();
+        if bounds.into_iter().all(UpperBound::is_finite) {
+            for (bound, value) in maximum.iter_mut().zip(bounds) {
+                *bound = bound.larger(value);
+            }
+            continue;
+        }
+        let halves = |(net, r): Part<'a>, span: &Patch| {
+            let axis = longer_at_the_thinnest(span);
+            let middle = r.center();
+            let (lower, upper) = r.split(axis, [middle.x, middle.y][axis]);
+            [(net, lower), (net, upper)]
+        };
+        let (first, second) = (halves(a, &near), halves(b, &far));
+        if !first.iter().chain(&second).all(|(_, part)| is_wide(part)) {
+            return None;
+        }
+        pending.extend(first.iter().flat_map(|&a| second.iter().map(move |&b| [a, b])));
+    }
+    Some(maximum)
+}
+
 impl NurbsSurface {
     /// Prove that the ordered polynomial Surfaces have a single inverse
     /// on the union of their knot rectangles, modulo one possible period.
@@ -44,7 +150,10 @@ impl NurbsSurface {
     /// # Preconditions
     /// One polynomial net or a nonempty sequence of open polynomial
     /// nets with consecutive longitudinal domains and identical shared
-    /// control rows. Only a single net may be periodic, in u.
+    /// control rows. Only a single net may be periodic, in u. A row that
+    /// ends in a pole at an end of u is left out: all v name one point
+    /// there. The bounds and the indices are those of the other rows, of
+    /// which there is one at least.
     ///
     /// # Errors
     /// Returns the first unresolved pair of patch indices, numbering
@@ -55,7 +164,9 @@ impl NurbsSurface {
     /// # Cost
     /// For n patches, k candidate pairs and r intervening patches across
     /// all pairs, O((n+k) log n + r) work for well-separated boxes and
-    /// O(n) storage. Reuse one buffer for the box searches.
+    /// O(n) storage. Reuse one buffer for the box searches. A pair of an
+    /// open net that this leaves open is cut into parts, up to
+    /// `INVERSE_MAX_PAIRS` pairs of them.
     ///
     /// # Examples
     /// ```
@@ -100,15 +211,30 @@ impl NurbsSurface {
             );
         }
         let width = v.intervals().count();
-        let height: usize = nets.iter().map(|n| n.u_knots().intervals().count()).sum();
+        // The rows between the poles, by a parameter of each.
+        let rows: Vec<(&NurbsSurface, f64)> = nets
+            .iter()
+            .flat_map(|&net| {
+                let limits = net.domain(net.knot_range());
+                let pole = |side| limits.limit(side) == Some(DomainLimit::Pole);
+                let count = net.u_knots().intervals().count();
+                let inner = usize::from(pole(SurfaceSide::UMin))..count - usize::from(pole(SurfaceSide::UMax));
+                net.u_knots()
+                    .intervals()
+                    .enumerate()
+                    .filter(move |(i, _)| inner.contains(i))
+                    .map(move |(_, (_, u, _))| (net, u))
+            })
+            .collect();
+        let height = rows.len();
         let mut boxes = Vec::with_capacity(width * height);
         let mut directions = Vec::with_capacity(width * height);
-        for &net in nets {
-            for (_, u, _) in net.u_knots().intervals() {
-                for span in net.patch_row(u) {
-                    boxes.push(Box3::from_points(span.hull()));
-                    directions.push(Tangents::over(&span));
-                }
+        let mut spans = Vec::with_capacity(width * height);
+        for (net, u) in rows {
+            for span in net.patch_row(u) {
+                boxes.push(Box3::from_points(span.hull()));
+                directions.push(Tangents::over(&span));
+                spans.push((net, span.region()));
             }
         }
         let tree = BoxTree::new(boxes);
@@ -133,13 +259,20 @@ impl NurbsSurface {
                 };
                 let range = rows.flat_map(|r| (va..=vb).map(move |c| (r % height) * width + c));
                 let bounds = range
+                    .clone()
                     .map(|k| directions[k])
                     .reduce(Tangents::union)
-                    .expect("the rectangle contains both patches");
-                for (bound, value) in maximum.iter_mut().zip(bounds.inverse()) {
-                    if !value.is_finite() {
-                        return Err((i, j));
-                    }
+                    .expect("the rectangle contains both patches")
+                    .inverse();
+                let bounds = if bounds.into_iter().all(UpperBound::is_finite) {
+                    bounds
+                } else if periodic {
+                    return Err((i, j));
+                } else {
+                    let between: Vec<_> = range.map(|k| spans[k]).collect();
+                    inverse_of_parts(&between, [spans[i], spans[j]]).ok_or((i, j))?
+                };
+                for (bound, value) in maximum.iter_mut().zip(bounds) {
                     *bound = bound.larger(value);
                 }
             }
@@ -173,6 +306,74 @@ mod tests {
         ] {
             for (bound, exact) in bounds.unwrap().into_iter().zip([0.5, 2.0]) {
                 assert!(bound.value() >= exact && bound.value() - exact < CORRECTOR_TARGET);
+            }
+        }
+    }
+
+    #[test]
+    fn a_wedge_whose_width_grows_a_thousandfold_over_one_row_is_settled_in_parts() {
+        // (u, u v, u v / 8) for v from −1 to 1 and u from 1/1024 to 1, turned about z so that no partial lies along an
+        // axis. The partials (1, v, v / 8) and (0, u, u / 8) enclose directions far apart over the whole row.
+        let knots = |a: f64, b: f64, degree| {
+            Arc::new(KnotVector::new(degree, [vec![a; degree + 1], vec![b; degree + 1]].concat(), false).unwrap())
+        };
+        let sheet = {
+            let points = [1.0 / 1024.0, 1.0]
+                .into_iter()
+                .flat_map(|u| {
+                    [-1.0, 1.0].map(|v| {
+                        let (x, y) = (u, u * v);
+                        Vec3::new(0.6 * x - 0.8 * y, 0.8 * x + 0.6 * y, y / 8.0)
+                    })
+                })
+                .collect();
+            NurbsSurface::new(knots(1.0 / 1024.0, 1.0, 1), knots(-1.0, 1.0, 1), points, vec![]).unwrap()
+        };
+        let whole = sheet.exact_patch(sheet.knot_range()).unwrap();
+        assert!(!Tangents::over(&whole).inverse().into_iter().all(UpperBound::is_finite));
+        let [u, v] = NurbsSurface::inverse_bounds(&[&sheet]).expect("the wedge does not meet itself");
+        // At the thin end a step of v alone moves the point by u √(1 + 1/64).
+        let thin = 1024.0 / pm_numerics::sqrt(1.0 + 1.0 / 64.0);
+        assert!(u.is_finite() && u.value() >= 1.0, "{u:?}");
+        assert!(v.is_finite() && v.value() >= thin, "{v:?}");
+    }
+
+    #[test]
+    fn a_strip_that_meets_itself_within_one_row_is_not_settled_in_parts() {
+        // A cubic loop drawn along z: 10 u² − 10 u + 1 = 0 gives the two places of u with the same point.
+        let u = Arc::new(KnotVector::clamped_uniform(3, 1).unwrap());
+        let v = Arc::new(KnotVector::clamped_uniform(1, 1).unwrap());
+        let points = [(0.0, 0.0), (2.0, 2.0), (-1.0, 2.0), (1.0, 0.0)]
+            .into_iter()
+            .flat_map(|(x, y)| [0.0, 1.0].map(|z| Vec3::new(x, y, z)))
+            .collect();
+        let looped = NurbsSurface::new(u, v, points, vec![]).unwrap();
+        assert_eq!(NurbsSurface::inverse_bounds(&[&looped]), Err((0, 0)));
+    }
+
+    #[test]
+    fn a_row_that_ends_in_a_pole_is_left_out() {
+        // The sector (u, u v) over two rows, at either end of u the point u = 0.
+        let v = Arc::new(KnotVector::clamped_uniform(1, 1).unwrap());
+        let net = |us: &[f64], sign: f64| {
+            let knots = [vec![us[0]; 3], us.to_vec(), vec![us[us.len() - 1]; 3]].concat();
+            let greville = crate::greville_abscissae(3, &knots, false);
+            let u = KnotVector::new(3, knots, false).unwrap();
+            let points = greville
+                .into_iter()
+                .flat_map(|u| [0.0, 1.0].map(|t| Vec3::new(u, sign * u * t, 0.0)))
+                .collect();
+            NurbsSurface::new(Arc::new(u), v.clone(), points, vec![]).unwrap()
+        };
+        for (whole, rest) in [([0.0, 1.0, 2.0], [1.0, 2.0]), ([-2.0, -1.0, 0.0], [-2.0, -1.0])] {
+            let sign = whole[0] + whole[2];
+            let [whole, rest] = [net(&whole, sign), net(&rest, sign)];
+            let bounds = NurbsSurface::inverse_bounds(&[&whole]).expect("a sector is injective beside its tip");
+            for (bound, alone) in bounds.into_iter().zip(NurbsSurface::inverse_bounds(&[&rest]).unwrap()) {
+                assert!(
+                    (bound.value() - alone.value()).abs() < CORRECTOR_TARGET,
+                    "{bound:?} {alone:?}"
+                );
             }
         }
     }

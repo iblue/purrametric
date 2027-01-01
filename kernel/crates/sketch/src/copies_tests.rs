@@ -618,8 +618,8 @@ fn copies_are_lost_as_well_where_the_new_faces_turn_a_corner_over() {
         construction: false,
     });
     corner.push(crate::test_support::condition(GeometricConstraint::Perpendicular {
-        line_a: created(2),
-        line_b: created(4),
+        curve_a: created(2),
+        curve_b: created(4),
     }));
     let (sketch, _) = sketch.edit(&corner).expect("a corner beside the tangency");
     // Seen from below the corner runs the other way round, so the solve looks for another start.

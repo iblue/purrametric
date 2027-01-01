@@ -211,7 +211,15 @@ export function withRegions(
   if (regions.length === 0) {
     return view;
   }
-  const display = { feature: sketch.feature, frame: sketch.frame, curves: [], regions, points: [], pieces: [] };
+  const display = {
+    feature: sketch.feature,
+    frame: sketch.frame,
+    curves: [],
+    regions,
+    points: [],
+    regionGaps: [],
+    pieces: [],
+  };
   return { ...view, sketches: [...view.sketches, display] };
 }
 

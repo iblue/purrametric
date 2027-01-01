@@ -98,6 +98,10 @@ pub const CORRECTOR_TARGET: f64 = FIT_ACCURACY / TARGET_DIVISOR;
 /// of the quadrature.
 pub const MEASURE_ACCURACY: f64 = 1e-9;
 
+/// Relative force residual of a static finite element solve. Six digits leave the equilibrium error
+/// below the discretization error of first order elements even for a load spread over thousands of nodes.
+pub const EQUILIBRIUM_RESIDUAL: f64 = 1e-6;
+
 /// Angles below this count as 0, in rad.
 ///
 /// The lower bound for deciding that two directions are equal; above it a direction is compared by the deviation it
@@ -798,16 +802,49 @@ pub fn crossing_zone(gap: f64, sine: f64, curvature_difference: f64, tol: f64) -
 /// ```
 pub fn agrees_to_order_within(order: u32, mismatch: f64, lever: f64, tol: f64) -> bool {
     assert!(
+        tol >= 0.0 && tol.is_finite(),
+        "a tolerance is finite and not negative, got {tol}"
+    );
+    gap_of_order(order, mismatch, lever) <= tol
+}
+
+/// How far two surfaces that meet along an edge part over the lever `lever` by their mismatch Δ of the order `order`,
+/// in mm: |Δ| · leverⁿ / n!, the first term of their difference that does not vanish. It is what
+/// [`agrees_to_order_within`] holds against a tolerance, which describes the mismatch of each order: the least tolerance
+/// within which the surfaces agree to that order.
+///
+/// # Parameters
+/// - `order`: the order of the mismatch, 1 to 3.
+/// - `mismatch`: the mismatch of that order, of either sign; infinite where there is none to measure.
+/// - `lever`: the extent over which the mismatch parts the surfaces, in mm.
+///
+/// # Preconditions
+/// `order` is 1, 2 or 3; `lever` is finite and not negative; `mismatch` is not NaN.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{agrees_to_order_within, gap_of_order};
+///
+/// // Normals 10⁻⁵ rad apart part the faces by 10⁻³ mm over 100 mm, curvatures 10⁻⁶ / mm apart by 5 · 10⁻³ mm.
+/// assert!((gap_of_order(1, 1e-5, 100.0) - 1e-3).abs() < 1e-15);
+/// assert!((gap_of_order(2, -1e-6, 100.0) - 5e-3).abs() < 1e-15);
+/// assert!(agrees_to_order_within(1, 1e-5, 100.0, gap_of_order(1, 1e-5, 100.0)));
+/// ```
+pub fn gap_of_order(order: u32, mismatch: f64, lever: f64) -> f64 {
+    assert!(
         (1..=3).contains(&order),
         "a continuity is judged at the orders 1 to 3, got {order}"
     );
     assert!(
-        lever >= 0.0 && lever.is_finite() && tol >= 0.0 && tol.is_finite(),
-        "a lever and a tolerance are finite and not negative, got {lever} and {tol}"
+        lever >= 0.0 && lever.is_finite(),
+        "a lever is finite and not negative, got {lever}"
     );
     assert!(!mismatch.is_nan(), "a mismatch is a number");
     let (power, factorial) = order_scale(order, lever, 1.0, std::ops::Mul::mul);
-    mismatch.abs() * power / factorial <= tol
+    mismatch.abs() * power / factorial
 }
 
 /// Numerator and denominator of the Taylor factor for an ordinary length
@@ -954,11 +991,52 @@ impl ContactBudget {
     /// assert!(budget.accepts(error, error));
     /// ```
     pub fn accepts(self, normal: UpperBound, curvature: UpperBound) -> bool {
-        let meets = |order, difference: UpperBound| {
-            let (power, factorial) = order_scale(order, self.lever, UpperBound::new(1.0), std::ops::Mul::mul);
-            (difference * power).over(LowerBound::new(factorial)).value() <= self.share
+        self.length_of(1, normal).value() <= self.share
+            && (!self.curvature || self.length_of(2, curvature).value() <= self.share)
+    }
+
+    /// The part of the allowances that the two differences take, the larger of the two parts: 1 where one takes all of
+    /// its own. It ranks differences the budget is far from or near to; whether it accepts them,
+    /// [`Self::accepts`] says.
+    ///
+    /// # Parameters
+    /// As for [`Self::accepts`].
+    ///
+    /// # Returns
+    /// A nonnegative number, infinite for an unbounded difference the budget asks for.
+    ///
+    /// # Preconditions
+    /// Those of [`Self::accepts`]. The tolerance of the budget is positive.
+    ///
+    /// # Cost
+    /// Constant work and storage.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_numerics::{ContactBudget, LINEAR_RESOLUTION, UpperBound};
+    /// # let lengths = [2.0, 5.0].map(UpperBound::new);
+    /// # let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION).expect("two resolved lengths");
+    /// let error = UpperBound::new(budget.position() / 4.0);
+    /// // The 2 mm lever turns a quarter of a share into half of one.
+    /// assert!((budget.part_taken(error, error) - 0.5).abs() < 1e-12);
+    /// assert!((budget.part_taken(error, UpperBound::ZERO) - 0.5).abs() < 1e-12);
+    /// ```
+    pub fn part_taken(self, normal: UpperBound, curvature: UpperBound) -> f64 {
+        assert!(self.share > 0.0, "a budget without an allowance has no parts");
+        let normal = self.length_of(1, normal);
+        let taken = if self.curvature {
+            normal.larger(self.length_of(2, curvature))
+        } else {
+            normal
         };
-        meets(1, normal) && (!self.curvature || meets(2, curvature))
+        taken.value() / self.share
+    }
+
+    /// The length that a difference of the given order, 1 for the normals and 2 for the second forms, makes at the
+    /// lever: its Taylor term, rounded up.
+    fn length_of(self, order: u32, difference: UpperBound) -> UpperBound {
+        let (power, factorial) = order_scale(order, self.lever, UpperBound::new(1.0), std::ops::Mul::mul);
+        (difference * power).over(LowerBound::new(factorial))
     }
 
     /// Whether a mismatch is proved to exceed its allowance at the chosen
@@ -1045,6 +1123,39 @@ mod tests {
     }
 
     #[test]
+    fn the_part_a_contact_takes_is_the_larger_one_of_its_two_orders_and_one_where_the_budget_ends() {
+        let length = UpperBound::new;
+        let lever = 4.0;
+        let budget = ContactBudget::over([length(lever); 2], LINEAR_RESOLUTION).unwrap();
+        let share = budget.position();
+        let (normal, curvature) = (share / lever, 2.0 * share / (lever * lever));
+        for (n, c) in [
+            (0.0, 0.0),
+            (0.25, 0.5),
+            (0.5, 0.25),
+            (0.99, 0.0),
+            (0.0, 1.01),
+            (3.0, 0.5),
+        ] {
+            let [normals, forms] = [length(n * normal), length(c * curvature)];
+            let part = budget.part_taken(normals, forms);
+            assert!((part - n.max(c)).abs() < 1e-12, "{n} and {c}: {part}");
+            assert_eq!(part <= 1.0, budget.accepts(normals, forms));
+            // Without the second order the normals alone count, however far the second forms lie apart.
+            let tangent = budget.first_order().part_taken(normals, UpperBound::INFINITY);
+            assert!((tangent - n).abs() < 1e-12, "{n}: {tangent}");
+        }
+        assert_eq!(budget.part_taken(UpperBound::ZERO, UpperBound::INFINITY), f64::INFINITY);
+    }
+
+    #[test]
+    #[should_panic(expected = "a budget without an allowance has no parts")]
+    fn a_budget_without_an_allowance_has_no_parts() {
+        let exact = ContactBudget::over([UpperBound::new(4.0); 2], 0.0).unwrap();
+        exact.part_taken(UpperBound::ZERO, UpperBound::ZERO);
+    }
+
+    #[test]
     fn the_rule_of_continuity_at_order_one_is_the_tangency_rule_of_directions() {
         // Two normals at an angle: the rule of order 1 on its sine decides as the parallel test over the lever does.
         let lever = 80.0;
@@ -1065,6 +1176,11 @@ mod tests {
         let (lever, tol) = (40.0, 1e-5);
         for (order, factorial) in [(1, 1.0), (2, 2.0), (3, 6.0)] {
             let bound = factorial * tol / (1..=order).fold(1.0, |p, _| p * lever);
+            assert!(
+                (gap_of_order(order, -bound, lever) - tol).abs() < 1e-9 * tol,
+                "order {order}"
+            );
+            assert_eq!(gap_of_order(order, f64::INFINITY, lever), f64::INFINITY);
             assert!(agrees_to_order_within(order, 0.99 * bound, lever, tol), "order {order}");
             assert!(
                 agrees_to_order_within(order, -0.99 * bound, lever, tol),

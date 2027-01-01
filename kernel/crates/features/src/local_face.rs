@@ -8,7 +8,7 @@ use pm_operations::{LocalOperationError, RebuildError, SolidOffsetError};
 use pm_topology::{BodyId, BodyKind, FaceId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
-use crate::offset_surface::skin_objects;
+use crate::offset_surface::{skin_face_name, skin_objects};
 
 /// The solids `solids` with those of the faces `faces` of `world` added, each once, in the order of their names.
 ///
@@ -40,10 +40,12 @@ pub(crate) fn solids_of(
 
 /// The failure of a feature whose local operation fails with `error` ([`OperationKind::OffsetSolid`]), in `world`, the
 /// state it ran on, which the failure left unchanged: the error of the skin with the face, the edge or the vertex it
-/// names; that of a boolean between pieces of the solid with none, since those pieces are gone again.
+/// names; that of an uneven wall with the face or the edge it lies over; that of a boolean between pieces of the solid
+/// with none, since those pieces are gone again.
 pub(crate) fn offset_failure(world: &World, error: SolidOffsetError) -> FeatureError {
     let objects = match error {
         SolidOffsetError::Skin(error) => skin_objects(world, error),
+        SolidOffsetError::UnevenWall(over) => skin_face_name(world, over).into_iter().collect(),
         SolidOffsetError::Boolean(_) => Vec::new(),
     };
     offset_failure_at(error, objects)
@@ -54,6 +56,7 @@ pub(crate) fn offset_failure(world: &World, error: SolidOffsetError) -> FeatureE
 fn offset_failure_at(error: SolidOffsetError, objects: Vec<Name>) -> FeatureError {
     let error = match error {
         SolidOffsetError::Skin(error) => OperationError::Skin(error),
+        SolidOffsetError::UnevenWall(over) => OperationError::UnevenWall(over),
         SolidOffsetError::Boolean(error) => OperationError::Boolean(Box::new(error)),
     };
     FeatureError::Operation(OperationFailure {

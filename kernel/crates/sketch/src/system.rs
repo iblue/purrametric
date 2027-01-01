@@ -17,13 +17,13 @@
 //! equally far from its centre and mid equally far from start and end, in space also its centre in the plane of the
 //! three, or as the step of a pattern about a line its centre on that and the three across it; an ellipse keeps its
 //! semi-axes perpendicular, an arc of one also its start, mid and end on the ellipse; a conic keeps its shoulder on the
-//! way from the middle of its chord to its apex; a spline has none; a copy on another turn of a Surface Sketch or an
-//! entity of an instance of a pattern has none, it follows its original), every copy of a point at its original moved
-//! by Rᵗᵘʳⁿ ascending by ID (a copy of a circle shares the radius of its original), every point of an instance that
-//! something holds at its original moved to the instance ascending by ID, the held points (the origin at (0, 0), then
-//! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
-//! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the
-//! order they were added, so the newer of two contradicting constraints is the one reported.
+//! way from the middle of its chord to its apex; a spline has none of its own; a copy on another turn of a Surface
+//! Sketch or an entity of an instance of a pattern has none, it follows its original), every copy of a point at its
+//! original moved by Rᵗᵘʳⁿ ascending by ID (a copy of a circle shares the radius of its original), every point of an
+//! instance that something holds at its original moved to the instance ascending by ID, the held points (the origin at
+//! (0, 0), then every point of a derivation where it lies, ascending by ID) and the radii of the circles of
+//! derivations, then the constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are
+//! thereby found in the order they were added, so the newer of two contradicting constraints is the one reported.
 //!
 //! **Lengths** that the dimensions hold (a distance, a length, a radius, their ratios and equalities) are measured in
 //! the metric of the sketch, through [`Lengths`]: on the Faces of a Surface Sketch their own, elsewhere the flat's own,
@@ -61,6 +61,7 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{ArcEntity, Entity, EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, PatternId, SketchPointId};
 use crate::lengths::Lengths;
+use crate::moving_curve::{MovingCurve, unit_tangent};
 use crate::own_offset::OffsetPlace;
 use crate::parallel::{CurveEnd, Parallel, ParallelEnd};
 use crate::pattern::{InstanceMotion, InstanceOf, PlacedPaths, Steps};
@@ -126,7 +127,7 @@ impl LineColumns {
 }
 
 /// A straight direction an equation takes: that of a line by its points, end − start, or the unit tangent of a fixed
-/// curve at a point the sketch holds on it, which tangency there takes as the line along it.
+/// curve at a point the sketch holds on it, which tangency and a right angle there take as the line along it.
 #[derive(Clone, Copy, Debug)]
 enum Straight {
     /// The direction from the start to the end of a line, or between two points.
@@ -177,14 +178,6 @@ impl FootColumns {
         let (t, turn) = unit_tangent(&foot);
         p.carried(t, turn, foot.rate)
     }
-}
-
-/// The unit tangent t = C′ / |C′| of a curve at a foot, and its change per parameter of the curve,
-/// dt/ds = (C″ − (C″ · t) t) / |C′|.
-fn unit_tangent(foot: &CurveFoot) -> (Vec3, Vec3) {
-    let speed = foot.tangent.length();
-    let t = foot.tangent * (1.0 / speed);
-    (t, (foot.acceleration - t * foot.acceleration.dot(t)) * (1.0 / speed))
 }
 
 /// The columns of an arc: its centre, start, middle and end.
@@ -312,9 +305,10 @@ const SCALE_CHORDS: usize = 16;
 /// spacings are eight such roundings.
 const COORDINATE_ROUNDING: f64 = 4.0;
 
-/// The residual of a point of an offset, in mm, where its source is no curve, e.g. a line whose ends lie on each other:
-/// a hundred metres, more than any step of a solve in a sketch leaves, so that no step ends there.
-const NO_PARALLEL: f64 = 1e5;
+/// The residual of a point held by a curve that follows from points, in mm, where these give none, e.g. on a spline or
+/// beside a line two points of which lie on each other: a hundred metres, more than any step of a solve in a sketch
+/// leaves, so that no step ends there.
+const NO_CURVE: f64 = 1e5;
 
 /// A curve at one place as continuity there and a point held there take it: its first three derivatives by a parameter
 /// that runs from that place to the side its curve comes from (into the curve at an end, see [`Builder::sides`] inside
@@ -429,8 +423,16 @@ enum Equation {
     /// The components of da × db / |db| across: parallel lines, and a line tangent to a fixed curve at their common
     /// point.
     Parallel { a: Straight, b: Straight, across: Across },
-    /// dot(da, db) / |db|: perpendicular lines.
-    Perpendicular { a: LineColumns, b: LineColumns },
+    /// dot(da, db) / |db|: perpendicular lines, and a line across a fixed curve, a conic or a spline by control points
+    /// at their common point.
+    Perpendicular { a: Straight, b: Straight },
+    /// dot(t, d) / |d| for the direction d of the line and t = n̂ × (p − c) along the arc at the point p on it, in
+    /// space: a line across an arc at their common point.
+    AcrossArcInSpace {
+        line: LineColumns,
+        arc: ArcColumns,
+        point: usize,
+    },
     /// The components across the line of the distance of the point from the straight line through `line`: a point
     /// on a line, and with both points of another line collinear lines.
     OnLine {
@@ -442,6 +444,15 @@ enum Equation {
     /// unit tangent there: a point on a fixed curve. Beyond the ends of the range of the foot, where it stays at the
     /// end, the point is held on the tangent there.
     OnFixedCurve { foot: FootColumns, across: Across },
+    /// The components across the tangent of w × t as for a fixed curve, on a spline, which moves with its points
+    /// ([`MovingCurve::off`]): a point on a spline. `curve` indexes the moving curves of the system, `start` is the
+    /// parameter near which the foot is sought, that of the point where it lay before.
+    OnMovingCurve {
+        point: usize,
+        curve: usize,
+        start: f64,
+        across: Across,
+    },
     /// sign · (the signed length of the segment across the straight line through `line` from it to the point,
     /// [`Lengths::across_line`]) − value, in the plane: the distance of a point from a line, and with both points of
     /// another line the distance of lines.
@@ -638,6 +649,7 @@ impl Equation {
             Equation::Parallel { across, .. }
             | Equation::OnLine { across, .. }
             | Equation::OnFixedCurve { across, .. }
+            | Equation::OnMovingCurve { across, .. }
             | Equation::EndContinuity { across, .. } => across.count(),
             Equation::Symmetric { across, .. } => across.count() + 1,
             Equation::ArcsTangentInSpace { across_radius, .. } => 1 + usize::from(*across_radius),
@@ -654,6 +666,7 @@ impl Equation {
             | Equation::HeldRadius { .. }
             | Equation::OnPlane { .. }
             | Equation::Perpendicular { .. }
+            | Equation::AcrossArcInSpace { .. }
             | Equation::LineDistance { .. }
             | Equation::GapFromLine { .. }
             | Equation::LineTouchesRound { .. }
@@ -683,8 +696,8 @@ impl Equation {
     }
 
     /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `curves` the fixed curves, `jets` the
-    /// jets, `motions` the motions of instances and `parallels` the parallels of the system; `placed` keeps the curves
-    /// the motions go along from one equation to the next.
+    /// jets, `motions` the motions of instances, `parallels` the parallels and `moving` the moving curves of the
+    /// system; `placed` keeps the curves the motions go along from one equation to the next.
     fn evaluate(
         &self,
         at: At<'_>,
@@ -693,6 +706,7 @@ impl Equation {
             jets,
             motions,
             parallels,
+            moving,
         }: Shapes<'_>,
         placed: &mut PlacedPaths,
         rows: &mut Rows<'_>,
@@ -744,9 +758,21 @@ impl Equation {
                 }
             }
             Equation::Perpendicular { a, b } => {
-                let (da, db) = (a.direction(at), b.direction(at));
+                let (da, db) = (a.direction(at, curves), b.direction(at, curves));
                 let (r, ga, gb) = dot_over_length(da.value, db.value);
                 rows.row(r).spatial(ga, &da).spatial(gb, &db);
+            }
+            Equation::AcrossArcInSpace { line, arc, point } => {
+                let d = line.direction(at);
+                let q = at.point(point).minus(&at.point(arc.center));
+                let (a, b, normal) = arc.plane(at);
+                let (r, gt, gd) = dot_over_length(normal.value.cross(q.value), d.value);
+                let (ga, gb) = normal.back(q.value.cross(gt));
+                rows.row(r)
+                    .spatial(ga, &a)
+                    .spatial(gb, &b)
+                    .spatial(gt.cross(normal.value), &q)
+                    .spatial(gd, &d);
             }
             Equation::OnLine { line, point, across } => {
                 let (s, d) = (line.start(at), line.direction(at));
@@ -765,6 +791,30 @@ impl Equation {
                 for (r, gr, gt) in across.turn(w.cross(t), t) {
                     rows.row(r)
                         .spatial(t.cross(gr) + foot.rate * (bend.dot(gr) + turn.dot(gt)), &p);
+                }
+            }
+            Equation::OnMovingCurve {
+                point,
+                curve,
+                start,
+                across,
+            } => {
+                let curve = &moving[curve];
+                let p = at.point(point);
+                let Some(off) = curve.off(p.value, start, |&c| at.point(c).value) else {
+                    for _ in 0..across.count() {
+                        rows.row(NO_CURVE);
+                    }
+                    return;
+                };
+                let columns = curve.geometry.points();
+                for (r, by_off, by_tangent) in across.turn(off.off, off.tangent) {
+                    let (by_point, by_points) = off.derivatives(by_off, by_tangent);
+                    let mut row = rows.row(r);
+                    row.spatial(by_point, &p);
+                    for (&column, &by) in columns.iter().zip(&by_points) {
+                        row.spatial(by, &at.point(column));
+                    }
                 }
             }
             Equation::LineDistance {
@@ -903,12 +953,12 @@ impl Equation {
                 let parallel = &parallels[parallel];
                 let p = at.point(point);
                 let Some(apart) = parallel.apart(p.value, near, |&c| at.point(c).value) else {
-                    rows.row(NO_PARALLEL);
+                    rows.row(NO_CURVE);
                     return;
                 };
                 let mut row = rows.row(apart.distance);
                 row.spatial(apart.by_point, &p);
-                for (&column, &by) in parallel.source.points().iter().zip(&apart.by_source) {
+                for (&column, &by) in parallel.source.geometry.points().iter().zip(&apart.by_source) {
                     row.spatial(by, &at.point(column));
                 }
             }
@@ -919,10 +969,10 @@ impl Equation {
                 rows.by_point(1.0, point, &Mat3::IDENTITY);
                 for k in 0..at.dimension {
                     let off = |end: &ParallelEnd| at.x[point + k] - end.place[k];
-                    rows.set_residual(k, there.as_ref().map_or(NO_PARALLEL, off));
+                    rows.set_residual(k, there.as_ref().map_or(NO_CURVE, off));
                 }
                 let by_source = there.iter().flat_map(|end| &end.by_source);
-                for (&column, by) in parallel.source.points().iter().zip(by_source) {
+                for (&column, by) in parallel.source.geometry.points().iter().zip(by_source) {
                     rows.by_point(-1.0, column, by);
                 }
             }
@@ -1229,6 +1279,8 @@ pub(crate) struct System {
     motions: Vec<HeldMotion>,
     /// The parallels of sources of offsets of which something holds a point, by the index in their equations.
     parallels: Vec<Parallel<usize>>,
+    /// The curves that follow from points and hold one, by the index in their equations.
+    moving: Vec<MovingCurve<usize>>,
 }
 
 /// What the equations of a system name by an index.
@@ -1242,6 +1294,8 @@ struct Shapes<'a> {
     motions: &'a [HeldMotion],
     /// The parallels of the sources of offsets.
     parallels: &'a [Parallel<usize>],
+    /// The curves that follow from points and hold one.
+    moving: &'a [MovingCurve<usize>],
 }
 
 /// The motion to an instance of which something holds a point.
@@ -1419,6 +1473,7 @@ impl System {
             jets: Vec::new(),
             motions: Vec::new(),
             parallels: Vec::new(),
+            moving: Vec::new(),
             nodes_of: &of_steps,
         };
         // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own. Nor does an edge
@@ -1572,7 +1627,7 @@ impl System {
         }
         let (equations, owners) = (builder.equations, builder.owners);
         let (curves, jets) = (builder.curves, builder.jets);
-        let (motions, parallels) = (builder.motions, builder.parallels);
+        let (motions, parallels, moving) = (builder.motions, builder.parallels, builder.moving);
         System {
             dimension,
             metric,
@@ -1586,6 +1641,7 @@ impl System {
             jets,
             motions,
             parallels,
+            moving,
         }
     }
 
@@ -1776,6 +1832,7 @@ impl System {
             jets: Vec::new(),
             motions: Vec::new(),
             parallels: Vec::new(),
+            moving: Vec::new(),
             nodes_of: sketch,
         };
         builder.on_curve(None, point, curve);
@@ -1812,8 +1869,8 @@ impl System {
     /// The residuals and the Jacobian of `equations`, which have `count` rows, at `x`.
     ///
     /// # Preconditions
-    /// `x` has one entry per unknown, and the fixed curves, the jets, the motions and the parallels the equations name
-    /// are those of the system.
+    /// `x` has one entry per unknown, and the fixed curves, the jets, the motions, the parallels and the moving curves
+    /// the equations name are those of the system.
     fn evaluated(&self, equations: &[Equation], count: usize, x: &Vector) -> (Vector, Matrix) {
         assert_eq!(x.len(), self.unknowns(), "one value per unknown");
         let mut residuals = Vector::zeros(count);
@@ -1829,6 +1886,7 @@ impl System {
             jets: &self.jets,
             motions: &self.motions,
             parallels: &self.parallels,
+            moving: &self.moving,
         };
         let mut placed = PlacedPaths::default();
         for e in equations {
@@ -1866,6 +1924,8 @@ struct Builder<'a> {
     motions: Vec<HeldMotion>,
     /// The parallels of the equations so far.
     parallels: Vec<Parallel<usize>>,
+    /// The curves of the equations so far that follow from points.
+    moving: Vec<MovingCurve<usize>>,
     /// The sketch the nodes of a spline belong to that has its own ([`Sketch::signs_since`]).
     nodes_of: &'a Sketch,
 }
@@ -1890,7 +1950,6 @@ impl Builder<'_> {
     fn beside(&mut self, of: Parallel<SketchPointId>) -> usize {
         self.parallels.push(Parallel {
             source: of.source.map(|p| self.points[p]),
-            laid: of.laid,
             distance: of.distance,
         });
         self.parallels.len() - 1
@@ -2022,6 +2081,30 @@ impl Builder<'_> {
         Equation::OnFixedCurve { foot, across }
     }
 
+    /// The point of column `point` on the spline `curve` ([`Equation::OnMovingCurve`]). Its foot is sought from where
+    /// the point lay before by the general projection onto the spline as it lay then.
+    ///
+    /// # Cost
+    /// The curve, built twice, and one general projection (see [`GeometricAlgorithmsCurve::project`]).
+    fn on_spline(&mut self, point: usize, curve: EntityId) -> Equation {
+        let moving = self.sketch.moving_curve(curve, self.nodes_of).map(|p| self.points[p]);
+        let places = self.places();
+        let from = places.point(point).value;
+        // A spline whose points gave no curve before has no place to start from but its own beginning; every spline
+        // runs from 0 to 1.
+        let start = moving.nearest(from, |&c| places.point(c).value).unwrap_or(0.0);
+        let starts = self.starts();
+        let off = moving.off(starts.point(point).value, start, |&c| starts.point(c).value);
+        let across = self.across_direction(off.map_or(Vec3::ZERO, |off| off.tangent));
+        self.moving.push(moving);
+        Equation::OnMovingCurve {
+            point,
+            curve: self.moving.len() - 1,
+            start,
+            across,
+        }
+    }
+
     /// The foot of the point of column `point` on the fixed curve `f`, as the equations seek it: from where the point
     /// lay before by the general projection (over a period of a periodic curve), and then over a period around it on a
     /// periodic curve, over the range of the entity on another. Takes the curve into the curves of the system.
@@ -2064,7 +2147,8 @@ impl Builder<'_> {
                 start: center,
                 end: self.column(point),
             };
-            self.push(None, Equation::Perpendicular { a: way, b: axis });
+            let (a, b) = (Straight::Line(way), Straight::Line(axis));
+            self.push(None, Equation::Perpendicular { a, b });
         }
     }
 
@@ -2372,6 +2456,7 @@ impl Builder<'_> {
             jets: &self.jets,
             motions: &self.motions,
             parallels: &self.parallels,
+            moving: &self.moving,
         };
         unscaled.evaluate(self.starts(), shapes, placed, &mut rows);
         let rounding = (0..count).map(|row| {
@@ -2403,6 +2488,48 @@ impl Builder<'_> {
                     across,
                 },
             );
+        }
+    }
+
+    /// Two curves at a right angle, at least one of them a line: a line across a circle or an arc in the plane has the
+    /// centre on it, in space it runs across the tangent of the arc at their common point; any other two are straight
+    /// directions ([`Builder::straight`]) at a right angle, of a curve that has a direction only at a point of it that
+    /// at their common point ([`Builder::common_point`]).
+    ///
+    /// A line that ends at the centre of the circle runs through it wherever it lies: its row is zero.
+    fn perpendicular(&mut self, a: EntityId, b: EntityId) -> Equation {
+        // The line first: its row is the length of the line along the other curve.
+        let (line, other) = if self.is_line(a) { (a, b) } else { (b, a) };
+        match self.geometry(other) {
+            EntityGeometry::Arc(_) if self.dimension == 3 => {
+                let end = self.common_point(line, other).expect(
+                    "a line across an arc in space shares an end with it, as the kinds of a constraint are checked",
+                );
+                Equation::AcrossArcInSpace {
+                    line: self.line(line),
+                    arc: self.arc(other),
+                    point: self.column(end),
+                }
+            }
+            EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => {
+                let line = self.line(line);
+                Equation::OnLine {
+                    line,
+                    point: self.round(other).center_column(),
+                    across: self.across(line),
+                }
+            }
+            EntityGeometry::Line(_) => Equation::Perpendicular {
+                a: self.straight(line, None),
+                b: self.straight(other, None),
+            },
+            _ => {
+                let common = self.common_point(line, other);
+                Equation::Perpendicular {
+                    a: self.straight(line, None),
+                    b: self.straight(other, common),
+                }
+            }
         }
     }
 
@@ -2565,25 +2692,30 @@ impl Builder<'_> {
     }
 
     /// The straight direction of `e` in a condition at the point `common`: of a line its own; of a conic the leg from
-    /// that end of it to its apex; of a fixed curve its unit tangent at the foot of that point, which the sketch holds
-    /// on it (an end of the curve among them).
+    /// that end of it to its apex, of a spline by control points that to the control point next to it; of a fixed curve
+    /// its unit tangent at the foot of that point, which the sketch holds on it (an end of the curve among them).
     ///
     /// # Preconditions
-    /// `e` is a line, a conic that ends at `common`, or a fixed curve with that point on it, as the kinds of a
-    /// constraint are checked.
+    /// `e` is a line, a conic or a spline by control points that ends at `common`, or a fixed curve with that point on
+    /// it, as the kinds of a constraint are checked.
     fn straight(&mut self, e: EntityId, common: Option<SketchPointId>) -> Straight {
         match self.geometry(e) {
             EntityGeometry::FixedCurve(f) => {
                 let f = f.clone();
                 let point = common
-                    .expect("a fixed curve is tangent at a point on it, as the kinds of a constraint are checked");
+                    .expect("a fixed curve has a tangent at a point on it, as the kinds of a constraint are checked");
                 Straight::Tangent(self.foot_on(self.column(point), &f))
             }
-            EntityGeometry::Conic(c) => {
-                let end = common.expect("a conic is tangent at an end of it, as the kinds of a constraint are checked");
+            geometry @ (EntityGeometry::Conic(_) | EntityGeometry::ControlPointSpline(_)) => {
+                let end = common.expect(
+                    "a conic and a spline have a direction at an end of them, as the kinds of a constraint are checked",
+                );
+                let leg = geometry.leg_pairs().into_iter().find(|leg| leg.contains(&end));
+                let [a, b] =
+                    leg.expect("a conic and an open spline by control points have a leg at each of their ends");
                 Straight::Line(LineColumns {
                     start: self.column(end),
-                    end: self.column(c.apex),
+                    end: self.column(if a == end { b } else { a }),
                 })
             }
             _ => Straight::Line(self.line(e)),
@@ -2617,10 +2749,11 @@ impl Builder<'_> {
         )
     }
 
-    /// Holds `point` on `curve`, on all of the straight line, the circle or the ellipse it is a part of.
+    /// Holds `point` on `curve`, on all of the straight line, the circle or the ellipse it is a part of; on a spline
+    /// and a fixed curve, which are part of nothing longer, on the tangent beyond an end.
     ///
     /// # Preconditions
-    /// The curve is one a point can be held on: no spline, no text and no plane.
+    /// The curve is one a point can be held on: no text and no plane.
     fn on_curve(&mut self, owner: Option<ConstraintId>, point: SketchPointId, curve: EntityId) {
         let equation = match self.geometry(curve) {
             EntityGeometry::Line(_) => Equation::OnLine {
@@ -2646,11 +2779,13 @@ impl Builder<'_> {
                     None => self.on_fixed_curve(point, &f),
                 }
             }
-            EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::ControlPointSpline(_)
-            | EntityGeometry::Text(_)
-            | EntityGeometry::FixedPlane(_) => {
-                panic!("no point is held on a spline, as the kinds of a constraint are checked when it is added")
+            EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_) => {
+                self.on_spline(self.column(point), curve)
+            }
+            EntityGeometry::Text(_) | EntityGeometry::FixedPlane(_) => {
+                panic!(
+                    "no point is held on a text or a plane, as the kinds of a constraint are checked when it is added"
+                )
             }
             EntityGeometry::Arc(_) if self.dimension == 3 => {
                 let arc = self.arc(curve);
@@ -2714,10 +2849,7 @@ impl Builder<'_> {
                     return;
                 }
                 G::Parallel { line_a, line_b } => self.parallel(line_a, line_b, None),
-                G::Perpendicular { line_a, line_b } => Equation::Perpendicular {
-                    a: self.line(line_a),
-                    b: self.line(line_b),
-                },
+                G::Perpendicular { curve_a, curve_b } => self.perpendicular(curve_a, curve_b),
                 G::Collinear { line_a, line_b } => return self.collinear(id, line_a, line_b),
                 G::Tangent { curve_a, curve_b } => return self.tangent(id, curve_a, curve_b),
                 G::CurvatureContinuous { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 2),

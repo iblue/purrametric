@@ -104,7 +104,8 @@ impl SweptRun {
     /// - `sections`: what is known of the sections of the run among themselves.
     ///
     /// # Preconditions
-    /// At least one curve; the invariant of the type; `sections` holds.
+    /// At least one curve; the invariant of the type; `sections` holds; the frame of `motion` follows its spine
+    /// ([`SweepMotion::follows`]).
     ///
     /// # Cost
     /// That of [`CarriedProfile::new`].

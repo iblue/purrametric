@@ -1,0 +1,16 @@
+description = "A block of 69 × 59.5 × 40 with a round of radius 2 between its top and its front, both open, with a wall of 3. The image of the round is turned inside out, and those of the faces beside it stay where they are and do not go on over it. The wall behind the round is what the round sweeps up to its centres."
+
+# Checked by hand: the round and the quarter of a disc behind it fill the 2 × 2 along the edge but for the corner that
+# the round has cut off, so that the cavity, 63 wide, 56.5 deep and 37 high up to the open top, lacks 2 × 2 over its
+# width: 164,160.770 − (63 · 56.5 · 37 − 2 · 2 · 63) = 32,711.270.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 35
+vertices = 22
+genus = 1
+volume = 32711.269893097688
+area = 23107.05307840488
+centroid = [0.0, 5.870847756572769, 14.071694784152644]

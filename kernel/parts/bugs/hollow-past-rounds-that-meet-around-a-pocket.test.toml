@@ -1,0 +1,16 @@
+description = "A block of 29 × 29 × 20 with a pocket of 10 × 10 in its top, 6 deep, whose rim is rounded by 2, open at its bottom, with a wall of 2.5. The images of the four rounds are turned inside out and drop out. The rounds meet in the corners of the pocket, and beside a corner none of them goes on over the next: there the wall is the one below the top alone."
+
+# Checked by hand: the rounds take 4 · (10 · (4 − π) + 2 · 0.383481) = 37.404, so that the block has 29² · 20 − 10² · 6
+# − 37.404 = 16,182.596. The cavity goes up to z = 17.5 all around the images of the sides of the pocket: 24² · 17.5 −
+# 15² · 6 = 8,730. 7,452.596 are left.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 25
+edges = 56
+vertices = 36
+genus = 0
+volume = 7452.595855267689
+area = 6249.92918860103
+centroid = [0.0, 0.0, 11.894252747584128]

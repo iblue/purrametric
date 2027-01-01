@@ -397,6 +397,34 @@ pub fn remove_knot(
     true
 }
 
+/// `knots` as different values, each with how often it stands in a row: a list of ascending knots as distinct knots with
+/// their multiplicities. Equal knots are exactly equal: they are one knot of higher multiplicity.
+///
+/// # Preconditions
+/// The knots are ascending and not NaN.
+///
+/// # Cost
+/// O(knots), one allocation.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::grouped_knots;
+///
+/// assert_eq!(grouped_knots(&[0.0, 0.0, 1.0, 2.0, 2.0, 2.0]), [(0.0, 2), (1.0, 1), (2.0, 3)]);
+/// ```
+pub fn grouped_knots(knots: &[f64]) -> Vec<(f64, usize)> {
+    knots
+        .chunk_by(|&a, &b| {
+            compare_exact(
+                a,
+                b,
+                "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+            ) == Ordering::Equal
+        })
+        .map(|group| (group[0], group.len()))
+        .collect()
+}
+
 /// The knots of one direction of a NURBS with its degree.
 ///
 /// Invariants: `unrolled` holds knot(i) ([`KnotVector::knot`]) for i = −degree … N + degree of a periodic vector of N + 1
@@ -815,6 +843,34 @@ impl KnotVector {
                 ) == Ordering::Less
             })
             .map(|i| (i, self.knots[i], self.knots[i + 1]))
+    }
+
+    /// The different knots of the vector, ascending, each with its multiplicity: of an open vector every knot from the
+    /// start of the range (multiplicity degree + 1) to its end; of a periodic one those of one period, k_0 first with
+    /// what of its multiplicity lies at the end of the period, k_N, which is k_0 one period on, not listed again. The
+    /// B-splines of degree p are C^(p − m) at a knot of multiplicity m, except at the ends of an open vector.
+    ///
+    /// # Cost
+    /// O(knots), one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// let open = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid");
+    /// assert_eq!(open.distinct(), [(0.0, 4), (0.5, 1), (1.0, 4)]);
+    /// // The knot 4 is the knot 0 one period on.
+    /// let periodic = KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0], true).expect("valid");
+    /// assert_eq!(periodic.distinct(), [(0.0, 1), (1.0, 1), (2.0, 1), (3.0, 1)]);
+    /// ```
+    pub fn distinct(&self) -> Vec<(f64, usize)> {
+        let mut groups = grouped_knots(&self.knots);
+        if self.periodic {
+            // The knots at the end of the period are k_0 one period on; k_N itself is k_0, counted already.
+            let (_, at_end) = groups.pop().expect("a period has two different knots at least");
+            groups[0].1 += at_end - 1;
+        }
+        groups
     }
 
     /// The widths of the first and the last knot interval of positive width: the lengths over which the geometry fixes
@@ -1379,6 +1435,26 @@ mod tests {
     /// A periodic cubic with the knots 0, 1, 2.5, 3, 4 over one period: four control points.
     fn periodic() -> KnotVector {
         KnotVector::new(3, vec![0.0, 1.0, 2.5, 3.0, 4.0], true).expect("valid knots")
+    }
+
+    #[test]
+    fn the_distinct_knots_carry_their_multiplicity_and_a_period_lists_its_seam_once() {
+        assert_eq!(open().distinct(), [(0.0, 4), (1.0, 1), (2.5, 1), (3.0, 1), (4.0, 4)]);
+        assert_eq!(periodic().distinct(), [(0.0, 1), (1.0, 1), (2.5, 1), (3.0, 1)]);
+        // A knot at the seam of multiplicity 2, one of the two at the end of the period; the multiplicities of a period
+        // add up to its control points.
+        let quintic = KnotVector::new(5, vec![0.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0], true).expect("valid knots");
+        assert_eq!(quintic.distinct(), [(0.0, 2), (1.0, 1), (2.0, 2), (3.0, 1)]);
+        assert_eq!(
+            quintic.distinct().iter().map(|&(_, m)| m).sum::<usize>(),
+            quintic.count()
+        );
+    }
+
+    #[test]
+    fn knots_group_by_equal_values_only() {
+        assert_eq!(grouped_knots(&[]), []);
+        assert_eq!(grouped_knots(&[1.0, 1.0, 1.5]), [(1.0, 2), (1.5, 1)]);
     }
 
     /// The lowest order of the derivatives of the basis function `i` at `x` that does not vanish, from the polynomial

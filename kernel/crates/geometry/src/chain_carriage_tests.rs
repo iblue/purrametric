@@ -136,7 +136,7 @@ fn a_helix_that_turns_more_than_a_right_angle_is_carried_in_parts_by_one_frame()
 #[test]
 fn a_piece_without_higher_derivatives_is_refused() {
     // The equator of the unit sphere from (1, 0, 0) on, tangent to the line before it: a curve on a surface whose
-    // fourth derivative has no closed form, a sphere having no partial derivatives of the fifth order.
+    // fifth derivative has no closed form, a sphere having no partial derivatives of the fifth order.
     let sphere = Surface::Sphere(Sphere::new(
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
         1.0,

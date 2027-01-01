@@ -290,7 +290,8 @@ export function FeatureTree() {
       index >= rollback || feature.status.type === 'notComputed' ? 'rolled' : '',
       failed ? 'has-error' : '',
     ].join(' ');
-    const parent = node.children.length > 0;
+    const Details = FEATURES[feature.spec.type].TreeDetails;
+    const parent = node.children.length > 0 || Details !== undefined;
     const expanded = parent ? open.has(feature.name) : undefined;
     const rowHover = hoverRow(feature.name);
     // A closed feature stands for what it consumes: hovering one of them lights the feature too.
@@ -339,6 +340,18 @@ export function FeatureTree() {
             }
           }}
         />
+        {expanded && Details && (
+          <Details
+            feature={feature}
+            depth={depth + 1}
+            edit={(section, field) => {
+              if (modeKind === 'model') {
+                openFeature(app, ui, feature);
+                ui.setState({ featureSection: section, activeField: field });
+              }
+            }}
+          />
+        )}
         {expanded && node.children.map((child) => featureRows(child, depth + 1))}
       </Fragment>
     );
@@ -375,7 +388,10 @@ export function FeatureTree() {
                 depth={2}
                 selected={selection.includes(body.name)}
                 className={hiddenBodies.has(body.name) ? 'hidden-feature' : ''}
-                onClick={(multiple) => select(body.name, multiple)}
+                onClick={(multiple) => {
+                  if (modeKind === 'editFeature') pickIntoDraft(app, ui, { kind: 'body', name: body.name });
+                  else select(body.name, multiple);
+                }}
                 onMenu={(at) => {
                   if (modeKind === 'model') {
                     if (!selection.includes(body.name)) select(body.name, false);

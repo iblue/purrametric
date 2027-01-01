@@ -198,9 +198,16 @@ pub fn off(s: &Sketch, relation: &Constraint<SketchPointId, EntityId>) -> Option
             let (a, b) = (along(line_a)?, along(line_b)?);
             a.cross(b).length() / a.length().max(b.length())
         }
-        Constraint::Geometric(G::Perpendicular { line_a, line_b }) => {
-            let (a, b) = (along(line_a)?, along(line_b)?);
-            a.dot(b).abs() / a.length().max(b.length())
+        Constraint::Geometric(G::Perpendicular { curve_a, curve_b }) => {
+            match (round(s, curve_a), round(s, curve_b)) {
+                (None, None) => {
+                    let (a, b) = (along(curve_a)?, along(curve_b)?);
+                    a.dot(b).abs() / a.length().max(b.length())
+                }
+                // The straight line runs through the centre.
+                (_, Some((center, _))) => from_line(center, line(s, curve_a)?),
+                (Some((center, _)), None) => from_line(center, line(s, curve_b)?),
+            }
         }
         Constraint::Geometric(G::Collinear { line_a, line_b }) => {
             // The ends of the shorter line from the longer one.

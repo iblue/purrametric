@@ -20,6 +20,7 @@ import { connectorsController } from './loft-connectors';
 import { marksController } from './parameter-marks';
 import { manipulatorController } from './page-manipulator';
 import { markersController } from './page-markers';
+import { xrayNetController } from './xray-net';
 import {
   type ControllerDependencies,
   hitName,
@@ -88,7 +89,9 @@ function hoverController(
  * modifier it toggles it, on empty space it clears the selection. A press on a component of an assembly that is the
  * model and a move drags it by its mates (see `componentDrag`). A double click opens the feature that shaped the
  * object under the pointer as a double click on its row in the tree does (see `shapingFeature`): that of a Face, the
- * plane or the curve of a construction feature; on any other object it does nothing.
+ * plane or the curve of a construction feature; on any other object it does nothing. The control points the X-Ray
+ * draws lie in front of the model: a press on one picks it there instead (see `xrayNetController`), and Escape lets go
+ * of it.
  *
  * # Preconditions
  * None.
@@ -99,10 +102,11 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
     app.store.getState().assembly === null ? MODEL_PICKABLE : ASSEMBLY_PICKABLE,
   );
   const drag = componentDrag(app, viewer);
+  const net = xrayNetController(dependencies);
   return {
     ...hover,
     pointerDown(input) {
-      if (input.button !== PRIMARY_BUTTON) {
+      if (input.button !== PRIMARY_BUTTON || net.pointerDown(input)) {
         return;
       }
       const hit = viewer.pick(input.screen);
@@ -119,7 +123,12 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
       drag.press(input.toggle ? null : hit, input.screen);
     },
     pointerMove(input) {
-      if (!drag.move(input.screen)) {
+      if (drag.move(input.screen)) {
+        return;
+      }
+      if (net.pointerMove(input)) {
+        hover.pointerLeave();
+      } else {
         hover.pointerMove(input);
       }
     },
@@ -127,6 +136,9 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
       drag.release();
     },
     doubleClick(input) {
+      if (net.pointerMove(input)) {
+        return;
+      }
       const name = pickedName(app, viewer.pick(input.screen));
       const feature = name === null ? null : shapingFeature(app.store.getState(), name);
       if (feature !== null) {
@@ -135,7 +147,19 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
     },
     pointerLeave() {
       drag.release();
+      net.pointerLeave();
       hover.pointerLeave();
+    },
+    keyDown({ key }) {
+      if (key !== 'Escape' || ui.getState().pickedControlPoint === null) {
+        return false;
+      }
+      ui.setState({ pickedControlPoint: null });
+      return true;
+    },
+    paint: (overlay) => net.paint(overlay),
+    dispose() {
+      net.dispose();
     },
   };
 }
@@ -144,7 +168,8 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
  * A feature's page: a press on the knob of a mark drags its value, the wheel over it steps it (see `marksController`);
  * a press on the knob of a connector of a loft slides it along its section (see `connectorsController`); a press on a
  * control point of an Edit Curve or on an arrow of its axes drags it (see `controlPointsController`); a press on a
- * control point of the net of a Freeform picks it and drags the picked ones (see `freeformNetsController`); a press on
+ * control point or a line of the net of a Freeform picks and drags it, one beside the net draws a box that picks (see
+ * `freeformNetsController`); a press on
  * a marker of the page changes the draft as the marker says, e.g. skips an instance of a pattern (see
  * `markersController`); a press on a handle of the manipulator of a motion drags it (see `manipulatorController`), after
  * the knobs, which are smaller and lie in front of it; elsewhere a click puts the object under the pointer into the
@@ -189,6 +214,8 @@ export function featureController(dependencies: ControllerDependencies): ModeCon
       hover.pointerLeave();
     },
     wheel: (input) => marks.wheel(input),
+    keyDown: (input) => marks.keyDown?.(input) ?? false,
+    keyUp: (input) => marks.keyUp?.(input),
     paint: (overlay) => marks.paint(overlay),
     dispose() {
       marks.dispose();

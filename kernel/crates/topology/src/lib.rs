@@ -43,6 +43,7 @@ mod copy;
 mod handles;
 mod ids;
 mod merge;
+mod model_face;
 mod objects;
 mod remove;
 mod spec;
@@ -55,13 +56,14 @@ pub use chains::EdgeChain;
 pub use check::{CheckError, CheckScope};
 pub use copy::BodyCopy;
 pub use handles::{
-    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, FacesByName, GenusError, LaneMut, LaneRef, LoopRef, ShellRef,
-    VertexMut, VertexRef,
+    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, FacesByName, GenusError, LaneMut, LaneRef, LoopRef,
+    PatchCover, ShellRef, VertexMut, VertexRef,
 };
 pub use ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
+pub use model_face::ModelFace;
 pub use objects::{
     BlendCall, BlendEdge, BlendKind, BlendSide, Body, BodyKind, Closedness, CornerStyle, Direction, Edge, Face, Facing,
-    Lane, Loop, MixedOrder, OverflowPolicy, Shell, Vertex,
+    Lane, Loop, MixedOrder, OverflowPolicy, Shell, TangentEnds, Vertex,
 };
 pub use spec::{LanePos, LaneSpec, LoopSpec};
 pub use split::{LoopReroute, OccupiedLane};

@@ -7,6 +7,10 @@ import type { PlaneChoice } from "./PlaneChoice";
  */
 export type FreeformEntrySpec = { 
 /**
+ * The index of the face whose net it moves in the faces of the feature.
+ */
+face?: number, 
+/**
  * The degree of the net the entry was made on, along U and V.
  */
 degree: [number, number], 

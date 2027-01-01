@@ -11,18 +11,25 @@ import type { ContinuityView } from "./ContinuityView";
 import type { CopyLossView } from "./CopyLossView";
 import type { CurvatureAtView } from "./CurvatureAtView";
 import type { CurvatureMapView } from "./CurvatureMapView";
+import type { CurveImageView } from "./CurveImageView";
 import type { CurvePreviewView } from "./CurvePreviewView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DefinitionMeshes } from "./DefinitionMeshes";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
+import type { ElementSizeView } from "./ElementSizeView";
+import type { ErrorView } from "./ErrorView";
 import type { EvaluationView } from "./EvaluationView";
+import type { F32Buffer } from "./F32Buffer";
+import type { FaceValuesView } from "./FaceValuesView";
 import type { FilletPreviewView } from "./FilletPreviewView";
 import type { FrameView } from "./FrameView";
+import type { FreeformEdgeChoiceView } from "./FreeformEdgeChoiceView";
 import type { FreeformView } from "./FreeformView";
 import type { InContextAround } from "./InContextAround";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { InterferenceRegionView } from "./InterferenceRegionView";
+import type { LightestNetView } from "./LightestNetView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { MassPropertiesView } from "./MassPropertiesView";
 import type { MateKindCode } from "./MateKindCode";
@@ -30,10 +37,16 @@ import type { MateView } from "./MateView";
 import type { MeasureView } from "./MeasureView";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
+import type { NormalMapView } from "./NormalMapView";
 import type { OccurrenceView } from "./OccurrenceView";
+import type { OptimizationGuidesView } from "./OptimizationGuidesView";
+import type { OptimizationNet } from "./OptimizationNet";
+import type { OptimizationProgress } from "./OptimizationProgress";
+import type { OptimizationStage } from "./OptimizationStage";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
 import type { PlaneDefinition } from "./PlaneDefinition";
+import type { RegionMeshView } from "./RegionMeshView";
 import type { RequestError } from "./RequestError";
 import type { SeedParameterView } from "./SeedParameterView";
 import type { SketchView } from "./SketchView";
@@ -43,8 +56,11 @@ import type { SubdFindingsView } from "./SubdFindingsView";
 import type { SubdView } from "./SubdView";
 import type { SurroundingObjectView } from "./SurroundingObjectView";
 import type { TranslationView } from "./TranslationView";
+import type { TrimPieceView } from "./TrimPieceView";
+import type { U32Buffer } from "./U32Buffer";
 import type { U8Buffer } from "./U8Buffer";
 import type { UnwrapStageView } from "./UnwrapStageView";
+import type { XrayView } from "./XrayView";
 
 /**
  * What changed.
@@ -125,7 +141,40 @@ around: InContextAround | null,
  * After the request opened a file of the earlier application: how its translation went; none for every
  * other reply. Boxed, because almost no reply has it.
  */
-translated: TranslationView | null, } | { "type": "previewed", 
+translated: TranslationView | null, } | { "type": "optimizationGuides", 
+/**
+ * Geometry of the study, if valid.
+ */
+guides: OptimizationGuidesView | null, 
+/**
+ * The unresolved reference or incompatible study choices, if any.
+ */
+error: ErrorView | null, } | { "type": "optimizationProgress", 
+/**
+ * Current equilibrium and remaining work.
+ */
+progress: OptimizationProgress, 
+/**
+ * Operation in flight after this preview.
+ */
+stage: OptimizationStage, 
+/**
+ * Control net being fitted, reduced or checked.
+ */
+net: OptimizationNet | null, 
+/**
+ * The elements of the next equilibrium from the largest size to the smallest, none while no density is
+ * being optimized.
+ */
+elements: Array<ElementSizeView> | null, 
+/**
+ * One subdivision of the last solved design, absent if its cage could not be displayed.
+ */
+mesh: RegionMeshView | null, } | { "type": "optimizationMap", 
+/**
+ * A lattice on every Face of the result Body.
+ */
+faces: Array<FaceValuesView>, } | { "type": "previewed", 
 /**
  * The objects that show what the edited feature adds to its input: faces on new surfaces, new construction
  * planes, points and Curves, and the sketches that are new or lie elsewhere (each by its feature), or the
@@ -159,7 +208,7 @@ manipulator: FrameView | null,
 /**
  * The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
  * matching; none for other changes and other features, and where the state before the loft is not computed or
- * its sections cannot be matched.
+ * its sections cannot be matched. Boxed, because almost no reply has them.
  */
 connectors: LoftConnectorsView | null, 
 /**
@@ -169,6 +218,13 @@ connectors: LoftConnectorsView | null,
  * be placed.
  */
 instances: Array<InstanceMarkerView>, 
+/**
+ * The pieces the sheets of a changed or inserted mutual trim cut each other into, those of a sheet one after
+ * the other, or the regions the sheets of a changed or inserted enclose enclose, also if the feature fails
+ * because of what is picked; empty for other changes and other features, and where the state before the
+ * feature is not computed or its sheets cannot be cut.
+ */
+pieces: Array<TrimPieceView>, 
 /**
  * The numbers of the seed features of a changed or inserted pattern of features, in the order of the part and
  * of their numbers, for the user to pick those to vary; empty for other changes, other features and other
@@ -192,7 +248,13 @@ curve: CurvePreviewView | null,
  * features, and where the state before it is not computed or it fails. Boxed, because it is larger than the
  * rest of a reply needs to be for the many replies without it.
  */
-freeform: FreeformView | null, } | { "type": "sketch", 
+freeform: FreeformView | null, 
+/**
+ * The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where
+ * it fails, so that the user can change what it asks for; empty for other changes and other features, and
+ * where the state before it is not computed.
+ */
+freeformEdges: Array<FreeformEdgeChoiceView>, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */
@@ -233,7 +295,16 @@ elements: Array<SubdElement>, } | { "type": "subdFrame",
  * of the surface there (the z axis of the world where they cancel), its x axis along the first selected edge
  * projected into the normal plane (the x axis of the world where there is none), y right-handed.
  */
-frame: FrameView, } | { "type": "subdFindings", 
+frame: FrameView, } | { "type": "subdInfluence", 
+/**
+ * The numbers of the vertices that move, in ascending order: the selected ones and those that follow. Every image
+ * of a vertex moves with it. Frozen vertices stay and are not listed.
+ */
+numbers: U32Buffer, 
+/**
+ * The share of each, above 0 and at most 1; 1 for the selected ones.
+ */
+weights: F32Buffer, } | { "type": "subdFindings", 
 /**
  * What Check finds.
  */
@@ -269,7 +340,13 @@ stage: UnwrapStageView, } | { "type": "snapPoints",
 /**
  * The points, in the order the kernel offers them.
  */
-points: Array<SnapPointView>, } | { "type": "sketchSurroundings", 
+points: Array<SnapPointView>, 
+/**
+ * What the curves outside the sketch that were asked about become in it, first those of the model before it,
+ * then those around it; without a curve the sketch takes none of or sees as a point. None for a Surface
+ * Sketch, which has what it takes of the model as its boundary.
+ */
+images: Array<CurveImageView>, } | { "type": "sketchSurroundings", 
 /**
  * The faces, the edges and the vertices of the component.
  */
@@ -289,7 +366,11 @@ interference: BodyInterferenceView, } | { "type": "assemblyInterference",
 /**
  * The solids checked and the pairs found.
  */
-interference: AssemblyInterferenceView, } | { "type": "interferenceRegion", 
+interference: AssemblyInterferenceView, } | { "type": "lightestFreeform", 
+/**
+ * The net; none where the finest one the search takes does not stay within the tolerance.
+ */
+net: LightestNetView | null, } | { "type": "interferenceRegion", 
 /**
  * The region and the contacts of the pair.
  */
@@ -336,11 +417,19 @@ combs: Array<CombView>, } | { "type": "curvatureMap",
 /**
  * The curvatures and their ranges.
  */
-map: CurvatureMapView, } | { "type": "curvatureAt", 
+map: CurvatureMapView, } | { "type": "normalMap", 
+/**
+ * The normals.
+ */
+map: NormalMapView, } | { "type": "curvatureAt", 
 /**
  * The curvature at the point.
  */
-curvature: CurvatureAtView, } | { "type": "evaluated", 
+curvature: CurvatureAtView, } | { "type": "xray", 
+/**
+ * What the kernel holds about the object.
+ */
+xray: XrayView, } | { "type": "evaluated", 
 /**
  * The value of the expression as the number stores it, or its error.
  */

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use pm_geometry::Motion;
 use pm_numerics::Vec3;
 
 use crate::builder::CageBuilder;
@@ -9,8 +10,7 @@ use crate::cage::{Cage, Elements};
 use crate::error::CageError;
 use crate::ids::{CageFaceId, CageVertexId};
 use crate::ops::Outcome;
-use crate::ops::motion::Motion;
-use crate::ops::support::{distinct, moved, require_faces};
+use crate::ops::support::{check_motion, distinct, moved, require_faces};
 use crate::source::GeometrySource;
 
 /// The parameters of the tool Duplicate: a copy of the selected faces as a new component, moved by a motion.
@@ -31,7 +31,7 @@ use crate::source::GeometrySource;
 pub struct DuplicateParameters {
     /// The faces to copy; repeats count once. At least one.
     pub faces: Vec<CageFaceId>,
-    /// The motion of the copy; [`Motion::check`] must pass.
+    /// The motion of the copy; it must be usable ([`Motion::is_usable`]).
     pub motion: Motion,
 }
 
@@ -58,7 +58,7 @@ impl DuplicateParameters {
     /// assert_eq!(motion, shift);
     /// ```
     pub fn parts(&self) -> Result<(DuplicateParameters, Motion), CageError> {
-        self.motion.check()?;
+        check_motion(&self.motion)?;
         let build = DuplicateParameters {
             motion: Motion::Translation { offset: Vec3::ZERO },
             ..self.clone()
@@ -89,7 +89,7 @@ pub(crate) fn run(
     parameters: &DuplicateParameters,
     _context: &dyn GeometrySource,
 ) -> Result<Outcome, CageError> {
-    parameters.motion.check()?;
+    check_motion(&parameters.motion)?;
     require_faces(cage, &parameters.faces);
     let faces = distinct(&parameters.faces);
     if faces.is_empty() {

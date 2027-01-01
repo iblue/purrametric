@@ -20,10 +20,11 @@
 #
 # The gate is a heavy job that runs alone (`tools/heavy.sh --alone`), also on a machine that allows several: it waits
 # until no other one runs. Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=…`:
-# `BUILD_MEMORY_LIMIT` for a step that compiles, `MEMORY_LIMIT` for any other) and writes into a log of its own. A line
-# tells when each step started and when it ended, with its status and its wall time. At the end the log of every step
-# that failed follows in full, and of every step that passed the lines in which it sums up what it ran. Exits with a
-# status other than 0 if a step failed, after every step that started has ended.
+# `BUILD_MEMORY_LIMIT` for a step that compiles, `TESTS_MEMORY_LIMIT` for the kernel's tests, `MEMORY_LIMIT` for any
+# other) and writes into a log of its own. A line tells when each step started and when it ended, with its status and
+# its wall time. At the end the log of every step that failed follows in full, and of every step that passed the lines
+# in which it sums up what it ran. Exits with a status other than 0 if a step failed, after every step that started has
+# ended.
 #
 # Takes no arguments: it checks everything.
 
@@ -53,6 +54,10 @@ MEMORY_LIMIT=6G
 # The memory a step that compiles may take: what every compilation of the repository is started with. Above
 # `MEMORY_LIMIT`, because every compiler beside the others holds a whole crate at once.
 BUILD_MEMORY_LIMIT=8G
+
+# The memory the kernel's tests may take. The largest of them runs every part test on all threads and holds about 5 GB on
+# 32 threads (measured), the short tests and the compilation of the doc examples run beside it.
+TESTS_MEMORY_LIMIT=8G
 
 # Runs a command under a memory limit (the first argument), in a scope of its own.
 limited() {
@@ -131,7 +136,7 @@ while ((${#step_of[@]} > 0)); do
     build)
       # Not after a failed build: the tests would run what an earlier one left.
       if ((ended_status == 0)); then
-        start kernel-tests "$root" '^ +Summary |^test result:' "$MEMORY_LIMIT" \
+        start kernel-tests "$root" '^ +Summary |^test result:' "$TESTS_MEMORY_LIMIT" \
           nice -n "$FILLER_NICENESS" tools/kernel_tests.sh
         start e2e "$app" '^ +[0-9]+ (passed|failed|flaky|skipped|did not run)' "$MEMORY_LIMIT" \
           env PM_SERVER_PROGRAM="$kernel/target/debug/pm-server" npm run e2e

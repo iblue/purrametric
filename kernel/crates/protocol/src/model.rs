@@ -12,7 +12,7 @@ use crate::appearance::{FaceLookView, LookView};
 use crate::envelope::{F32Buffer, U32Buffer};
 use crate::feature::Thread;
 use crate::name::NameId;
-use crate::sketch::{FrameView, RegionView};
+use crate::sketch::{FrameView, RegionGapView, RegionView};
 
 /// Which view a [`ModelView`] updates. The UI keeps one set of meshes per kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -242,6 +242,8 @@ pub struct SketchDisplay {
     pub curves: Vec<SketchCurveView>,
     /// The regions, in world coordinates.
     pub regions: Vec<RegionView>,
+    /// Why curves of a 3D sketch bound no regions, for the feature that asks for some; empty for every other sketch.
+    pub region_gaps: Vec<RegionGapView>,
     /// The points, also of construction geometry, which other features may pass through.
     pub points: Vec<SketchDisplayPoint>,
     /// The pieces of the curves between the points of the sketch on them, by entity and along it; none of a curve
@@ -249,8 +251,9 @@ pub struct SketchDisplay {
     pub pieces: Vec<SketchPieceView>,
 }
 
-/// A piece of a curve of a solved sketch: the curve of an entity between two neighbouring points of the sketch on it,
-/// or such a point and an end of the entity, which a field that takes pieces picks in place of the entity.
+/// A piece of a curve of a solved sketch: the curve of an entity between two neighbouring places where it is cut, or
+/// such a place and an end of the entity, which a field that takes pieces picks in place of the entity. Points of its
+/// sketch on it cut it, and from outside points and ends of curves of other sketches and Vertices of Bodies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

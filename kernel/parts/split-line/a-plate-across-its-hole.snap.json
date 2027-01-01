@@ -1,0 +1,73 @@
+{
+  "test": "split-line/a-plate-across-its-hole",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 19,
+      "vertices": 12,
+      "genus": 1,
+      "volume": 374.86725877128174,
+      "area": 520.0000000000002,
+      "centroid": [
+        10.0,
+        5.0,
+        1.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        2.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Circle 1 Right)›) ‹SplitLine 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2))›",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Circle 1 Right)›) ‹SplitLine 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 4))›",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Circle 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 78,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 515,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 26,
+        "SurfaceEvaluations": 396
+      }
+    },
+    {
+      "feature": "SplitLine 1",
+      "counters": {
+        "Classifications": 19,
+        "CurveEvaluations": 668,
+        "CurveSurfaceIntersections": 34,
+        "LeafCopies": 16,
+        "Projections": 76,
+        "SurfaceEvaluations": 278
+      }
+    }
+  ]
+}

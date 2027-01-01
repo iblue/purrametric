@@ -1,0 +1,21 @@
+# Checked by hand: a Rebuild keeps the Faces, Edges and Vertices, and the counts are those of the part without it. The
+# new Face lies within 0.001 mm of the old one, which changes the area of the part by less than 0.0001 mm².
+description = "Rebuild a fill within 0.01 mm beside the end of a strip 0.0036 mm wide. So short an Edge bears a tolerance of 0.00036 mm: it does not take the angle to its neighbour as one."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 59
+vertices = 37
+genus = 0
+area = 56067.61246051566
+
+[[bodies]]
+name = "MeowNurbs 15 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 79.59632058828369

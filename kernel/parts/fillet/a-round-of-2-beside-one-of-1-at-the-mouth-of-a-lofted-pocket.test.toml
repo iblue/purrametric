@@ -1,0 +1,14 @@
+# By hand 138870.151045 mm³: the ball that touches the top and the wall (the loft as its definition gives it) solved at each
+# height, the area between the outline before and after integrated over the height. The second round takes 3.836038 mm³.
+description = "The mouth of a lofted pocket with a round of 1 on its first Edge and a round of 2 on the next. The contact of the second round on the wall ends before the Vertex at which the two meet, where the search for the end of the band asks which wall closes it."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 52
+vertices = 34
+genus = 0
+volume = 138870.15104649798
+area = 20075.7699266041
+centroid = [-0.00031147120095344476, -0.00024356441919940142, 12.12216711541273]

@@ -34,7 +34,7 @@ function SubdPage({ spec, change }: FeaturePageProps<'subd'>) {
 }
 
 /**
- * The `Subd` feature the selection stands for: the selected feature itself, or the one feature that made the selected
+ * The owner of a cage represented by the selection. This is the selected feature itself or the maker of the selected
  * bodies and the objects of them; none for another selection and for objects of several features.
  *
  * # Cost
@@ -42,7 +42,9 @@ function SubdPage({ spec, change }: FeaturePageProps<'subd'>) {
  */
 export function selectedSubdFeature(state: AppState): NameId | null {
   const subds = new Set(
-    (state.part?.features ?? []).filter((feature) => feature.spec.type === 'subd').map((feature) => feature.name),
+    (state.part?.features ?? [])
+      .filter((feature) => feature.spec.type === 'subd' || feature.optimizationCages !== undefined)
+      .map((feature) => feature.name),
   );
   const own = selectedFeature(state);
   if (own !== null) {
@@ -61,10 +63,10 @@ export function selectedSubdFeature(state: AppState): NameId | null {
 }
 
 /**
- * Opens the cage of a `Subd` feature in the mode of the cage.
+ * Opens the main control cage in the SubD editor.
  *
  * # Preconditions
- * `feature` is a `Subd` feature of the part; no page or sketch is open.
+ * The feature owns a cage and no page or sketch is open.
  */
 export function openCage(app: App, _ui: StoreApi<UiState>, feature: NameId): void {
   void app.actions.openSubd(feature);

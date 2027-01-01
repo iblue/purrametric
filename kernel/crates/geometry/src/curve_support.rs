@@ -326,6 +326,26 @@ impl CurveSupport {
         self.holding(s).0.eval(s)
     }
 
+    /// The boundaries of the spans of the curve in [s0, s1], ascending, with s0 and s1: those of its data and of the
+    /// pieces of its continuation, each over its part, the joints between them once.
+    ///
+    /// # Preconditions
+    /// s0 ≤ s1, both in one window of the support ([`Self::window`]).
+    ///
+    /// # Cost
+    /// The spans of the curve and of the pieces over [s0, s1], built once; an allocation.
+    pub fn spans(&self, s0: f64, s1: f64) -> Vec<f64> {
+        let Some(beyond) = &self.beyond else {
+            return self.curve.spans(s0, s1);
+        };
+        let mut ends: Vec<f64> = Vec::new();
+        for (lo, hi, curve) in beyond.pieces.parts(&self.curve, s0, s1) {
+            let skip = usize::from(!ends.is_empty());
+            ends.extend(curve.spans(lo, hi).into_iter().skip(skip));
+        }
+        ends
+    }
+
     /// (u, v) on [`Self::surface`] of the point of the curve at s.
     pub fn on_surface(&self, s: f64) -> Vec2 {
         self.holding(s).1.eval(s)
@@ -499,6 +519,17 @@ mod tests {
         }
         // Within the data the point is that of the curve.
         assert_eq!(support.point(3.0), support.curve().eval(3.0));
+    }
+
+    #[test]
+    fn the_spans_of_a_support_by_a_curve_are_those_of_its_data_and_of_the_pieces_beyond_them() {
+        // Without a continuation those of the curve; beyond the data [0, 10] each end of the data and of a piece, a
+        // stride (10) long, is one boundary. The data and each piece have a knot of their own at their middle.
+        assert_eq!(circle().spans(0.1, 4.0), circle().curve().spans(0.1, 4.0));
+        let (line, _) = continued_line([crate::DomainLimit::EndOfData; 2], (-100.0, 100.0));
+        assert_eq!(line.spans(2.0, 7.0), vec![2.0, 5.0, 7.0]);
+        assert_eq!(line.spans(2.0, 14.0), vec![2.0, 5.0, 10.0, 14.0]);
+        assert_eq!(line.spans(-4.0, 23.0), vec![-4.0, 0.0, 5.0, 10.0, 15.0, 20.0, 23.0]);
     }
 
     #[test]

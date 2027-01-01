@@ -12,7 +12,7 @@ use crate::analytic_box::{box3, conic_box, union3};
 use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
-use crate::derivatives::SurfaceDerivatives;
+use crate::derivatives::{FOURTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis};
 use crate::eval::{AnalyticSurface, DerivativeEnclosures, SurfaceEval};
 use crate::frame::Frame;
@@ -279,6 +279,21 @@ impl Sphere {
             Comparison::Less | Comparison::Greater => contains_angle(region.min.x, region.max.x, local.azimuth()),
         }
     }
+
+    /// ∂u^i ∂v^j S = ρ·cos^(j)(v)·r^(i)(u) for i ≥ 1, and ρ·(cos^(j)(v)·r(u) + sin^(j)(v)·z) for i = 0: in closed form
+    /// for every order.
+    ///
+    /// # Preconditions
+    /// i + j ≥ 1.
+    fn partial(&self, u: f64, v: f64, i: usize, j: usize) -> Vec3 {
+        let (cv, sv) = cos_sin_derivative(v, j);
+        let value = if i == 0 {
+            self.frame.radial(u) * cv + self.frame.z() * sv
+        } else {
+            self.frame.radial_derivative(u, i) * cv
+        };
+        value * self.radius
+    }
 }
 
 impl SurfaceEval for Sphere {
@@ -286,23 +301,28 @@ impl SurfaceEval for Sphere {
         self.frame.origin() + self.frame.direction_at(u, v) * self.radius
     }
 
-    /// ∂u^i ∂v^j S = ρ·cos^(j)(v)·r^(i)(u) for i ≥ 1, and ρ·(cos^(j)(v)·r(u) + sin^(j)(v)·z) for i = 0.
+    /// [`Sphere::partial`] of every order.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         let mut d = SurfaceDerivatives::new(order);
         d.set(0, 0, self.eval(u, v));
         for k in 1..=order {
             for i in 0..=k {
-                let j = k - i;
-                let (cv, sv) = cos_sin_derivative(v, j);
-                let value = if i == 0 {
-                    self.frame.radial(u) * cv + self.frame.z() * sv
-                } else {
-                    self.frame.radial_derivative(u, i) * cv
-                };
-                d.set(i, j, value * self.radius);
+                d.set(i, k - i, self.partial(u, v, i, k - i));
             }
         }
         d
+    }
+
+    /// In closed form to every order, as the derivatives.
+    fn has_fourth_derivatives(&self) -> bool {
+        true
+    }
+
+    /// [`Sphere::partial`] of the fourth order.
+    fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        Some(std::array::from_fn(|i| {
+            self.partial(u, v, i, NEXT_DERIVATIVE_ORDER - i)
+        }))
     }
 
     fn normal(&self, u: f64, v: f64) -> Vec3 {
@@ -742,8 +762,10 @@ mod tests {
 
     #[test]
     fn derivatives_match_differences() {
-        check_surface_derivatives(&sphere(), 0.8, -0.4);
-        check_surface_derivatives(&sphere(), 5.0, 1.2);
+        for (u, v) in [(0.8, -0.4), (5.0, 1.2)] {
+            check_surface_derivatives(&sphere(), u, v);
+            check_fourth_derivatives(&sphere(), u, v);
+        }
     }
 
     #[test]

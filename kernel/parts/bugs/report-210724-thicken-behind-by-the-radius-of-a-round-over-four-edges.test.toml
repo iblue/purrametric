@@ -1,0 +1,12 @@
+description = "Thicken a sheet by 1 to the side of the centres of a round of the radius 1 that runs over four Edges between a plane and two filled Surfaces, from rim to rim. The bands shrink to one spine, along which the inner walls meet in a sharp Edge, and the square ends of the round close as sectors."
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 51
+edges = 120
+vertices = 71
+genus = 0
+volume = 8101.07766720656
+area = 16632.433358554616
+centroid = [5.502281986488437, -14.903931879382451, 43.74242671579463]

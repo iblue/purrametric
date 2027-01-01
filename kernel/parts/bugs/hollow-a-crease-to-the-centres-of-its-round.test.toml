@@ -1,12 +1,19 @@
 description = "Hollow the knitted solid by the radius of a Fillet whose contact and both end sections lie on one support."
 
+# Apart from the kernel, by distances on fine meshes of the Body before: along lines through it the places at least
+# 2 mm from every Face but the open one, each carried on beyond its rim, leave 16727.02. Line by line this and the
+# shell differ by 0.21 mm³ to one side and 0.29 mm³ to the other, as far as such meshes tell.
+# The round takes its own radius inwards to the line of its centres, so its Face has no other one inside. The Body has
+# 8 Faces, 16 Edges and 10 Vertices, and without the round 7, 15 and 10. Outside 7 Faces stay, inside the 6 of the Body
+# without the round come, and the rim: 14. All Edges and Vertices of both stay: 16 + 15 = 31 and 10 + 10 = 20.
+
 [[bodies]]
 name = "Sweep 2 · Body()"
 shells = 1
 faces = 14
-edges = 36
-vertices = 25
+edges = 31
+vertices = 20
 genus = 0
-volume = 16737.301698773135
-area = 16934.94484057603
-centroid = [-33.05055273756219, 45.37976877644592, 38.901530981721166]
+volume = 16727.046919526274
+area = 16926.24392964463
+centroid = [-33.06051415980038, 45.398408394951154, 38.89333301673025]

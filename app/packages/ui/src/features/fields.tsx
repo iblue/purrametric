@@ -42,13 +42,17 @@ import { stepped, WheelSteps } from './stepping';
 export interface SectionProps {
   readonly title: MessageKey;
   readonly icon?: IconName;
+  /** Whether the section is folded until the user opens it; open by default. */
+  readonly closed?: boolean;
+  /** A control at the end of the title, e.g. a button that copies the section; a press on it does not fold. */
+  readonly action?: ReactNode;
   readonly children: ReactNode;
 }
 
 /** A titled group of fields that can be folded. */
-export function Section({ title, icon, children }: SectionProps) {
+export function Section({ title, icon, closed = false, action, children }: SectionProps) {
   const t = useTranslate();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(closed);
   return (
     <div className={`pm-sec${collapsed ? ' collapsed' : ''}`}>
       <div className="pm-sec-head" onClick={() => setCollapsed(!collapsed)}>
@@ -58,6 +62,11 @@ export function Section({ title, icon, children }: SectionProps) {
           </span>
         )}
         {t(title)}
+        {action !== undefined && (
+          <span className="pm-sec-action" onClick={(event) => event.stopPropagation()}>
+            {action}
+          </span>
+        )}
       </div>
       <div className="pm-sec-body">{children}</div>
     </div>
@@ -69,6 +78,8 @@ export interface MeasureFieldProps {
   readonly label: MessageKey;
   /** The quantity and its input unit: mm, degrees or g/cm³; angles and densities are converted for the wire. */
   readonly unit: ExpressionUnit;
+  /** Optional physical unit text or selector following the numeric entry. */
+  readonly suffix?: ReactNode;
   /** The value on the wire: millimetres, radians or g/mm³; none for a value that is absent (see `absent`). */
   readonly value: number | null;
   /** Called with every valid value the user types: one of `range`, on the wire. */
@@ -449,6 +460,7 @@ export function MeasureField({
   absent,
   range = 'positive',
   leading,
+  suffix,
   invalid = false,
   number,
   driver,
@@ -500,9 +512,10 @@ export function MeasureField({
           <ErrorPlaceMark text={entry.shown} place={entry.place} scrolled={entry.scrolled} />
           <span className="pm-unit">
             <DrivenMark entry={entry} />
-            {t(UNIT_LABELS[unit])}
+            {suffix === undefined && t(UNIT_LABELS[unit])}
           </span>
         </span>
+        {suffix}
       </span>
     </div>
   );
@@ -702,7 +715,7 @@ export function CheckField({ label, checked, change }: CheckFieldProps) {
 export interface ValueRowProps {
   readonly label: MessageKey;
   /** The value, e.g. a code the kernel sends to be shown as it is (the size of a standard thread). */
-  readonly value: string;
+  readonly value: ReactNode;
 }
 
 /** A value with its label that the page shows and the user does not type. */
@@ -894,6 +907,36 @@ export function IconChoiceField<T extends string>({
   change,
   named = false,
 }: IconChoiceFieldProps<T>) {
+  return <Segments label={label} value={value} options={options} change={change} named={named} />;
+}
+
+/** Properties of a choice shown as the names of its options. */
+export interface NamedChoiceFieldProps<T extends string> {
+  readonly label: MessageKey;
+  readonly value: T;
+  readonly options: readonly ChoiceOption<T>[];
+  readonly change: (value: T) => void;
+}
+
+/** One of a few options with short names, as a row of buttons, all of them in sight; the chosen one is pressed. */
+export function NamedChoiceField<T extends string>(props: NamedChoiceFieldProps<T>) {
+  return <Segments {...props} named />;
+}
+
+/** The row of buttons of a choice: the icon of each option that has one, and its name, under the icon or as the tooltip. */
+function Segments<T extends string>({
+  label,
+  value,
+  options,
+  change,
+  named,
+}: {
+  readonly label: MessageKey;
+  readonly value: T;
+  readonly options: readonly (ChoiceOption<T> & { readonly icon?: IconName })[];
+  readonly change: (value: T) => void;
+  readonly named: boolean;
+}) {
   const t = useTranslate();
   return (
     <div className={`pm-row${named ? ' stacked' : ''}`}>
@@ -910,7 +953,7 @@ export function IconChoiceField<T extends string>({
             aria-label={named ? undefined : t(option.label)}
             onClick={() => change(option.value)}
           >
-            <Icon name={option.icon} />
+            {option.icon !== undefined && <Icon name={option.icon} />}
             {named && <span>{t(option.label)}</span>}
           </button>
         ))}
@@ -1320,11 +1363,17 @@ export interface SliderFieldProps {
   /** The value as shown beside the slider, with its unit. */
   readonly shown: string;
   readonly change: (value: number) => void;
+  /**
+   * The number of the feature of the open page the slider moves, if it is one: while it follows an expression of
+   * variables, the slider shows its value and does not move it, as the wheel over its field does not.
+   */
+  readonly number?: Revived<FeatureParameter>;
 }
 
 /** A continuous value in a range, e.g. the brightness of the light, as a slider with the value beside it. */
-export function SliderField({ label, value, min, max, step, shown, change }: SliderFieldProps) {
+export function SliderField({ label, value, min, max, step, shown, change, number }: SliderFieldProps) {
   const t = useTranslate();
+  const driver = useDraftDriver(number);
   const id = useId();
   return (
     <div className="pm-row">
@@ -1340,6 +1389,7 @@ export function SliderField({ label, value, min, max, step, shown, change }: Sli
           max={max}
           step={step}
           value={value}
+          disabled={driver !== undefined && driver.expression !== null}
           onChange={(event) => change(Number(event.target.value))}
         />
         <output className="pm-slider-value" htmlFor={id}>

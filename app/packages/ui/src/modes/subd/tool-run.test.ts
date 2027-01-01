@@ -1,11 +1,12 @@
-// Tests of starting a tool with what is selected in the model, and of finishing the cage while a tool is chosen: Finish
-// commits what the cage shows, and a closed cage is asked nothing more about its preview.
+// Tests of running tools: what a tool starts with from the selection of the model, Finish commits what the cage shows
+// while a tool is chosen, a closed cage is asked nothing more about its preview, what Transform starts with, and the
+// vertices of a selection.
 import { change, mesh } from '@purrametric/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
-import { finishWithTool, followPreview, startTool } from './tool-run';
+import { centreOf, finishWithTool, followPreview, startTool, verticesOfSelection } from './tool-run';
 import { toolById } from './tool-registry';
-import { openCage, type OpenCage } from './subd.fixture';
+import { face, openCage, type OpenCage, vertex } from './subd.fixture';
 import { type SubdTool, type Values } from './tool';
 
 /** The cage open on the kernel double, its preview following the chosen tool as the mode's controller has it. */
@@ -98,5 +99,44 @@ describe('finishing the cage', () => {
     expect(sentAfterOpen(context)).not.toContain('finishSubd');
     expect(context.app.store.getState().subd).not.toBeNull();
     context.stop();
+  });
+});
+
+describe('the vertices of a selection', () => {
+  it('are counted once, also where selected elements share them, and give its centre', async () => {
+    const { app } = await openCage();
+    const read = () => {
+      const open = app.store.getState().subd;
+      return open === null
+        ? null
+        : {
+            count: verticesOfSelection(open.held.cage, open.selection).size,
+            centre: centreOf(open.held.cage, open.selection),
+          };
+    };
+    expect(read()).toEqual({ count: 0, centre: null });
+    app.actions.setSubdSelection([vertex(1)]);
+    expect(read()).toEqual({ count: 1, centre: [0, 0, 0] });
+    // Two quads side by side have six vertices, and one of them, selected as well, counts no second time.
+    app.actions.setSubdSelection([face(1), face(2), vertex(1)]);
+    expect(read()).toEqual({ count: 6, centre: [100, 50, 0] });
+  });
+});
+
+describe('the tool Transform', () => {
+  it('starts with the space and the softness of the handle', async () => {
+    const { app, ui } = await openCage();
+    app.actions.setSubdSelection([face(1)]);
+    ui.setState({
+      handleSettings: { space: 'view', softness: { reach: 'rings', rings: 3, length: 0, falloff: 'linear' } },
+    });
+    await startTool(app, ui, toolById('transform'));
+    expect(app.store.getState().subd?.tool?.values).toMatchObject({
+      space: 'view',
+      soft: true,
+      reach: 'rings',
+      rings: 3,
+      falloff: 'linear',
+    });
   });
 });

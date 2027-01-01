@@ -64,9 +64,9 @@ pub(crate) fn solid_skin(
         return Ok(None);
     }
     let skin = built(world, &plan, BodyKind::Solid, name);
-    if let Some(vertex) = skin.apart {
+    if let Some(error) = skin.unsound(world) {
         world.remove_body(skin.body);
-        return Err(SkinError::VertexSplits(vertex));
+        return Err(error);
     }
     // The plan holds every face, edge and vertex where its neighbours put it; faces apart may still run into each
     // other. Such a body is no solid: it is taken back. Two faces that did not change did not cut each other in the
@@ -78,15 +78,6 @@ pub(crate) fn solid_skin(
         .map(|&(_, new)| new)
         .chain(skin.steps.iter().map(|&(_, step)| step))
         .collect();
-    // Every question below takes points in the faces of the skin, and a face whose loops cross has no inside.
-    if let Some(face) = skin.invalid_region(world) {
-        world.remove_body(skin.body);
-        return Err(SkinError::LoopsPass(face));
-    }
-    if let Some(face) = skin.folded(world) {
-        world.remove_body(skin.body);
-        return Err(SkinError::SurfaceEnds(face));
-    }
     let crossing = world.body(skin.body).crossing_faces_of(&asked);
     // In the tests of this crate every answer is compared with the one over all pairs.
     #[cfg(test)]
@@ -373,12 +364,12 @@ mod tests {
         .expect("the larger ball");
         let (source, image) = skin.faces[0];
         assert_eq!(world.face(image).loops().count(), 0);
-        assert_eq!(skin.invalid_region(&world), None);
+        assert_eq!(skin.unsound(&world), None);
 
         // A cap whose last ring closed has the same empty boundary, but no finite interior.
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
         world.face_mut(image).set_surface(Surface::Plane(Plane::new(frame)));
-        assert_eq!(skin.invalid_region(&world), Some(source));
+        assert_eq!(skin.unsound(&world), Some(SkinError::LoopsPass(source)));
     }
 
     #[test]

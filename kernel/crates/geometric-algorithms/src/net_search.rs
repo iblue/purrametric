@@ -68,6 +68,9 @@ pub enum NetSearchError<E> {
         /// where the rows of none are ordered.
         deviation: Option<f64>,
     },
+    /// As [`NetSearchError::NotOrdered`], but a net with fewer spans than the search starts from lies within the
+    /// tolerance with its rows ordered: the held sides ask for more spans than an ordered net has.
+    NotOrderedAtSides,
     /// The Surface could not be taken at the places of a count, or the fit of a net failed.
     Failed(E),
 }
@@ -82,7 +85,8 @@ pub struct NetSearch {
     spans: [usize; 2],
     /// Whether some count up to the most meets the lines of the Surface within the tolerance, in both directions.
     lines_met: bool,
-    sides_met: bool,
+    /// Per direction of the net whether some count meets the held sides along it.
+    sides_met: [bool; 2],
 }
 
 /// The lines of a Surface over the unit square along the direction `d` at the places `along`, one per place of
@@ -131,7 +135,7 @@ impl NetSearch {
             wish,
             spans: wish.least,
             lines_met: true,
-            sides_met: true,
+            sides_met: [true; 2],
         };
         for d in [0, 1] {
             let asked = SpanWish {
@@ -162,7 +166,7 @@ impl NetSearch {
                 };
                 let needed = fewest_spans(|places| lines_along(&grid, d, places, &sides), &asked)?;
                 search.spans[d] = needed.spans;
-                search.sides_met &= needed.is_met;
+                search.sides_met[d] = needed.is_met;
             }
         }
         Ok(search)
@@ -176,10 +180,13 @@ impl NetSearch {
         }
     }
 
-    /// Whether some count up to the most meets the held sides by a fit along them. Where none does, a net with more
-    /// spans does not cure an Edge that is too far off.
-    pub fn sides_met(&self) -> bool {
-        self.sides_met
+    /// Whether some count up to the most meets the held sides that run along the direction `d` by a fit along them.
+    /// Where none does, a net with more spans does not cure an Edge on them that is too far off.
+    ///
+    /// # Preconditions
+    /// `d` is 0 or 1.
+    pub fn sides_met(&self, d: usize) -> bool {
+        self.sides_met[d]
     }
 
     /// Raises the count of direction `d` to at least `spans`, for a fault that only the finished Face shows.
@@ -206,8 +213,8 @@ impl NetSearch {
     ///
     /// # Errors
     /// [`NetSearchError::NotReached`] where no net lies within the tolerance, [`NetSearchError::NotOrdered`] where none
-    /// within it is ordered, [`NetSearchError::Failed`] with the first error of `fit`. The search then stands where it
-    /// stood.
+    /// within it is ordered, [`NetSearchError::NotOrderedAtSides`] where only one with fewer spans is than the search
+    /// stands at, [`NetSearchError::Failed`] with the first error of `fit`. The search then stands where it stood.
     ///
     /// # Cost
     /// A fit and the order of its net per net tried: one where the first passes. Otherwise about ten for the first two
@@ -250,10 +257,13 @@ impl NetSearch {
                 Ok(net(spans)?.filter(|base| self.passes(base)).map(|base| (spans, base)))
             })?;
             let Some(found) = ordered else {
-                // Fewer spans than the tolerance needs may be ordered: how near they come is what a wish can have.
+                // Fewer spans than the start may be ordered: how near they come is what a wish can have.
                 for level in (1..first).rev() {
-                    if net(self.together(level))?.is_some_and(|base| is_ordered(&base)) {
-                        break;
+                    let ordered = net(self.together(level))?.filter(is_ordered);
+                    match ordered.map(|base| self.is_near(&base)) {
+                        Some(true) => return Err(NetSearchError::NotOrderedAtSides),
+                        Some(false) => break,
+                        None => {}
                     }
                 }
                 return Err(NetSearchError::NotOrdered {
@@ -424,7 +434,7 @@ mod tests {
 
         fn fit(&self, space: NetSpace) -> Result<Option<FreeformBase>, FreeformFitError> {
             let frame = Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y);
-            FreeformBase::in_box(&self.surface, frame, self.bounds, space).map(Some)
+            FreeformBase::in_box(&self.surface, frame, self.bounds, space, 0.0).map(Some)
         }
 
         fn search(&self, wish: NetWish) -> NetSearch {
@@ -569,6 +579,24 @@ mod tests {
     }
 
     #[test]
+    fn a_net_ordered_and_near_below_the_start_is_told_apart_from_a_tolerance_that_is_too_fine() {
+        // One span meets the tolerance in order, every denser net is near and out of order.
+        let (kinked, quarter) = (Patch::kinked(), Patch::quarter());
+        let fit = |space: NetSpace| {
+            let from = if space.spans[0] > 1 { &kinked } else { &quarter };
+            let one = NetSpace { spans: [1, 1], ..space };
+            Ok::<_, FreeformFitError>(from.fit(one)?.map(|base| FreeformBase {
+                deviation: 1e-9,
+                ..base
+            }))
+        };
+        let mut search = kinked.search(wish(0.01));
+        search.raise(0, 4);
+        let missed = search.settled(fit).expect_err("no net from four spans on is ordered");
+        assert_eq!(missed, NetSearchError::NotOrderedAtSides);
+    }
+
+    #[test]
     fn a_tolerance_that_the_most_spans_miss_is_not_reached() {
         let patch = Patch::quarter();
         let mut search = patch.search(NetWish {
@@ -613,18 +641,19 @@ mod tests {
             held: [true, false, false, false],
             ..wish(0.01)
         });
-        assert!(arcs.sides_met() && arcs.space().spans[0] > free[0], "{arcs:?}");
+        assert!(arcs.sides_met(0) && arcs.space().spans[0] > free[0], "{arcs:?}");
         let straight = patch.search(NetWish {
             held: [false, true, false, true],
             ..wish(0.01)
         });
-        assert_eq!((straight.sides_met(), straight.space().spans), (true, free));
+        assert!(straight.sides_met(1));
+        assert_eq!(straight.space().spans, free);
         let few = patch.search(NetWish {
             held: [true; 4],
             most: [1, 1],
             ..wish(0.01)
         });
-        assert!(!few.sides_met());
+        assert_eq!([0, 1].map(|d| few.sides_met(d)), [false, true]);
     }
 
     #[test]

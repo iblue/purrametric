@@ -4,6 +4,8 @@ import type { ErrorView } from "./ErrorView";
 import type { FeatureSpec } from "./FeatureSpec";
 import type { FeatureStatus } from "./FeatureStatus";
 import type { NameId } from "./NameId";
+import type { OptimizationCagesView } from "./OptimizationCagesView";
+import type { OptimizationReportView } from "./OptimizationReportView";
 
 /**
  * A feature in the tree.
@@ -17,6 +19,14 @@ name: NameId,
  * Its parameters.
  */
 spec: FeatureSpec, 
+/**
+ * Current measurements and iteration history, only for a successfully regenerated optimization.
+ */
+optimization?: OptimizationReportView, 
+/**
+ * Editable SubD geometry, including a failed edit that can be corrected.
+ */
+optimizationCages?: OptimizationCagesView, 
 /**
  * The expressions its numbers follow, sorted by the number; the values in `spec` are theirs.
  */

@@ -1750,15 +1750,29 @@ impl<P: InnerProductSpace> Nurbs<P> {
         )
     }
 
-    /// The one polynomial that the curve is over `part` ([`Nurbs::single_piece`]); none also of a rational curve.
+    /// The one polynomial that the curve is over `part`, whole (not cut to `part`, so that no subdivision rounds its
+    /// points), and what is to be added to a parameter of the polynomial for that of the curve: 0 but over a period
+    /// beyond the knots of a closed curve. None over a knot and for a rational curve.
     ///
     /// # Preconditions
     /// `part` is finite and has a width.
     ///
     /// # Cost
-    /// As [`Nurbs::single_piece`].
-    pub(crate) fn single_polynomial(&self, part: Range) -> Option<Segment<P>> {
-        self.single_piece(part).filter(|segment| !segment.is_rational())
+    /// One extraction of a knot interval, O(degree²), no allocation.
+    pub(crate) fn whole_polynomial(&self, part: Range) -> Option<(Segment<P>, f64)> {
+        let mut only = None;
+        let mut count = 0;
+        self.moved_pieces(part.lo(), part.hi(), |segment, (a, b), turn, shift| {
+            if compare_exact(a, b, "the ends of a part of a piece as cut from the range") == Ordering::Less {
+                count += 1;
+                let mut piece = *segment;
+                for point in piece.points.iter_mut().take(segment.degree + 1) {
+                    *point = *point + turn;
+                }
+                only = Some((piece, shift));
+            }
+        });
+        only.filter(|(piece, _)| count == 1 && !piece.is_rational())
     }
 
     /// The one polynomial or rational piece that the curve is over `part`, in Bernstein form there, homogeneous where
@@ -2212,6 +2226,62 @@ impl<P: InnerProductSpace> Nurbs<P> {
         };
         Range::new(held(End::Min, lo, f64::NEG_INFINITY), held(End::Max, hi, f64::INFINITY))
     }
+
+    /// The derivative of the order `order` above [`MAX_DERIVATIVE_ORDER`] at t (see [`Curve::fourth_derivative`],
+    /// [`Curve::fifth_derivative`], [`crate::PCurve::fourth_derivative`]), in closed form: in the range of the knots from the knot interval that holds t in
+    /// Bernstein form, of a curve that is not rational the derivative of its hodograph of the order `order` − 1, of a
+    /// rational one C = A / w the quotient rule ([`quotient_derivatives`]) on the derivatives up to `order` of its
+    /// homogeneous numerator A and its weight w, two polynomials, from their hodographs; 0 in the extension, a cubic
+    /// and a line. The rational form with every weight 1 is the curve that is not rational, A = C and w = 1.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter.
+    /// - `order`: the order of the derivative, the fourth or the fifth.
+    ///
+    /// # Returns
+    /// The derivative by the parameter.
+    ///
+    /// # Preconditions
+    /// t is finite and lies in the domain; [`MAX_DERIVATIVE_ORDER`] < `order` < [`HIGHER_JET`].
+    ///
+    /// # Cost
+    /// The extraction of one knot interval, O(degree²), and `order` hodographs of it, without allocation; for a
+    /// rational curve its weights as well, and a value of every hodograph.
+    pub(crate) fn higher_derivative_at(&self, t: f64, order: usize) -> P {
+        assert!(
+            order > MAX_DERIVATIVE_ORDER && order < HIGHER_JET,
+            "the derivatives above the order {MAX_DERIVATIVE_ORDER} up to the fifth are those in closed form, asked \
+             for {order}"
+        );
+        let Place::Inside(r) = self.axis().place(t) else {
+            return P::ZERO;
+        };
+        let piece = self.extracted(self.knots.span(r));
+        if !piece.rational {
+            let mut below = piece;
+            for _ in 1..order {
+                below = below.hodograph();
+            }
+            return below.value_and_derivative(r).1;
+        }
+        let n = piece.degree;
+        let mut numerator = Segment::polynomial(piece.t0, piece.t1, &piece.points[..=n]);
+        let mut weight = Segment::polynomial(piece.t0, piece.t1, &piece.weights[..=n]);
+        let mut a = [P::ZERO; HIGHER_JET];
+        let mut w = [0.0; HIGHER_JET];
+        (a[0], w[0]) = (numerator.value(r), weight.value(r));
+        for k in 1..=order {
+            a[k] = numerator.value_and_derivative(r).1;
+            w[k] = weight.value_and_derivative(r).1;
+            if k < order {
+                numerator = numerator.hodograph();
+                weight = weight.hodograph();
+            }
+        }
+        let mut c = [P::ZERO; HIGHER_JET];
+        quotient_derivatives(&a[..=order], &w[..=order], &mut c[..=order]);
+        c[order]
+    }
 }
 
 impl Nurbs<f64> {
@@ -2464,6 +2534,46 @@ impl NurbsCurve2 {
 }
 
 impl NurbsCurve {
+    /// Whether the curve comes back to where it starts: a periodic one that does not wind ([`Nurbs::period`]), or an open
+    /// one whose first and last control point, its ends, are one point within the linear resolution. How it goes on
+    /// across that point is not asked.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NurbsCurve;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let drop = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ZERO]).expect("a curve");
+    /// assert!(drop.closes());
+    /// assert!(!NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X]).expect("a curve").closes());
+    /// ```
+    pub fn closes(&self) -> bool {
+        if self.knots().is_periodic() {
+            return self.period().is_some();
+        }
+        let points = self.points();
+        points[0].coincides(points[points.len() - 1], LINEAR_RESOLUTION)
+    }
+
+    /// The hulls of the pieces over [t0, t1], united in their order; unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval of the range.
+    fn hull_box(&self, t0: f64, t1: f64) -> Box3 {
+        let mut b = Box3::empty();
+        let reach = self.hull_points(t0, t1, |p| b = b.union(&Box3::from_points([p])));
+        match reach {
+            Reach::Bounded => b,
+            Reach::Unbounded => {
+                let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+                Box3::new(inf * -1.0, inf)
+            }
+        }
+    }
+
     /// The squared distance from the curve over `part` as a polynomial of its parameter ([`SquaredDistance`]), the
     /// fraction s of which is the parameter lo + (hi − lo) · s; none where `part` crosses a knot, over which it is no
     /// single polynomial.
@@ -2500,62 +2610,6 @@ impl NurbsCurve {
             d.set(k, v);
         }
         d
-    }
-
-    /// The derivative of the order `order` above [`MAX_DERIVATIVE_ORDER`] at t (see [`Curve::fourth_derivative`],
-    /// [`Curve::fifth_derivative`]), in closed form: in the range of the knots from the knot interval that holds t in
-    /// Bernstein form, of a curve that is not rational the derivative of its hodograph of the order `order` − 1, of a
-    /// rational one C = A / w the quotient rule ([`quotient_derivatives`]) on the derivatives up to `order` of its
-    /// homogeneous numerator A and its weight w, two polynomials, from their hodographs; 0 in the extension, a cubic
-    /// and a line. The rational form with every weight 1 is the curve that is not rational, A = C and w = 1.
-    ///
-    /// # Parameters
-    /// - `t`: the parameter.
-    /// - `order`: the order of the derivative, the fourth or the fifth.
-    ///
-    /// # Returns
-    /// The derivative by the parameter.
-    ///
-    /// # Preconditions
-    /// t is finite and lies in the domain; [`MAX_DERIVATIVE_ORDER`] < `order` < [`HIGHER_JET`].
-    ///
-    /// # Cost
-    /// The extraction of one knot interval, O(degree²), and `order` hodographs of it, without allocation; for a
-    /// rational curve its weights as well, and a value of every hodograph.
-    pub(crate) fn higher_derivative_at(&self, t: f64, order: usize) -> Vec3 {
-        assert!(
-            order > MAX_DERIVATIVE_ORDER && order < HIGHER_JET,
-            "the derivatives above the order {MAX_DERIVATIVE_ORDER} up to the fifth are those in closed form, asked \
-             for {order}"
-        );
-        let Place::Inside(r) = self.axis().place(t) else {
-            return Vec3::ZERO;
-        };
-        let piece = self.extracted(self.knots.span(r));
-        if !piece.rational {
-            let mut below = piece;
-            for _ in 1..order {
-                below = below.hodograph();
-            }
-            return below.value_and_derivative(r).1;
-        }
-        let n = piece.degree;
-        let mut numerator = Segment::polynomial(piece.t0, piece.t1, &piece.points[..=n]);
-        let mut weight = Segment::polynomial(piece.t0, piece.t1, &piece.weights[..=n]);
-        let mut a = [Vec3::ZERO; HIGHER_JET];
-        let mut w = [0.0; HIGHER_JET];
-        (a[0], w[0]) = (numerator.value(r), weight.value(r));
-        for k in 1..=order {
-            a[k] = numerator.value_and_derivative(r).1;
-            w[k] = weight.value_and_derivative(r).1;
-            if k < order {
-                numerator = numerator.hodograph();
-                weight = weight.hodograph();
-            }
-        }
-        let mut c = [Vec3::ZERO; HIGHER_JET];
-        quotient_derivatives(&a[..=order], &w[..=order], &mut c[..=order]);
-        c[order]
     }
 
     /// Enclosures per coordinate of C′ and C″ over [t0, t1] in the centred form ([`Range::centred_coordinates`]): the
@@ -2770,16 +2824,17 @@ impl CurveEval for NurbsCurve {
         self.boxes
             .space
             .get_or_build((total_order_key(t0), total_order_key(t1)), || {
-                let mut b = Box3::empty();
-                let reach = self.hull_points(t0, t1, |p| b = b.union(&Box3::from_points([p])));
-                match reach {
-                    Reach::Bounded => b.expanded(LINEAR_RESOLUTION),
-                    Reach::Unbounded => Box3::new(
-                        Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
-                        Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
-                    ),
-                }
+                self.hull_box(t0, t1).expanded(LINEAR_RESOLUTION)
             })
+    }
+
+    /// The hulls of the pieces, united in their order and grown by the resolution of their largest coordinate;
+    /// unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval of the range.
+    fn tight_box(&self, t0: f64, t1: f64) -> Box3 {
+        self.hull_box(t0, t1).grown_by_rounding()
     }
 
     /// The spans of the range ([`Nurbs::spans`]) and the box of each, as the default gives them, kept per range
@@ -3161,6 +3216,17 @@ mod tests {
     use crate::pieces::{Pieces, SplineEnds};
 
     #[test]
+    fn a_curve_closes_where_its_ends_are_one_point_or_its_knots_repeat() {
+        let square = [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y];
+        let knots = KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0], true).expect("valid knots");
+        let ring = NurbsCurve::new(knots.into(), square.to_vec(), Vec::new()).expect("a curve");
+        assert!(ring.closes());
+        let drop = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ZERO]).expect("a curve");
+        assert!(drop.closes());
+        assert!(!NurbsCurve::bezier(square.to_vec()).expect("a curve").closes());
+    }
+
+    #[test]
     fn a_curve_stands_still_where_one_of_its_spans_does() {
         // A cubic of two spans: the first straight on, the second out and back with its sides a tenth apart.
         let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("ascending");
@@ -3466,6 +3532,25 @@ mod tests {
         let along = change.normalized().expect("a parabola");
         let past = (from - along * from.dot(along)).length();
         pm_numerics::hypotenuse_integral(from.dot(along), change.length(), past, 0.0, 1.0)
+    }
+
+    #[test]
+    fn a_closed_curve_of_one_span_has_its_length_and_its_centroid() {
+        // A drop: a cubic that ends where it begins, at a corner, symmetric about the x axis.
+        let corner = Vec3::X * 10.0;
+        let points = vec![corner, Vec3::new(20.0, -8.0, 0.0), Vec3::new(20.0, 8.0, 0.0), corner];
+        let drop = NurbsCurve::bezier(points).expect("regular");
+        let (length, moment) = drop.length_moment(0.0, 1.0).expect("converges");
+        assert!((drop.length(0.0, 1.0).expect("converges") - length).abs() < 1e-10);
+        // The same curve in two spans, neither of which closes.
+        let halves = [(0.0, 0.5), (0.5, 1.0)].map(|(a, b)| drop.length_moment(a, b).expect("converges"));
+        assert!((length - halves[0].0 - halves[1].0).abs() < 1e-10, "{length}");
+        assert!((moment - halves[0].1 - halves[1].1).length() < 1e-9, "{moment:?}");
+        assert!((halves[0].0 - halves[1].0).abs() < 1e-10);
+        // Longer than twice the way to its farthest point, at x = 17.5, and shorter than its control polygon.
+        let polygon = 2.0 * sqrt(10.0 * 10.0 + 8.0 * 8.0) + 16.0;
+        assert!(length > 15.0 && length < polygon, "{length}");
+        assert!(moment.y.abs() < 1e-9 && moment.x > corner.x * length);
     }
 
     #[test]

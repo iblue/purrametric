@@ -2,14 +2,18 @@
 // the centre box) at a pivot, where they lie on the screen for the frame of the space, which handle is under the
 // pointer, and the amount a drag of a handle stands for. The amount is computed from screen positions alone (the travel
 // along the projected axis, in the projected plane, around the projected centre, the ratio of distances from the
-// projected centre); the kernel applies the motion, the UI never moves a vertex or a component. The SubD mode uses
-// every handle on the selection of a cage; the assembly uses those of a rigid motion (arrows, squares, arcs).
+// projected centre); the kernel applies the motion, the UI never moves a vertex or a component. The selection of a cage
+// and the picked control points of a net have every handle (see `offeredHandles`); the assembly uses those of a rigid
+// motion (arrows, squares, arcs). How a drag of a handle is read as a motion is in `draggedMotion`.
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
 /** A point or a direction in world coordinates, in millimetres. */
 export type Vec = readonly [number, number, number];
 
-/** The frame of a space: the pivot and the three unit axes of the space in world coordinates, right-handed. */
+/**
+ * The frame of a space: the pivot and the three unit axes of the space in world coordinates, right-handed; at right
+ * angles, but for the two along the rows of a net, which run as the rows do.
+ */
 export interface ManipulatorFrame {
   readonly origin: Vec;
   readonly axes: readonly [Vec, Vec, Vec];
@@ -50,6 +54,12 @@ export const ARC_RADIUS = 0.82;
 /** The half width of a scaling box and of the centre box, in CSS pixels. */
 export const BOX_HALF_PX = 5;
 
+/**
+ * How far from the centre the centre box stands where it is moved aside, in CSS pixels: as far as the outer corners of the
+ * squares, so that it is clear of what lies at the centre and near enough to belong to the handle.
+ */
+export const ASIDE_PX = SQUARE_TO * HANDLE_LENGTH_PX;
+
 /** How far from a line or an arc the pointer still takes it, in CSS pixels. */
 export const HIT_PX = 7;
 
@@ -64,8 +74,8 @@ export const MIN_AXIS_PX = 13;
 export const ARC_STEPS = 16;
 
 /**
- * The smallest factor of a drag that scales: below a hundredth the selection would collapse into its centre, which no
- * scaling is for.
+ * The smallest factor of a drag that scales, but for one along an axis that may flatten: below a hundredth the selection
+ * would collapse into its centre, which no scaling is for.
  */
 export const MIN_SCALE = 0.01;
 
@@ -233,8 +243,87 @@ export function shownHandles(project: Projection, frame: ManipulatorFrame, pixel
   return shown;
 }
 
-/** The distance of a point from a segment on the screen. */
-function distanceToSegment(p: ScreenPoint, a: ScreenPoint, b: ScreenPoint): number {
+/**
+ * The handles with the centre box moved aside, away from the arrows: for a manipulator on something that is dragged itself
+ * at the centre, which the box would cover. It stands opposite to the mean direction of the arrows shown, below the centre
+ * where they have none.
+ *
+ * # Preconditions
+ * `shown` are the handles of one frame.
+ */
+export function centreBoxAside(shown: readonly ShownHandle[]): readonly ShownHandle[] {
+  let [x, y] = [0, 0];
+  for (const { handle, path } of shown) {
+    const [from, tip] = path;
+    if (handle.kind === 'move' && from !== undefined && tip !== undefined) {
+      x -= tip.x - from.x;
+      y -= tip.y - from.y;
+    }
+  }
+  const length = Math.hypot(x, y);
+  const [dx, dy] = length === 0 ? [0, ASIDE_PX] : [(x / length) * ASIDE_PX, (y / length) * ASIDE_PX];
+  return shown.map((entry) => {
+    if (entry.handle.kind !== 'scaleAll' || entry.at === null) {
+      return entry;
+    }
+    const at = { x: entry.at.x + dx, y: entry.at.y + dy };
+    return { handle: entry.handle, path: [at], at };
+  });
+}
+
+/**
+ * The handles that shift: the arrows and the squares.
+ *
+ * # Preconditions
+ * None.
+ */
+export function shifting(shown: readonly ShownHandle[]): readonly ShownHandle[] {
+  return shown.filter(({ handle }) => handle.kind === 'move' || handle.kind === 'plane');
+}
+
+/**
+ * The handles for a frame that stands on what is itself dragged at the centre: all of them, the box that scales along
+ * every axis beside the centre; or, where nothing would turn or be scaled (`turns` false: a single point about itself),
+ * those that shift.
+ *
+ * # Preconditions
+ * As `shownHandles`.
+ */
+export function offeredHandles(
+  project: Projection,
+  frame: ManipulatorFrame,
+  pixel: number,
+  turns: boolean,
+): readonly ShownHandle[] {
+  const shown = shownHandles(project, frame, pixel);
+  return turns ? centreBoxAside(shown) : shifting(shown);
+}
+
+/**
+ * The handle of `shown` under the pointer at `p` (see `handleAt`); none within `radius` CSS pixels of the origin of the
+ * frame, where the arrows meet and a press is on what the handles stand on.
+ *
+ * # Preconditions
+ * `shown` are handles of `frame` under `project`.
+ */
+export function handleBesideCentre(
+  project: Projection,
+  frame: ManipulatorFrame,
+  shown: readonly ShownHandle[],
+  p: ScreenPoint,
+  radius: number,
+): Handle | null {
+  const origin = project(frame.origin);
+  return origin === null || Math.hypot(p.x - origin.x, p.y - origin.y) <= radius ? null : handleAt(shown, p);
+}
+
+/**
+ * The distance of a point from a segment on the screen.
+ *
+ * # Preconditions
+ * None.
+ */
+export function distanceToSegment(p: ScreenPoint, a: ScreenPoint, b: ScreenPoint): number {
   const [dx, dy] = [b.x - a.x, b.y - a.y];
   const squared = dx * dx + dy * dy;
   const t = squared === 0 ? 0 : Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / squared));
@@ -401,17 +490,23 @@ export function towardViewer(axis: Vec, viewDirection: Vec): number {
 
 /**
  * The factor of a drag that scales along an axis: the position of the pointer along the screen axis from the centre,
- * as a ratio of where it was grabbed; none if it was grabbed at the centre (within `MIN_GRAB_PX`), at least `MIN_SCALE`.
+ * as a ratio of where it was grabbed; none if it was grabbed at the centre (within `MIN_GRAB_PX`), at least `least`.
  *
  * # Preconditions
  * `axis` is the screen vector of the axis, not the zero vector.
  */
-export function scaleAlong(axis: ScreenPoint, centre: ScreenPoint, grab: ScreenPoint, at: ScreenPoint): number | null {
+export function scaleAlong(
+  axis: ScreenPoint,
+  centre: ScreenPoint,
+  grab: ScreenPoint,
+  at: ScreenPoint,
+  least: number = MIN_SCALE,
+): number | null {
   const length = Math.hypot(axis.x, axis.y);
   const unit = { x: axis.x / length, y: axis.y / length };
   const before = (grab.x - centre.x) * unit.x + (grab.y - centre.y) * unit.y;
   const now = (at.x - centre.x) * unit.x + (at.y - centre.y) * unit.y;
-  return Math.abs(before) < MIN_GRAB_PX ? null : Math.max(MIN_SCALE, now / before);
+  return Math.abs(before) < MIN_GRAB_PX ? null : Math.max(least, now / before);
 }
 
 /**

@@ -26,7 +26,7 @@ use crate::bernstein::cone_of;
 use crate::cone::Cone;
 use crate::curve::{Carrier, Curve};
 use crate::cylinder::Cylinder;
-use crate::derivatives::{CurveDerivatives, FIFTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER};
+use crate::derivatives::{CurveDerivatives, FIFTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, along_line};
 use crate::domain::{CurveDomain, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, NoRegion, PCurveEval, SurfaceEval, derivative_box_from};
 use crate::frame::Frame;
@@ -586,6 +586,13 @@ impl SurfaceCurve {
         }
     }
 
+    /// Whether the curve has its fourth derivative in closed form ([`crate::Curve::has_fourth_derivative`]): where its
+    /// surface has its partial derivatives of that order, as every curve in the parameter plane has its own
+    /// ([`PCurve::fourth_derivative`]). A property of the definition, the same at every parameter.
+    pub(crate) fn has_fourth_derivative(&self) -> bool {
+        self.surface.has_fourth_derivatives()
+    }
+
     /// Whether the curve has its fourth and fifth derivatives in closed form ([`crate::Curve::has_higher_derivatives`]):
     /// along a straight line in the parameter plane of a surface that has its partial derivatives of these orders in
     /// closed form (a cylinder, a cone: a helix). A property of the definition, the same at every parameter.
@@ -593,32 +600,49 @@ impl SurfaceCurve {
         self.straight().is_some() && self.surface.has_fourth_derivatives() && self.surface.has_fifth_derivatives()
     }
 
-    /// The derivative of the order `order`, the fourth or the fifth ([`crate::Curve::fourth_derivative`]), along a
-    /// straight line in the parameter plane: C⁽ᵏ⁾ = Σⱼ C(k, j)·Δuʲ·Δvᵏ⁻ʲ·∂uʲ ∂vᵏ⁻ʲ S at the point of the line, the
-    /// curve in the parameter plane being linear in t. Empty for another curve in the parameter plane, for a surface
-    /// without partial derivatives of that order in closed form, and for another order.
+    /// The fourth derivative ([`crate::Curve::fourth_derivative`]) by the chain rule
+    /// ([`SurfaceDerivatives::fourth_along_curve`]); along a straight line in the parameter plane, which has no
+    /// derivative above the first, from the partial derivatives of the fourth order alone ([`along_line`]). Empty for a
+    /// surface without them in closed form ([`SurfaceCurve::has_fourth_derivative`]).
+    ///
+    /// # Preconditions
+    /// `t` is finite and the point of the curve in the parameter plane lies in the domain of the surface.
+    ///
+    /// # Cost
+    /// One evaluation of the partial derivatives of the fourth order, and off a straight line of those up to the third
+    /// and of the derivatives of the curve in the parameter plane; no allocation.
+    pub(crate) fn fourth_derivative(&self, t: f64) -> Option<Vec3> {
+        if let Some(direction) = self.straight() {
+            let uv = self.pcurve.eval(t);
+            return Some(along_line(&self.surface.fourth_derivatives(uv.x, uv.y)?, direction));
+        }
+        let c = self.pcurve.derivatives(t, MAX_DERIVATIVE_ORDER);
+        let uv = c.at(0);
+        let fourth = self.surface.fourth_derivatives(uv.x, uv.y)?;
+        let lower = self.surface.derivatives(uv.x, uv.y, MAX_DERIVATIVE_ORDER);
+        Some(lower.fourth_along_curve(&fourth, &c, self.pcurve.fourth_derivative(t)))
+    }
+
+    /// The fifth derivative ([`crate::Curve::fifth_derivative`]) along a straight line in the parameter plane:
+    /// C⁽⁵⁾ = Σⱼ C(5, j)·Δuʲ·Δv⁵⁻ʲ·∂uʲ ∂v⁵⁻ʲ S at the point of the line, the curve in the parameter plane being linear
+    /// in t. Empty for another curve in the parameter plane and for a surface without partial derivatives of that order
+    /// in closed form.
     ///
     /// # Preconditions
     /// `t` is finite and the point of the line lies in the domain of the surface.
     ///
     /// # Cost
     /// One evaluation of the line and of the partial derivatives of the order, no allocation.
-    pub(crate) fn higher_derivative(&self, t: f64, order: usize) -> Option<Vec3> {
+    pub(crate) fn fifth_derivative(&self, t: f64) -> Option<Vec3> {
         let direction = self.straight()?;
         let uv = self.pcurve.eval(t);
-        if order == NEXT_DERIVATIVE_ORDER {
-            Some(along_line(&self.surface.fourth_derivatives(uv.x, uv.y)?, direction))
-        } else if order == FIFTH_DERIVATIVES - 1 {
-            Some(along_line(&self.surface.fifth_derivatives(uv.x, uv.y)?, direction))
-        } else {
-            None
-        }
+        Some(along_line(&self.surface.fifth_derivatives(uv.x, uv.y)?, direction))
     }
 
-    /// A bound of |C⁽⁵⁾| over [t0, t1] along a straight line in the parameter plane ([`SurfaceCurve::higher_derivative`]):
+    /// A bound of |C⁽⁵⁾| over [t0, t1] along a straight line in the parameter plane ([`SurfaceCurve::fifth_derivative`]):
     /// Σⱼ C(5, j)·|Δu|ʲ·|Δv|⁵⁻ʲ·Bⱼ, Bⱼ the bound of |∂uʲ ∂v⁵⁻ʲ S| over the region of the range
     /// ([`SurfaceCurve::bounds_region`], [`SurfaceEval::fifth_derivative_bounds`]), rounded up. Empty where
-    /// [`SurfaceCurve::higher_derivative`] is, and where the range has no region.
+    /// [`SurfaceCurve::fifth_derivative`] is, and where the range has no region.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite, in the domain.
@@ -642,14 +666,11 @@ impl SurfaceCurve {
     /// middle m, B₂ the bound of |C″| over the range ([`CurveEval::derivative_bounds_to_fourth`]), so in the cube about
     /// C′(m) of half the width B₂ · (t1 − t0) / 2. It shrinks with the range, linearly about a derivative that does not
     /// vanish, which a box from a cone of directions and a bound of the speed never does. Over a range of a single
-    /// parameter it is C′ there, whatever the bounds. A range within the parameter resolution, e.g. a parameter with
-    /// the rounding of its computation, takes the bounds over the spans about it
-    /// ([`SurfaceCurve::bounds_about_a_sliver`]): it has no region of the surface of its own. Empty where the range is
-    /// not finite or the curve has no bound of C″ over it.
+    /// parameter it is C′ there, whatever the bounds. Empty where the range is not finite or the curve has no bound of
+    /// C″ over it.
     ///
     /// # Cost
-    /// One evaluation of the first derivative and the bounds of the derivatives of the curve over the range, or over
-    /// the spans about it.
+    /// One evaluation of the first derivative and the bounds of the derivatives of the curve over the range.
     fn mean_value_derivative_box(&self, t0: f64, t1: f64) -> Option<(f64, Box3)> {
         if !is_finite_range(t0, t1) {
             return None;
@@ -658,12 +679,7 @@ impl SurfaceCurve {
             let there = self.derivatives(t0, 1).at(1);
             return Some((UpperBound::length(there).value(), Box3::from_point(there)));
         }
-        let [first, second] = if is_sliver(t0, t1) {
-            self.bounds_about_a_sliver(t0, t1)?
-        } else {
-            let [first, second, _, _] = self.derivative_bounds_to_fourth(t0, t1)?;
-            [first, second]
-        };
+        let [first, second, _, _] = self.derivative_bounds_to_fourth(t0, t1)?;
         let reach = (second * UpperBound::new((t1 - t0) / 2.0)).value();
         if !reach.is_finite() {
             return None;
@@ -672,23 +688,25 @@ impl SurfaceCurve {
         Some((first.value(), Box3::from_point(middle).expanded(reach)))
     }
 
-    /// The bounds of |C′| and |C″| over a range within the parameter resolution: the larger ones of those over the span
-    /// that holds t0 and the span that holds t1 ([`CurveEval::span_at`]), one span unless a joint lies between them.
-    /// Every range that holds [t0, t1] bounds the curve over it. A span is held within the length 1 + |t| about the
-    /// range, the scale of the parameter resolution, so that one without end has bounds too. Empty where the curve has
-    /// none over a span, e.g. beyond the end of the data of its surface, or where a further span lies between the two.
+    /// The bounds of the derivatives up to the fourth over a range within the parameter resolution, which has no region
+    /// of the surface of its own ([`NoRegion::Point`]): a single parameter, or one with the rounding of its
+    /// computation. The larger ones of those over the span that holds t0 and the span that holds t1
+    /// ([`CurveEval::span_at`]), one span unless a joint lies between them. Every range that holds [t0, t1] bounds the
+    /// curve over it; the third derivative may jump at a joint, so the bound of the fourth over two spans is ∞. A span
+    /// is held within the length 1 + |t| about the range, the scale of the parameter resolution, so that one without
+    /// end has bounds too. Empty where the curve has none over a span, e.g. beyond the end of the data of its surface,
+    /// or where a further span lies between the two.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite and equal within the parameter resolution.
     ///
     /// # Cost
-    /// Two spans and the bounds of the derivatives over them.
-    fn bounds_about_a_sliver(&self, t0: f64, t1: f64) -> Option<[UpperBound; 2]> {
+    /// Two spans and the bounds of the derivatives over them ([`SurfaceCurve::bounds_over_region`]).
+    fn bounds_about_a_sliver(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
         let near = Range::new(t0 - (1.0 + t0.abs()), t1 + (1.0 + t1.abs()));
         let over = |(lo, hi): (f64, f64)| {
             let (lo, hi) = Range::new(lo, hi).meet_exact(near)?.ends();
-            let [first, second, _, _] = self.derivative_bounds_to_fourth(lo, hi)?;
-            Some([first, second])
+            self.bounds_over_region(lo, hi)
         };
         let (before, after) = (self.span_at(t0), self.span_at(t1));
         if compare_exact(before.1, t1, "the end of the span of t0 against t1, both of one curve") != Ordering::Less {
@@ -697,8 +715,17 @@ impl SurfaceCurve {
         if compare_exact(after.0, before.1, "ends of the spans of one curve") == Ordering::Greater {
             return None;
         }
-        let ([a, b], [c, d]) = (over(before)?, over(after)?);
-        Some([a.larger(c), b.larger(d)])
+        let ([a1, a2, a3, _], [b1, b2, b3, _]) = (over(before)?, over(after)?);
+        Some([a1.larger(b1), a2.larger(b2), a3.larger(b3), UpperBound::INFINITY])
+    }
+
+    /// Those of [`SurfaceCurve::composed_bounds_to_fourth`], computed once per range and kept.
+    ///
+    /// # Cost
+    /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation.
+    fn bounds_over_region(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
+        let key = (total_order_key(t0), total_order_key(t1));
+        self.bounds.get_or_build(key, || self.composed_bounds_to_fourth(t0, t1))
     }
 
     /// The region of the parameter plane over which the surface bounds the curve over [t0, t1]: the box the curve
@@ -1302,7 +1329,7 @@ impl SurfaceCurve {
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
         let region = match self.bounds_region(t0, t1) {
             Ok(region) => region,
-            // A piece within the parameter resolution in the plane has no region whose bounds would not carry the
+            // A piece on which the curve stands still in the plane has no region whose bounds would not carry the
             // rounding divided by its width, one without room in the domain none at all: no bounds either way, as
             // for a curve whose piece the surface gives none over.
             Err(NoRegion::Point | NoRegion::BeyondDomain) => return None,
@@ -1312,20 +1339,6 @@ impl SurfaceCurve {
             inner,
         ))
     }
-}
-
-/// The derivative of the order N − 1 of a surface along the straight line t ↦ (u, v) + t·d from its partial derivatives
-/// of that order, place j holding ∂uʲ ∂vᴺ⁻¹⁻ʲ S: Σⱼ C(N − 1, j)·d.xʲ·d.yᴺ⁻¹⁻ʲ·partials[j], the rule of Leibniz on a
-/// linear argument.
-///
-/// # Cost
-/// O(N²) products, no allocation.
-fn along_line<const N: usize>(partials: &[Vec3; N], d: Vec2) -> Vec3 {
-    let order = N - 1;
-    let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
-    (0..N).fold(Vec3::ZERO, |sum, j| {
-        sum + partials[j] * (binomial(order, j) * power(d.x, j) * power(d.y, order - j))
-    })
 }
 
 impl CurveEval for SurfaceCurve {
@@ -1410,13 +1423,19 @@ impl CurveEval for SurfaceCurve {
         Some((bound(surface.x, pcurve.x) + bound(surface.y, pcurve.y)).value())
     }
 
-    /// Those of [`SurfaceCurve::composed_bounds_to_fourth`], computed once per range and kept.
+    /// By the chain rule over the region of the range ([`SurfaceCurve::composed_bounds_to_fourth`]), kept per range;
+    /// over a range within the parameter resolution those of the spans about it
+    /// ([`SurfaceCurve::bounds_about_a_sliver`]). Empty where the curve in the parameter plane or the surface has no
+    /// bounds.
     ///
     /// # Cost
-    /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation.
+    /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation. A range
+    /// within the parameter resolution takes the spans that hold its ends and their bounds.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
-        let key = (total_order_key(t0), total_order_key(t1));
-        self.bounds.get_or_build(key, || self.composed_bounds_to_fourth(t0, t1))
+        if is_sliver(t0, t1) {
+            return self.bounds_about_a_sliver(t0, t1);
+        }
+        self.bounds_over_region(t0, t1)
     }
 
     /// [`SurfaceCurve::domain_over`]. The domain over the whole parameter line, which a course asks at every evaluation
@@ -1439,6 +1458,11 @@ impl CurveEval for SurfaceCurve {
     ///
     /// # Cost
     /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation.
+    /// That of the surface over the box of the curve in the parameter plane.
+    fn tight_box(&self, t0: f64, t1: f64) -> Box3 {
+        self.surface.tight_box(self.pcurve.bounding_box(t0, t1))
+    }
+
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
         let key = (total_order_key(t0), total_order_key(t1));
         self.boxes.get_or_build(key, || self.box_over(t0, t1))
@@ -1968,15 +1992,121 @@ mod tests {
                 }
             }
         }
-        // Along a curve in the parameter plane that is no line, a curve on a cylinder has none.
+        // Along a curve in the parameter plane that is no line, a curve on a cylinder has the fourth and no fifth.
         let frame = helix_frame();
         let bent = Curve::Surface(Arc::new(SurfaceCurve::new(
             Surface::Cylinder(Cylinder::new(frame, 2.0)),
             PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 0.0), Vec2::X, Vec2::Y), 0.5)),
         )));
-        assert!(!bent.has_higher_derivatives());
-        assert_eq!((bent.fourth_derivative(0.3), bent.fifth_derivative(0.3)), (None, None));
+        assert!(bent.has_fourth_derivative() && !bent.has_higher_derivatives());
+        assert!(bent.fourth_derivative(0.3).is_some());
+        assert_eq!(bent.fifth_derivative(0.3), None);
         assert_eq!(bent.fifth_derivative_bound(0.1, 0.4), None);
+        // On an offset, which has no partial derivatives of the fourth order, neither.
+        let on_offset = Curve::Surface(Arc::new(SurfaceCurve::new(
+            crate::test_support::offset_cylinder(),
+            PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 0.0), Vec2::X, Vec2::Y), 0.5)),
+        )));
+        assert!(!on_offset.has_fourth_derivative() && !on_offset.has_higher_derivatives());
+        assert_eq!(on_offset.fourth_derivative(0.3), None);
+        assert_eq!(on_offset.fifth_derivative(0.3), None);
+    }
+
+    /// A curve of every type in the parameter plane, over t in [0, 1] within (0, 1)².
+    fn plane_curves() -> Vec<PCurve> {
+        let centre = Vec2::new(0.5, 0.45);
+        let knots = |knots: Vec<f64>| Arc::new(crate::KnotVector::new(3, knots, false).expect("valid knots"));
+        let points = vec![
+            Vec2::new(0.1, 0.2),
+            Vec2::new(0.3, 0.9),
+            Vec2::new(0.5, 0.1),
+            Vec2::new(0.8, 0.7),
+            Vec2::new(0.9, 0.3),
+        ];
+        let nurbs = |weights: Vec<f64>| {
+            let knots = knots(vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0]);
+            PCurve::Nurbs2(Arc::new(
+                crate::NurbsCurve2::new(knots, points.clone(), weights).expect("regular"),
+            ))
+        };
+        vec![
+            PCurve::Line2(Line2::new(Vec2::new(0.1, 0.2), Vec2::new(0.7, 0.4))),
+            PCurve::Circle2(Circle2::new(Frame2::new(centre, Vec2::X, Vec2::Y), 0.3)),
+            PCurve::Ellipse2(crate::Ellipse2::new(Frame2::new(centre, Vec2::Y, -Vec2::X), 0.4, 0.15)),
+            PCurve::Sinusoid2(crate::Sinusoid2::new(Vec2::new(0.1, 0.5), 0.8, 0.2, -0.1)),
+            nurbs(Vec::new()),
+            nurbs(vec![1.0, 2.0, 0.7, 1.5, 1.0]),
+        ]
+    }
+
+    /// Checks that `next` is the derivative of `lower` at t, by its difference quotient.
+    fn check_next(lower: impl Fn(f64) -> Vec3, next: Vec3, t: f64, what: &str) {
+        let step = 1e-5;
+        let quotient = (lower(t + step) - lower(t - step)) * (0.5 / step);
+        assert!(
+            next.dist(quotient) < 1e-6 * (1.0 + quotient.length()),
+            "{what} at {t}: {next:?} against {quotient:?}"
+        );
+    }
+
+    #[test]
+    fn the_fourth_derivative_in_the_parameter_plane_is_the_derivative_of_the_third() {
+        for c in plane_curves() {
+            let in_space = |d: Vec2| Vec3::new(d.x, d.y, 0.0);
+            for t in [0.1, 0.35, 0.8] {
+                let third = |t: f64| in_space(c.derivatives(t, 3).at(3));
+                check_next(third, in_space(c.fourth_derivative(t)), t, &c.to_string());
+            }
+        }
+        // Beyond its range a spline runs on as a cubic and a line.
+        let spline = &plane_curves()[4];
+        assert_eq!(spline.fourth_derivative(-0.01), Vec2::ZERO);
+        assert_eq!(spline.fourth_derivative(5.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn the_fourth_derivative_of_a_curve_on_a_surface_is_the_derivative_of_the_third() {
+        let frame = helix_frame();
+        let wave = |u: f64, v: f64| {
+            Ok(Vec3::new(
+                u,
+                v,
+                0.2 * pm_numerics::sin(3.0 * u) * pm_numerics::cos(2.0 * v),
+            ))
+        };
+        let (waved, _) =
+            crate::NurbsSurface::fit(vec![0.0, 1.0], vec![0.0, 1.0], [false; 2], wave).expect("a smooth surface");
+        for surface in [
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            Surface::Cone(Cone::new(frame, 2.0, 0.4)),
+            Surface::Plane(crate::Plane::new(frame)),
+            Surface::Sphere(crate::Sphere::new(frame, 2.0)),
+            Surface::Torus(crate::Torus::new(frame, 3.0, 1.0)),
+            Surface::Nurbs(Arc::new(waved)),
+        ] {
+            for pcurve in plane_curves() {
+                let what = format!("{pcurve} on {surface}");
+                let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve)));
+                assert!(curve.has_fourth_derivative(), "{what}");
+                for t in [0.1, 0.3333, 0.8] {
+                    let fourth = curve.fourth_derivative(t).expect("a closed form");
+                    check_next(|t| curve.derivatives(t, 3).at(3), fourth, t, &what);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_chain_rule_of_the_fourth_order_gives_a_straight_line_what_its_surface_has_along_it() {
+        let cone = Surface::Cone(Cone::new(helix_frame(), 2.0, 0.4));
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.1, 0.2), Vec2::new(0.7, 0.4)));
+        let c = line.derivatives(0.3, MAX_DERIVATIVE_ORDER);
+        let uv = c.at(0);
+        let fourth = cone.fourth_derivatives(uv.x, uv.y).expect("a closed form");
+        let lower = cone.derivatives(uv.x, uv.y, MAX_DERIVATIVE_ORDER);
+        let general = lower.fourth_along_curve(&fourth, &c, line.fourth_derivative(0.3));
+        let along = Curve::Surface(Arc::new(SurfaceCurve::new(cone, line))).fourth_derivative(0.3);
+        assert!(along.expect("a closed form").dist(general) < 1e-14);
     }
 
     #[test]
@@ -2171,18 +2301,75 @@ mod tests {
         ];
         for surface in &surfaces {
             for pcurve in pcurves() {
-                let line = matches!(pcurve, PCurve::Line2(_));
                 let c = SurfaceCurve::new(surface.clone(), pcurve);
                 for (t0, t1) in [(0.1, 0.9), (0.4, 0.45)] {
                     check_curve_bounds_to_fourth(&c, t0, t1);
                 }
-                // A piece of a line within the parameter resolution in the plane, whose box is a point, has no region
-                // about it ([`NoRegion::Point`]) and no bounds.
-                if line {
-                    assert_eq!(c.derivative_bounds_to_fourth(0.4, 0.4), None, "{c}");
-                }
+                // A single parameter, whose box in the plane is a point, has no region about it ([`NoRegion::Point`]):
+                // the bounds over the span about it hold there.
+                assert_eq!(c.bounds_region(0.4, 0.4), Err(NoRegion::Point), "{c}");
+                check_bounds_at(&c, 0.4);
             }
         }
+    }
+
+    /// The bounds of the curve `c` over the single parameter `t` hold there, up to the fourth derivative.
+    fn check_bounds_at(c: &SurfaceCurve, t: f64) {
+        let bounds = c
+            .derivative_bounds_to_fourth(t, t)
+            .unwrap_or_else(|| panic!("no bounds of {c} at {t}"));
+        let at = c.derivatives(t, 3);
+        let fourth = c
+            .fourth_derivative(t)
+            .unwrap_or_else(|| panic!("no fourth derivative of {c} at {t}"));
+        for (k, d) in [at.at(1), at.at(2), at.at(3), fourth].into_iter().enumerate() {
+            let bound = bounds[k].value();
+            assert!(
+                bound.is_finite() && d.length() <= bound * (1.0 + 1e-12) + 1e-12,
+                "{c} at {t}: derivative {} of length {}, bound {bound}",
+                k + 1,
+                d.length()
+            );
+        }
+    }
+
+    #[test]
+    fn over_a_single_parameter_the_bounds_are_those_of_its_span_and_across_a_joint_the_fourth_is_unbounded() {
+        // A cubic on a cone with a simple knot at 1, where its third derivative jumps: two spans.
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).expect("knots");
+        let points = vec![
+            Vec2::new(0.1, 0.0),
+            Vec2::new(0.3, 0.4),
+            Vec2::new(0.6, 0.5),
+            Vec2::new(0.9, 0.1),
+            Vec2::new(1.1, 0.6),
+        ];
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let c = SurfaceCurve::new(
+            Surface::Cone(Cone::new(frame, 2.0, 0.1)),
+            PCurve::Nurbs2(Arc::new(
+                NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("a cubic"),
+            )),
+        );
+        // Within the first span, and at the knot, which the span that begins there holds.
+        for t in [0.5, 1.0] {
+            let (lo, hi) = c.span_at(t);
+            assert_eq!(
+                c.derivative_bounds_to_fourth(t, t),
+                c.derivative_bounds_to_fourth(lo, hi),
+                "at {t}, over the span from {lo} to {hi}"
+            );
+            check_bounds_at(&c, t);
+        }
+        // A range that takes in the knot by a rounding to either side: the bounds of both spans, and none of the fourth
+        // derivative across the jump of the third.
+        let (before, after) = (1.0 - f64::EPSILON, 1.0 + f64::EPSILON);
+        let across = c.derivative_bounds_to_fourth(before, after).expect("bounds");
+        let [left, right] = [before, after].map(|t| c.derivative_bounds_to_fourth(t, t).expect("bounds"));
+        for k in 0..3 {
+            assert_eq!(across[k], left[k].larger(right[k]), "derivative {}", k + 1);
+        }
+        assert!(!across[3].is_finite(), "{across:?}");
     }
 
     #[test]

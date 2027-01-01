@@ -1,3 +1,4 @@
+import type { CurveImageKind } from '@purrametric/protocol';
 import { named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
@@ -18,9 +19,9 @@ function curve(name: number, turn = 0): SketchHit {
 }
 
 /** The centre a pointer on a hit picks, snapped to nothing. */
-function centerAt(hit: SketchHit | null) {
+function centerAt(hit: SketchHit | null, lookup = MODEL_LOOKUP) {
   const input: ToolInput = { snap: null, position: [1, 2, 0], hit, screen: { x: 0, y: 0 }, toggle: false };
-  return centerUnder(input, MODEL_LOOKUP);
+  return centerUnder(input, lookup);
 }
 
 describe('imageSources', () => {
@@ -50,6 +51,12 @@ describe('imageSources', () => {
 });
 
 describe('lineUnder', () => {
+  it('finds a circle of the model seen edge-on, which is a line in the sketch', () => {
+    const images = new Map([[MODEL.circle, { type: 'line', direction: [0, 1, 0] } as const]]);
+    const lookup = lookupSketch(TEST_SKETCH, TEST_OUTSIDE, images);
+    expect(lineUnder(curve(MODEL.circle), lookup)).toEqual({ name: MODEL.circle, turn: 0 });
+  });
+
   it('finds a line of the sketch and of the model, as found on its turn, and nothing else', () => {
     expect(lineUnder(curve(LINE_1, 2), TEST_LOOKUP)).toEqual({ name: LINE_1, turn: 2 });
     expect(lineUnder(curve(MODEL.line), MODEL_LOOKUP)).toEqual({ name: MODEL.line, turn: 0 });
@@ -59,7 +66,17 @@ describe('lineUnder', () => {
   });
 });
 
+/** The centre picked on the circle of the model where a sketch has `image` of it. */
+function centerOfCircle(sketch: typeof TEST_SKETCH, image: CurveImageKind) {
+  return centerAt(curve(MODEL.circle), lookupSketch(sketch, TEST_OUTSIDE, new Map([[MODEL.circle, image]])));
+}
+
 describe('centerUnder', () => {
+  it('takes the centre of a circle of the model seen edge-on, but not of one a 3D sketch takes as it is', () => {
+    expect(centerOfCircle(TEST_SKETCH, { type: 'line', direction: [0, 1, 0] })?.shown).toBe(MODEL.circle);
+    expect(centerOfCircle(SPATIAL_SKETCH, { type: 'fixedCurve' })).toBeNull();
+  });
+
   it('takes a point, of the sketch or of the model, and the centre of a circle or an arc', () => {
     expect(centerAt({ kind: 'point', name: 3, turn: 0 })).toEqual({ ref: named(3), shown: 3 });
     expect(centerAt({ kind: 'point', name: MODEL.vertex, turn: 0 })).toEqual({

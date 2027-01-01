@@ -143,6 +143,9 @@ export const CHAMFER_MEASURES: FeatureMeasures<ChamferSpec> = {
       case 'moveWeight':
       case 'width':
       case 'moveRadius':
+      case 'softness':
+      case 'tension':
+      case 'fullness':
         return null;
     }
   },

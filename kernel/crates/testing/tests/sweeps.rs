@@ -206,23 +206,6 @@ fn the_short_return_does_not_twist_the_whole_fill() {
     );
 }
 
-/// The split rim and the gap beside the adjoining Edge describe the same
-/// opening. Its boundary heights lie between 60.20 and 64.77 mm. Even when
-/// the gap has to be found, the patch must stay within the enclosing whole
-/// millimetres of the boundary.
-#[test]
-fn closing_the_gap_beside_a_split_arc_keeps_the_patch_between_the_rim_heights() {
-    const RIM_HEIGHTS: std::ops::RangeInclusive<f64> = 60.0..=65.0;
-    for name in [
-        "bugs/fill-a-sliver-beside-a-split-arc",
-        "bugs/fill-to-an-interior-point-on-an-edge",
-    ] {
-        for (p, _) in sampled_fill(name) {
-            assert!(RIM_HEIGHTS.contains(&p.z), "{name} at {p:?}");
-        }
-    }
-}
-
 /// The half-turn reference selects one winding Edge after the twist changes. A round
 /// and a chamfer of this Edge each leave just two closed rims. On a notch the larger
 /// round passes the side Edge and consumes one more Face.

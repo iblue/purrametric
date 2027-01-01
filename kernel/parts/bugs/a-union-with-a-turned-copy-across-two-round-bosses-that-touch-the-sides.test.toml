@@ -1,0 +1,12 @@
+description = "Unite a block and its copy turned about the X axis. Two round bosses with a rounded foot touch the sides of the block: the Fillets run out to points where they touch the sides, on which the sides of the copy lie."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 52
+edges = 112
+vertices = 62
+genus = 0
+volume = 138346.03200475228
+area = 20232.205470717327
+centroid = [-1.9177886738178447e-11, -2.44089907660642, 9.109559369760934]

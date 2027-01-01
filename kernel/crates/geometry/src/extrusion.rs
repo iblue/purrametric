@@ -43,6 +43,13 @@ pub struct ExtrusionSurface {
 }
 
 impl ExtrusionSurface {
+    /// The box of the surface over `region` from `profile`, a box of its profile over the range of u: moved along the
+    /// range of v.
+    fn swept_box(&self, profile: Box3, region: Box2) -> Box3 {
+        let ranges = std::array::from_fn(|k| Range::new(profile.min.component(k), profile.max.component(k)));
+        box3(plus3(ranges, sweep3(self.direction, region.min.y, region.max.y)))
+    }
+
     /// The extrusion of `profile` along `direction`.
     ///
     /// # Preconditions
@@ -228,9 +235,9 @@ impl SurfaceEval for ExtrusionSurface {
         d
     }
 
-    /// Where the profile has its fourth derivative in closed form ([`Curve::has_higher_derivatives`]).
+    /// Where the profile has its fourth derivative in closed form ([`Curve::has_fourth_derivative`]).
     fn has_fourth_derivatives(&self) -> bool {
-        self.profile.has_higher_derivatives()
+        self.profile.has_fourth_derivative()
     }
 
     /// ∂u⁴ S = P⁗(u), every other one 0: S is linear in v. Empty where the profile has no fourth derivative in closed
@@ -280,9 +287,11 @@ impl SurfaceEval for ExtrusionSurface {
     /// The box of the profile over [u0, u1], swept along v·d for v in [v0, v1]: the Minkowski sum of the box with the
     /// segment from v0·d to v1·d, exact for the box of the profile.
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let profile = self.profile.bounding_box(region.min.x, region.max.x);
-        let ranges = std::array::from_fn(|k| Range::new(profile.min.component(k), profile.max.component(k)));
-        box3(plus3(ranges, sweep3(self.direction, region.min.y, region.max.y)))
+        self.swept_box(self.profile.bounding_box(region.min.x, region.max.x), region)
+    }
+
+    fn tight_box(&self, region: Box2) -> Box3 {
+        self.swept_box(self.profile.tight_box(region.min.x, region.max.x), region)
     }
 
     /// The extent of the profile over [u0, u1] along d ([`CurveEval::extent_along`]) plus that of the segment from
@@ -518,13 +527,12 @@ mod tests {
         );
         let (u0, u1) = cubic.profile().defined_range(0.0);
         check_fourth_derivatives(&cubic, u0 + 0.3 * (u1 - u0), 1.0);
-        // A curve on a surface has no fourth derivative in closed form, so neither has the surface extruded from it.
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-        let on_plane = crate::SurfaceCurve::new(
-            Surface::Plane(crate::Plane::new(frame)),
+        // A curve on an offset has no fourth derivative in closed form, so neither has the surface extruded from it.
+        let on_offset = crate::SurfaceCurve::new(
+            offset_cylinder(),
             crate::PCurve::Line2(crate::Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
         );
-        let lifted = ExtrusionSurface::new(Curve::Surface(Arc::new(on_plane)), Vec3::Z);
+        let lifted = ExtrusionSurface::new(Curve::Surface(Arc::new(on_offset)), Vec3::Z);
         assert!(lifted.fourth_derivatives(0.5, 0.5).is_none());
     }
 

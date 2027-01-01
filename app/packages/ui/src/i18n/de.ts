@@ -3,6 +3,278 @@ import type { en } from './en';
 
 export const de: Readonly<Record<keyof typeof en, string>> = {
   'app.name': 'Purrametric',
+  'panel.design': 'Entwurf',
+  'token.OptimizeTopology': 'Topologie optimieren',
+  'tip.optimizeTopology':
+    'Steifigkeit unter Lasten und Grenzwerten maximieren. Erzeugt einen glatten SubD-Körper im Ausgangskörper.',
+  'log.request.advanceOptimization': 'Topologieoptimierung fortsetzen',
+  'log.request.optimizationGuides': 'Entwurfsvorgaben anzeigen',
+  'log.request.optimizationMap': 'Strukturergebnisse anzeigen',
+  'wrongState.OptimizationResult':
+    'Der optimierte Körper wurde geändert oder fehlt. Zum Anzeigen der Ergebnisse bis zur Optimierung zurückrollen.',
+  'opt.setup': 'Bauraum',
+  'opt.material': 'Werkstoff',
+  'opt.regions': 'Materialbereiche',
+  'opt.shapes': 'Formvorgaben',
+  'opt.fixtures': 'Einspannungen',
+  'opt.loads': 'Lasten',
+  'opt.limits': 'Grenzwerte',
+  'opt.run': 'Optimierung starten',
+  'opt.stop': 'Anhalten',
+  'opt.required': 'Auswahl unter „{section}“ ergänzen.',
+  'opt.select': 'Auswählen',
+  'opt.source': 'Ausgangskörper',
+  'opt.sourceHint': 'Volumenkörper im Baum oder eine seiner Flächen wählen.',
+  'opt.objective': 'Ziel',
+  'opt.stiffness': 'Steifigkeit maximieren',
+  'opt.automatic': 'Automatisch',
+  'opt.time': 'Rechenzeit',
+  'opt.seconds': '{value} s',
+  'opt.minutes': '{value} min',
+  'opt.timeHelp':
+    'Rechenaufwand für Materialverteilung und Käfiganpassung, angegeben als Zeit auf einem typischen Rechner. Dieselbe Einstellung ergibt immer dasselbe Ergebnis, ein schnellerer Rechner ist früher fertig. Zuschnitt und Prüfung benötigen zusätzliche Zeit.',
+  'opt.loss': 'Steifigkeitsverlust durch Glätten',
+  'opt.lossHelp':
+    'Zulässige Zunahme der Nachgiebigkeit für eine glattere Oberfläche. Kleinere Werte folgen der Materialverteilung genauer.',
+  'opt.minimumFeature': 'Minimale Strukturgröße',
+  'opt.autoFeature': 'An Bauraum anpassen',
+  'opt.leastFeature': 'Diese Rechenzeit löst Strukturen ab {size} auf. Kleinere Werte werden darauf angehoben.',
+  'opt.featureHelp': 'Filterlänge für die Materialverteilung. Größere Werte glätten kleine Details.',
+  'opt.stage.layout': 'Lastpfade suchen',
+  'opt.stage.sharpen': 'Dichtefeld verfeinern',
+  'opt.stage.fit': 'SubD-Käfig anpassen',
+  'opt.stage.trim': 'Körper zuschneiden und prüfen',
+  'opt.stage.size': 'Masse und Grenzwerte prüfen',
+  'opt.stage.verify': 'Fertigen Körper prüfen',
+  'opt.stage.build': 'Ergebnis aufbauen',
+  'opt.showCage': 'Kontrollkäfig anzeigen',
+  'opt.cageStep': 'Schritt {current} von {total} · {count} Punkte',
+  'opt.cageReview': 'Schritt der Käfiganpassung',
+  'opt.finalNet': 'Endgültiger Käfig am geprüften Körper',
+  'opt.trialNet': 'Zwischenstand des Käfigs über dem fertigen Körper',
+  'opt.energy': 'Verformungsenergie',
+  'opt.energyChart': 'Verformungsenergie und aktive FEM-Zellen pro Iteration',
+  'opt.millijoule': 'mJ',
+  'opt.points': 'Kontrollpunkte',
+  'opt.volume': 'Körpervolumen',
+  'opt.loadMotion': 'Verschiebung an Lasten',
+  'opt.stress999': 'Spannung bei 99,9 % Volumen',
+  'opt.fixtureArea': 'Fixierte Fläche',
+  'opt.fixturePull': 'Zug an Fixierung (98. Perzentil)',
+  'opt.vsLayout': 'Steifigkeit gegenüber Dichtefeld',
+  'opt.uniform': 'Zellen im vollen Gitter',
+  'opt.solverRounds': 'Iterationen des linearen Lösers',
+  'opt.lastSolve': 'Letztes Gleichgewicht',
+  'opt.refined': 'Netzanpassung in Schritt {iteration} · {splits} Unterteilungen, {merges} Zusammenführungen',
+  'opt.grid': 'Abtastgrenzen',
+  'opt.femGrid': 'Analysenetz',
+  'opt.verifying': 'Berechnung am fertigen Körper…',
+  'opt.graded': 'Die Analyse fasst Voxel im Inneren zusammen. An ausgewählten Flächen bleibt das Netz feiner.',
+  'opt.dimensions': '{x} × {y} × {z}',
+  'opt.value': '{value} {unit}',
+  'opt.vectorValue': '({x} / {y} / {z})',
+  'opt.repeat': '{count} × {axis}',
+  'opt.reversed': '−{axis}',
+  'opt.example': 'Vorlage',
+  'opt.aluminium': 'Aluminium',
+  'opt.steel': 'Stahl',
+  'opt.polymer': 'Druckkunststoff',
+  'opt.custom': 'Benutzerdefiniert',
+  'opt.exampleNote': 'Beispielwerte. Messwerte für Werkstoff und Druckverfahren eintragen.',
+  'opt.law': 'Elastizität',
+  'opt.isotropic': 'Isotrop',
+  'opt.orthotropic': 'Orthotrop',
+  'opt.density': 'Dichte',
+  'opt.strength': 'Zugfestigkeit',
+  'opt.young': 'E-Modul',
+  'opt.poisson': 'Querkontraktionszahl',
+  'opt.build': 'Aufbauachse Z',
+  'opt.bead': 'Bahnrichtung X',
+  'opt.axesNote':
+    'Schichtnormale und Druckbahn in Modellkoordinaten angeben. Die Werkstoffachse Y verläuft quer zur Bahn.',
+  'opt.moduli': 'E-Moduln (MPa)',
+  'opt.shear': 'Schubmoduln (MPa)',
+  'opt.xy': 'XY',
+  'opt.yz': 'YZ',
+  'opt.zx': 'ZX',
+  'opt.kgM3': 'kg/m³',
+  'opt.masksNote': 'Material im Ausgangskörper erhalten oder Bereiche freihalten.',
+  'opt.condition': 'Bedingung',
+  'opt.keepIn': 'Erhalten',
+  'opt.keepOut': 'Freihalten',
+  'opt.selectBy': 'Auswahl',
+  'opt.offsetFaces': 'Flächen mit Abstand',
+  'opt.bodies': 'Körper',
+  'opt.maskHint': 'Einen oder mehrere andere Volumenkörper wählen.',
+  'opt.faces': 'Flächen',
+  'opt.faceHint': 'Flächen des Ausgangskörpers wählen.',
+  'opt.flatHint': 'Eine ebene Fläche des Ausgangskörpers wählen.',
+  'opt.offset': 'Abstand',
+  'opt.addKeepIn': 'Erhalten hinzufügen',
+  'opt.addKeepOut': 'Freihalten hinzufügen',
+  'opt.entry': '{kind} {index}',
+  'opt.remove': '{name} entfernen',
+  'opt.addShape': 'Formvorgabe hinzufügen',
+  'opt.mirror': 'Spiegelsymmetrie',
+  'opt.rotation': 'Drehsymmetrie',
+  'opt.extrude': 'Extrusion',
+  'opt.print': '3D-Druck',
+  'opt.plane': 'Spiegelebene',
+  'opt.pickedPlane': 'Gewählte Ebene',
+  'opt.axis': 'Achse',
+  'opt.axisHint': 'Gerade Kante, Kreis oder Zylinderfläche wählen.',
+  'opt.sectors': 'Wiederholungen',
+  'opt.rotationNote': 'Die Hilfslinien zeigen {count} gleiche Sektoren um die Achse.',
+  'opt.direction': 'Richtung',
+  'opt.axisPlane': 'Achse oder Ebene',
+  'opt.directionHint': 'Achse, Kante oder Ebenennormale wählen.',
+  'opt.vector': 'Vektor',
+  'opt.overhang': 'Max. Überhang',
+  'opt.printNote':
+    'Von der Aufbaurichtung aus gemessen. Jede Schicht benötigt Halt von unten, beginnend am ebenen Druckbett.',
+  'opt.extrudeNote': 'Gleichen Querschnitt entlang der gesamten Extrusion beibehalten.',
+  'opt.fixture': 'Einspannung',
+  'opt.fixed': 'Fest',
+  'opt.fixedNote':
+    'Die gewählten Flächen in allen Richtungen festhalten. Zur Auswahl ist nur der Ausgangskörper sichtbar.',
+  'opt.addFixture': 'Einspannung hinzufügen',
+  'opt.load': 'Last',
+  'opt.loadNote': 'Die Lasten wirken gemeinsam. Flächen am Ausgangskörper wählen.',
+  'opt.addLoad': 'Last hinzufügen',
+  'opt.force': 'Kraft',
+  'opt.pressure': 'Druck',
+  'opt.torque': 'Drehmoment',
+  'opt.normal': 'Flächennormale',
+  'opt.circle': 'Kreis',
+  'opt.circleHint': 'Kreisförmige Kante des Ausgangskörpers wählen.',
+  'opt.magnitude': 'Betrag',
+  'opt.sense.force': 'Gesamtkraft in Vektorrichtung. Ein negativer Wert kehrt die Richtung um.',
+  'opt.sense.normal': 'Positive Kraft zieht nach außen, negative drückt nach innen.',
+  'opt.sense.pressure': 'Positiver Druck wirkt senkrecht zur jeweiligen Fläche nach innen.',
+  'opt.sense.torque': 'Drehsinn nach der Rechte-Hand-Regel um den Vektor.',
+  'opt.sense.circle': 'Der Kreis legt die Drehachse fest. Ein negativer Wert kehrt den Drehsinn um.',
+  'opt.unit': 'Einheit',
+  'opt.unitHint': 'Dem Wert die gewählte Einheit zuweisen.',
+  'opt.max.mass': 'Max. Masse',
+  'opt.max.stress': 'Max. Spannung',
+  'opt.max.displacement': 'Max. Verschiebung',
+  'opt.maximum': 'Höchstwert',
+  'opt.addLimit': 'Grenzwert hinzufügen',
+  'opt.massBasis': 'Prozent der ursprünglichen Masse.',
+  'opt.sizeForLoads':
+    'Der Solver reduziert die Masse und prüft am fertigen Körper alle Grenzwerte. Bei gleicher Masse bevorzugt er den steiferen Entwurf.',
+  'opt.stressBasis': 'Prozent der Zugfestigkeit.',
+  'opt.unit.newton': 'N',
+  'opt.unit.kilonewton': 'kN',
+  'opt.unit.poundForce': 'lbf',
+  'opt.unit.pascal': 'Pa',
+  'opt.unit.kilopascal': 'kPa',
+  'opt.unit.megapascal': 'MPa',
+  'opt.unit.bar': 'bar',
+  'opt.unit.psi': 'psi',
+  'opt.unit.ksi': 'ksi',
+  'opt.unit.newtonMetre': 'N·m',
+  'opt.unit.newtonMillimetre': 'N·mm',
+  'opt.unit.poundFoot': 'lbf·ft',
+  'opt.unit.poundInch': 'lbf·in',
+  'opt.unit.kilogram': 'kg',
+  'opt.unit.gram': 'g',
+  'opt.unit.pound': 'lb',
+  'opt.unit.ounce': 'oz',
+  'opt.unit.millimetre': 'mm',
+  'opt.unit.centimetre': 'cm',
+  'opt.unit.metre': 'm',
+  'opt.unit.inch': 'in',
+  'opt.unit.percent': '%',
+  'opt.mark.symmetry': 'Spiegelebene',
+  'opt.mark.sector': 'Sektoren',
+  'opt.mark.direction': 'Richtung',
+  'opt.mark.bed': 'Druckbett',
+  'opt.mark.bead': 'Druckbahn',
+  'opt.mark.build': 'Aufbauachse',
+  'opt.mark.fixed': 'Fest',
+  'opt.mark.load': 'Last',
+  'opt.preparing': 'Finite-Elemente-Modell wird vorbereitet…',
+  'opt.reconstructing': 'SubD-Vorschau wird vorbereitet…',
+  'opt.iteration': 'Iteration {current}',
+  'opt.iterationAxis': 'Iteration',
+  'opt.complianceChange': 'Änderung der Nachgiebigkeit',
+  'opt.progress': 'Optimierungsfortschritt',
+  'opt.remaining': 'Verbleibend ca.',
+  'opt.finishing': 'Abschluss…',
+  'opt.duration': '{min} min {sec} s',
+  'opt.elements': 'Elemente',
+  'opt.elementSizes': 'Elementgrößen',
+  'opt.section': 'Schnitt durch die Elemente',
+  'opt.section.none': 'Ausgeblendet',
+  'opt.section.shortest': 'Quer zur kürzesten Seite',
+  'opt.section.middle': 'Quer zur mittleren Seite',
+  'opt.section.longest': 'Quer zur längsten Seite',
+  'opt.sectionPosition': 'Lage des Schnitts',
+  'opt.sectionHelp': 'Gilt ab der nächsten Iteration. Blasse Kacheln enthalten wenig oder kein Material.',
+  'opt.chart': 'Nachgiebigkeit und Masse über die Iterationen',
+  'opt.compliance': 'Nachgiebigkeit',
+  'opt.mass': 'Masse',
+  'opt.stress': 'Spannung',
+  'opt.displacement': 'Verschiebung',
+  'opt.sourceMass': 'der Ausgangsmasse',
+  'opt.report': 'Verlauf ({steps} Iterationen)',
+  'opt.accepted': 'Beste Iteration',
+  'opt.original': 'Ausgangsmasse',
+  'opt.analysisNote':
+    'Linear-elastische Näherung am fertigen Körper. Die Spitzenspannung kann sich bei Netzverfeinerung ändern. Vor dem Einsatz unabhängig prüfen.',
+  'opt.fields': 'Strukturergebnisse',
+  'opt.result': 'SubD-Ergebnis',
+  'opt.edited': 'Bearbeitetes SubD-Ergebnis',
+  'opt.editProfile': 'SubD-Profil bearbeiten',
+  'opt.editThickness': 'SubD-Dicke bearbeiten',
+  'opt.analyzedEdit': 'Nach der Bearbeitung neu berechnet. Die Form kann die Optimierungsgrenzen überschreiten.',
+  'opt.replacesEdit':
+    'Wenn Sie ein neues Ergebnis übernehmen oder nur die Einrichtung speichern, werden Ihre SubD-Änderungen ersetzt.',
+  'opt.vonMises': 'Vergleichsspannung nach von Mises',
+  'opt.totalDisplacement': 'Gesamtverschiebung',
+  'opt.stale': 'Für das ursprüngliche Ergebnis bis zur Optimierung zurückrollen.',
+  'opt.editInputs': 'Ausgangskörper zeigen und bearbeiten',
+  'opt.showResult': 'Ergebnis anzeigen',
+  'error.Optimization.Solid':
+    'Einen Volumenkörper als Ausgangskörper und andere Volumenkörper für die Materialbereiche wählen.',
+  'error.Optimization.ForeignFace': 'Flächen und Drehmomentkreise ausschließlich am Ausgangskörper wählen.',
+  'error.Optimization.Direction':
+    'Achsen, Vektoren und Überhangwinkel prüfen. Richtungen müssen eine Länge haben und der Winkel muss zwischen 0° und unter 90° liegen.',
+  'error.Optimization.Material':
+    'Elastische Konstanten, Dichte, Festigkeit und Werkstoffachsen prüfen. Das Elastizitätsgesetz muss positiv definit sein.',
+  'error.Optimization.Quantity': 'Voxelvolumen, Abstände, Beträge, Einheiten und Grenzwerte prüfen.',
+  'error.Optimization.Resolution':
+    'Das Gitter ist zu groß oder erfasst einen gewählten Bereich nicht. Auflösung oder Abstand anpassen.',
+  'error.Optimization.Shapes':
+    'Die Formvorgaben passen nicht auf dasselbe Gitter. Ebenen und Achsen prüfen oder eine Vorgabe entfernen.',
+  'error.Optimization.Conflict':
+    'Benötigtes Material liegt in einem gesperrten Bereich. Auch Lasten, Einspannungen und Symmetrie prüfen.',
+  'error.Optimization.Fixture': 'Eine ausreichend große Fläche gegen Verschiebung und Drehung einspannen.',
+  'error.Optimization.Load': 'Eine Last ungleich null auf freie, vom Gitter erfasste Flächen aufbringen.',
+  'error.Optimization.FlatFace': 'Für eine Normalkraft genau eine ebene Fläche wählen.',
+  'error.Optimization.Circle': 'Für die Drehmomentachse eine kreisförmige Kante des Ausgangskörpers wählen.',
+  'error.Optimization.Disconnected': 'Kein durchgehender Lastpfad gefunden. Bereiche und Gitterauflösung prüfen.',
+  'error.Optimization.Convergence':
+    'Die Materialverteilung ist nicht konvergiert. Mehr Masse zulassen oder die Formvorgaben anpassen.',
+  'error.Optimization.Equilibrium':
+    'Die Strukturberechnung konvergiert nicht. Einspannungen, Werkstoffdaten und Gitter prüfen.',
+  'error.Optimization.Mass':
+    'Kein zusammenhängender Entwurf erfüllt die Massengrenze. Mehr Masse zulassen oder benötigtes Material prüfen.',
+  'error.Optimization.Stress':
+    'Kein Entwurf erfüllt die Spannungsgrenze. Lastverteilung, Einspannungen und zulässige Masse prüfen.',
+  'error.Optimization.Displacement':
+    'Kein Entwurf erfüllt die Verschiebungsgrenze. Steifigkeit, Vorgaben und Einheiten prüfen.',
+  'error.Optimization.Unsupported':
+    'Benötigtes Material hat keine Verbindung zum Druckbett. Aufbaurichtung, Winkel und gesperrte Bereiche prüfen.',
+  'error.Optimization.Surface': 'Kein geschlossener SubD-Körper möglich. Gitter anpassen oder mehr Material erhalten.',
+  'opt.elapsed': 'Vergangen',
+  'opt.mark.axis': 'Drehachse',
+  'error.Optimization.Region':
+    'Ein Materialbereich konnte nicht erzeugt oder verbunden werden. Dicke und Kontakt mit dem Ausgangskörper prüfen.',
+  'opt.saveSetup': 'Einrichtung speichern',
+  'opt.replaceWithSetup': 'Ergebnis durch Einrichtung ersetzen',
+  'opt.unfinished': 'Einrichtung gespeichert · Zum Erzeugen starten',
   'title.rename': 'Name des Bauteils',
   'title.renameTip': 'Klicken, um das Bauteil umzubenennen.',
   'title.language': 'Sprache',
@@ -78,6 +350,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.Right': 'Ebene rechts',
 
   'preview.label': 'Vorschau',
+  'preview.lost':
+    'Der Kernel ist bei der Vorschau dieser Werte abgebrochen. Eine geänderte Eingabe fordert die Vorschau neu an.',
   'preview.none': 'Keine',
   'preview.ghost': 'Transparent',
   'preview.full': 'Vollständig',
@@ -182,7 +456,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.continuity': 'Stetigkeit prüfen',
   'log.request.comb': 'Krümmungskämme',
   'log.request.curvatureMap': 'Krümmungskarte',
+  'log.request.lightestFreeform': 'Leichtestes Netz suchen',
+  'log.request.normalMap': 'Normalen der Flächen',
   'log.request.curvatureAt': 'Krümmung an einem Punkt',
+  'log.request.xray': 'Röntgenblick',
   'log.request.interference': 'Kollisionsprüfung',
   'log.request.interferenceRegion': 'Bereich eines Paars von Volumenkörpern',
   'error.Interference.NotSolid': '{o0} ist ein Flächenkörper; die Kollisionsprüfung prüft nur Volumenkörper.',
@@ -325,7 +602,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Bohrungen an Punkten von Skizzen: mit Flach- oder Kegelsenkung, blind oder durch alles, mit kosmetischem Gewinde.',
   'tip.rib':
     'Eine Rippe aus Kurven einer Skizze in ihrer Ebene bis an die Körper wachsen lassen, mit einer Dicke um die Ebene.',
-  'tip.xray': 'In den Kernel schauen: Name, Geometrie und Netz einer Fläche, Kante oder eines Punkts.',
+  'tip.xray': 'In den Kernel schauen: Geometrie, Kontrollpunkte und Netz einer Fläche, einer Kante oder eines Punkts.',
   'tip.boolean': 'Körper vereinigen, voneinander abziehen oder schneiden.',
   'tip.mirror': 'Körper an einer Ebene spiegeln, als eigene Körper oder mit ihren Originalen vereinigt.',
   'tip.linearPattern': 'Körper entlang einer oder zweier Richtungen kopieren, jede Kopie ein eigener Körper.',
@@ -452,7 +729,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.deleteFace':
     'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche, oder die Flächen ringsum schließen das Loch.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
-  'tip.splitLine': 'Flächen entlang der Kurven einer Skizze teilen, die auf ihnen liegt.',
+  'tip.splitLine':
+    'Flächen entlang der Kurven einer Skizze teilen, die auf ihnen liegt, oder eine Fläche an einer ihrer Linien (U oder V konstant).',
   'tip.extendSurface':
     'Flächenkörper an Randkanten verlängern: entlang ihrer Fläche oder durch neue Flächen neben den Kanten, ' +
     'linear oder weich.',
@@ -477,11 +755,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.meowNurbs':
     'Eine geschlossene Grenze aus Kanten und Skizzenkurven mit der glattesten NURBS-Fläche füllen, tangenten- oder krümmungsstetig zu den Nachbarflächen.',
   'tip.freeform':
-    'Kontrollpunkte einer als NURBS-Fläche neu aufgebauten Fläche verschieben; ihre Kanten behalten ihre Stetigkeit zu den Nachbarflächen.',
+    'Eine Fläche an ihren Kontrollpunkten formen, weicher machen oder ihr ein leichteres Netz geben; ihre Kanten behalten ihre Stetigkeit zu den Nachbarflächen.',
   'tip.rebuildFace':
     'Flächen als NURBS-Flächen mit einem gleichmäßigen Netz von Kontrollpunkten neu aufbauen, nach einer Toleranz oder mit gewählter Zahl von Abschnitten; ihre Kanten behalten ihre Stetigkeit.',
   'tip.editNet':
     'Das Netz einer Fläche aus Freiform oder Fläche neu aufbauen wieder öffnen und seine Kontrollpunkte verschieben. Ein Doppelklick auf die Fläche macht dasselbe.',
+  'tip.alignSurface':
+    'Die offene Kante einer Fläche mit gewählter Stetigkeit an die Kante eines anderen Flächenkörpers bringen.',
+  'tip.mutualTrim':
+    'Flächenkörper einander dort schneiden lassen, wo sie sich kreuzen, überstehende Stücke entfernen und den Rest zu einem Flächenkörper verbinden.',
+  'tip.enclose':
+    'Aus den Bereichen, die Flächenkörper zusammen einschließen, Volumenkörper machen, ohne vorher zu trimmen.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
   'tip.cutWithSurface':
     'Volumenkörper an einer Fläche oder einer Ebene schneiden und den Teil auf einer Seite behalten.',
@@ -577,7 +861,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
   'tip.constraint.parallel': 'Linien parallel machen.',
   'tip.constraint.perpendicular':
-    'Zwei Linien rechtwinklig zueinander machen, oder das Ende eines Splines rechtwinklig zu der Linie, auf der es liegt.',
+    'Eine Linie rechtwinklig zu einer Linie, einem Kreis oder einem Bogen machen, oder das Ende eines Splines rechtwinklig zu der Kurve, auf der es liegt.',
   'tip.constraint.collinear': 'Linien auf eine gemeinsame Gerade legen.',
   'tip.constraint.tangent':
     'Zwei Kurven tangential machen, einen Spline oder Kegelschnitt an dem Ende, an dem er die andere Kurve trifft.',
@@ -840,6 +1124,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.selection': 'Auswahl',
   'sketch.derivations': 'Übernommene Geometrie',
   'sketch.offsetDistance': 'Abstand {distance} mm',
+  'sketch.beside': '{distance} mm neben der Skizzenebene',
+  'sketch.besideRange': '{nearest} bis {farthest} mm neben der Skizzenebene',
   'sketch.editOffset': 'Abstand ändern',
   'sketch.link.follows': 'folgt {component}',
   'sketch.link.followsFrom': 'folgt {component}, von {place} aus gesehen',
@@ -860,6 +1146,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'toolBody.regionsSection': 'Profil',
   'toolBody.regions': 'Bereiche',
   'toolBody.regionsHint': 'Bereiche einer Skizze wählen.',
+  'toolBody.gap.notClosed': 'Die Kurven von {sketch} schließen keine Kontur und umschließen damit keinen Bereich.',
+  'toolBody.gap.notFlat':
+    'Eine geschlossene Kontur von {sketch} ist nicht eben und umschließt damit keinen Bereich: Ihre Kurven liegen bis zu {distance} mm neben einer Ebene.',
+  'toolBody.gap.failed': 'Bereiche von {sketch} lassen sich nicht bilden: {error}',
   'toolBody.contours': 'Bereiche und Kurven',
   'toolBody.contoursHint':
     'Bereiche oder Kurven einer Skizze wählen. Ein Bereich liefert seinen Umriss, zusammentreffende Kurven eine Kette.',
@@ -945,6 +1235,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'des Pfads im Raum, die keine Helix ist, bleibt das Profil zu dieser Richtung ausgerichtet. Ohne sie dreht sich ' +
     'das Profil nicht um eine solche Kurve. Kurven in einer Ebene und Helixen behalten ihre eigene.',
   'sweep.twist': 'Verdrehung',
+  'sweep.orientation': 'Ausrichtung',
+  'sweep.orientation.followsPath': 'Dreht sich mit dem Pfad',
+  'sweep.orientation.kept': 'Behält seine Richtung',
   'loft.sections': 'Querschnitte',
   'loft.sectionsHint':
     'Ebene Flächen oder Skizzenbereiche in der Reihenfolge der Ausformung wählen. Jede Fläche oder Skizze ' +
@@ -1054,6 +1347,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'chamfer.options': 'Optionen',
   'chamfer.addSet': 'Satz mit anderem Maß hinzufügen',
   'chamfer.propagate': 'Tangentiale Kanten mitnehmen',
+  'handle.moved': 'Verschoben',
+  'handle.turned': 'Gedreht',
+  'handle.scaled': 'Skaliert',
+  'handle.tip':
+    'Einen Wert eintippen, um den letzten Zug genau so groß zu machen. Eingabe wendet ihn an, Escape lässt den Zug, wie er ist.',
   'hole.locationsSection': 'Position',
   'hole.locations': 'Punkte',
   'hole.locationsHint': 'Punkte von Skizzen wählen; jede Bohrung verläuft entlang der Normale ihrer Skizze.',
@@ -1272,10 +1570,20 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'import.section': 'Datei',
   'import.file': 'STEP-Datei',
   'import.chooseFileHint': 'Eine andere STEP-Datei wählen: der Import liest seine Körper aus ihr.',
-  'splitLine.section': 'Skizze, an der geteilt wird',
+  'splitLine.section': 'Woran geteilt wird',
+  'splitLine.along': 'Teilen an',
+  'splitLine.along.sketch': 'Einer Skizze',
+  'splitLine.along.line': 'Einer Flächenlinie',
   'splitLine.sketch': 'Skizze',
   'splitLine.sketchHint':
     'Eine Skizze im Baum wählen, oder eine ihrer Kurven oder Bereiche. Eine ebene Skizze teilt jede Fläche in ihrer Ebene, eine Flächenskizze ihre eigenen Flächen.',
+  'splitLine.face': 'Fläche',
+  'splitLine.faceHint': 'Die Fläche wählen, die geteilt wird.',
+  'splitLine.held': 'Position entlang',
+  'splitLine.held.u': 'U (Schnitt längs V)',
+  'splitLine.held.v': 'V (Schnitt längs U)',
+  'splitLine.place': 'Position',
+  'splitLine.share': 'Beim Anteil der Fläche',
   'transform.bodiesSection': 'Zu bewegende Körper',
   'transform.bodies': 'Körper',
   'transform.bodiesHint': 'Eine Fläche jedes Körpers wählen, der bewegt wird.',
@@ -1457,6 +1765,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'meowNurbs.fairing.thinPlate': 'Dünne Platte',
   'meowNurbs.fairingHint':
     'meowNURBS verteilt die Krümmung gleichmäßig und hält die Stetigkeit Ordnung für Ordnung. Die dünne Platte biegt sich am wenigsten, wie die Füllung der früheren Anwendung, schließt einen Ring mit Profilen von Rand zu Rand und nimmt keine Leitkurven.',
+  'meowNurbs.net': 'Netz',
+  'meowNurbs.net.solved': 'So fein wie nötig',
+  'meowNurbs.net.chosen': 'Gewählt',
+  'meowNurbs.netHint':
+    'Ein gewähltes Netz gibt zwischen vier Seiten einen leichten Patch, der sich mit Freiform weiter formen lässt. U läuft entlang der ersten Kante. Was es an Stetigkeit verfehlt, ist eine Warnung.',
   'freeform.rebuildFace': 'Fläche neu aufbauen',
   'freeform.section': 'Freiform',
   'freeform.faces': 'Flächen',
@@ -1468,9 +1781,18 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.spansTolerance': 'Toleranz',
   'freeform.spansFixed': 'Anzahl',
   'freeform.tolerance': 'Toleranz',
-  'freeform.spansKept': 'Das Netz behält die Abschnitte, die es beim ersten verschobenen Kontrollpunkt hatte.',
+  'freeform.spansKept':
+    'Eine von Hand geformte Fläche behält die Abschnitte, die ihr Netz hatte, als sie zuerst geformt wurde.',
   'freeform.netFound': '{n0} × {n1} Abschnitte, {n2} × {n3} Kontrollpunkte, höchstens {n4} mm von der Fläche entfernt.',
   'freeform.netOf': '{o0}: {text}',
+  'freeform.split': 'Teilen, wo sich die Seiten ändern',
+  'freeform.splitInto': '{o0} ist in {n0} Flächen mit je einem Netz geteilt: Kein einzelnes Netz folgt ihren Seiten.',
+  'freeform.cutSmooth':
+    'Geteilt an {text}, wo die Krümmung einer Seite springt. Die Netze gehen glatt ineinander über.',
+  'freeform.cutTangent':
+    'Geteilt an {text}, wo die Krümmung einer Seite springt. Die Netze schließen tangential an, mit bis zu {n0}° Abweichung.',
+  'freeform.cutSharp':
+    'Geteilt an {text}, wo die Krümmung einer Seite springt. Die neue Kante bleibt scharf: Die Netze treffen sich mit bis zu {n0}°.',
   'freeform.spansU': 'Abschnitte U',
   'freeform.spansV': 'Abschnitte V',
   'freeform.direction': 'Richtung',
@@ -1480,16 +1802,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.edgesHint':
     'Auf das Etikett einer Kante klicken, um ihre Stetigkeit zu ändern. Frei gibt es nur an offenen Kanten.',
   'freeform.free': 'Frei',
-  'freeform.edits': 'Änderungen',
-  'freeform.editsHint':
-    'Kontrollpunkte des Netzes wählen (Umschalt fügt hinzu, Alt eine Reihe, Alt + Umschalt eine Spalte) und an den Pfeilen ziehen.',
-  'freeform.editsOneFace':
-    'Änderungen verschieben die Kontrollpunkte einer Fläche: Eine einzelne Fläche wählen, um ihr Netz zu ändern.',
-  'freeform.entry': 'Eintrag {n0}: {n1} Kontrollpunkte',
-  'freeform.frame': 'Achsen',
+  'freeform.editsSplit':
+    'Die Kontrollpunkte einer geteilten Fläche lassen sich nicht verschieben. Um sie zu formen, „Teilen, wo sich die Seiten ändern“ ausschalten: Dann bekommt sie ein Netz und löst sich aus ihrem Körper, wo dieses Netz ihren Seiten nicht folgt.',
+  'freeform.edits': 'Benannte Bewegungen',
+  'freeform.entry': 'Bewegung {n0}: {n1} Kontrollpunkte',
   'freeform.frameWorld': 'Welt',
   'freeform.frameSurface': 'Fläche',
   'freeform.framePlane': 'Ebene',
+  'freeform.frameRows': 'Reihen',
+  'freeform.frameView': 'Ansicht',
+  'freeform.frameAxes': 'Eigene Achsen',
   'freeform.plane': 'Ebene',
   'freeform.offsetX': 'dx',
   'freeform.offsetY': 'dy',
@@ -1497,8 +1819,86 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.radius': 'Abklingen',
   'freeform.symmetric': 'Symmetrisch zu',
   'freeform.enabled': 'Aktiv',
-  'freeform.deleteEntry': 'Eintrag löschen',
+  'freeform.deleteEntry': 'Bewegung löschen',
   'freeform.kept': '{n0} % bleiben',
+  'freeform.strokeKept': 'Letzter Zug: {n0} % bleiben. Kanten halten die anderen Kontrollpunkte.',
+  'freeform.alignCommand': 'Ausrichten',
+  'freeform.reopened':
+    'Diese Freiform hat die Fläche schon geformt. Es geht hier weiter, statt eine zweite hinzuzufügen.',
+  'freeform.newStep': 'Neuer Schritt',
+  'freeform.newStepTip': 'Diese Freiform lassen, wie sie ist, und ihr Ergebnis in einem eigenen Feature formen',
+  'freeform.shape': 'Formen',
+  'freeform.shapeHint':
+    'Einen Punkt des Netzes entlang der Flächennormalen ziehen. Klick auf eine Linie wählt ihre Reihe, ein Rahmen beginnt neben dem Netz, Umschalt zieht fein.',
+  'freeform.pickedHint.one':
+    'Ein Kontrollpunkt gewählt. An ihm oder an einem Pfeil ziehen. Alt+Klick auf einen anderen Punkt, um ihn darum zu drehen oder zu skalieren. Escape lässt ihn los.',
+  'freeform.pickedHint':
+    '{n0} Kontrollpunkte gewählt. An einem davon oder an einem Pfeil ziehen bewegt, an einem Bogen dreht, an einem Kästchen skaliert. Alt+Klick auf einen Punkt macht ihn zur Mitte von Drehung und Skalierung. Escape lässt sie los.',
+  'freeform.along': 'Bewegen entlang',
+  'freeform.axes': 'Achsen',
+  'freeform.centre': 'Drehen, skalieren um',
+  'freeform.centreMiddle': 'Mitte',
+  'freeform.centreStart': 'Ersten Punkt',
+  'freeform.centreEnd': 'Letzten Punkt',
+  'freeform.centreClicked': 'Angeklickten Punkt',
+  'freeform.even': 'Glätten',
+  'freeform.evenFull': 'Beides',
+  'freeform.evenFullTip':
+    'Die gewählten Kontrollpunkte, ohne Auswahl alle, zur Hälfte auf ein gleichmäßiges Netz bringen',
+  'freeform.evenHeight': 'Höhe',
+  'freeform.evenHeightTip':
+    'Nur entlang der Normalen zur Hälfte auf ein gleichmäßiges Netz: nimmt Wellen heraus und lässt die Linien, wo sie laufen',
+  'freeform.evenFlow': 'Verlauf',
+  'freeform.evenFlowTip':
+    'Nur entlang der Fläche zur Hälfte auf ein gleichmäßiges Netz: verteilt die Linien und lässt die Form fast unverändert',
+  'freeform.addRows': 'Reihen hinzufügen',
+  'freeform.addRowsTip': 'Ein feineres Netz derselben Form, für Änderungen in einem kleineren Bereich',
+  'freeform.nameMove': 'Benannte Bewegung',
+  'freeform.nameMoveTip': 'Eine Bewegung der gewählten Kontrollpunkte mit eigenen Werten auf dieser Seite',
+  'freeform.compare': 'Vergleichen',
+  'freeform.compareTip': 'Gedrückt halten, um die Flächen wie vor diesem Feature zu sehen, oder B in der Ansicht',
+  'freeform.removeShaping': 'Formung entfernen',
+  'freeform.removeShapingTip': 'Alles von Hand Geformte herausnehmen; das Netz und die Kanten bleiben',
+  'freeform.showNet': 'Netz zeigen',
+  'freeform.needles': 'Abweichung zeigen',
+  'freeform.deviation': 'Größter Abstand zu vorher',
+  'freeform.farthest': '{n0} mm',
+  'freeform.farthestScaled': '{n0} mm, gezeigt × {n1}',
+  'freeform.corners': 'Ecken',
+  'freeform.cornersHint':
+    'Optional: die vier Eckpunkte wählen, zwischen denen die Seiten des Netzes laufen, für eine Fläche ohne vier klare Ecken.',
+  'freeform.softness': 'Weichheit',
+  'freeform.lightest': 'Leichtestes Netz',
+  'freeform.lightestTip':
+    'Das Netz mit den wenigsten Kontrollpunkten suchen, das innerhalb der Toleranz an der Fläche bleibt',
+  'freeform.lightestFound': 'Gefunden: höchstens {n0} mm von der Fläche.',
+  'freeform.lightestMissing': 'Kein leichtes Netz liegt innerhalb dieser Toleranz.',
+  'freeform.ownNet': 'Eigenes Netz der Fläche',
+  'freeform.ownNetTip': 'Den Grad und die Abschnitte übernehmen, die die Fläche jetzt hat',
+  'freeform.netFixed': 'Richtung und Ecken bleiben, solange das Netz von Hand geformt ist.',
+  'freeform.turn': 'U und V tauschen',
+  'freeform.turnTip': 'U entlang der anderen Seiten laufen lassen',
+  'freeform.align': 'An andere Fläche bringen',
+  'freeform.alignHint': 'Optional: eine offene Kante einer Fläche wählen, dann die Kante, auf der sie liegen soll.',
+  'freeform.target': 'Zielkante',
+  'freeform.targetHint': 'Die Kante des anderen Flächenkörpers wählen.',
+  'freeform.bringTo': 'An eine Kante bringen',
+  'freeform.bringToTip': 'Diese offene Kante an die Kante eines anderen Flächenkörpers bringen',
+  'freeform.targetPart': 'Reicht über',
+  'freeform.targetWhole': 'Die ganze Kante',
+  'freeform.targetBeside': 'Den Teil daneben',
+  'freeform.tension': 'Spannung',
+  'freeform.fullness': 'Fülle',
+  'freeform.blend': 'Reihen, die folgen',
+  'freeform.edgeLabel': '{n0} · {edge}',
+  'freeform.joint': 'Anschluss',
+  'freeform.jointSymbol': '⋯',
+  'freeform.tag': '{n0} · {condition}',
+  'freeform.tagMissed': '{n0} · {condition} verfehlt',
+  'freeform.missG0': 'Lücke von bis zu {value} mm',
+  'freeform.missG1': 'Verfehlt G1 um bis zu {value}°',
+  'freeform.missG2': 'Verfehlt G2: Die Krümmung weicht um bis zu {value} % ab',
+  'freeform.missG3': 'Verfehlt G3: Die Änderung der Krümmung weicht um bis zu {value} % ab',
   'extendSurface.section': 'Fläche verlängern',
   'extendSurface.edges': 'Zu verlängernde Kanten',
   'extendSurface.edgesHint': 'Randkanten von Flächenkörpern wählen, an denen sie verlängert werden.',
@@ -1517,6 +1917,35 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'offsetSurface.facesHint':
     'Flächen von Flächenkörpern oder Volumenkörpern wählen. Ihr Offset ist ein neuer Flächenkörper, beim Abstand 0 eine Kopie von ihnen.',
   'offsetSurface.distance': 'Abstand',
+  'mutualTrim.section': 'Gegenseitig trimmen',
+  'mutualTrim.sheets': 'Flächen',
+  'mutualTrim.sheetsHint':
+    'Eine Fläche jedes Flächenkörpers wählen, der die anderen schneidet und von ihnen geschnitten wird.',
+  'mutualTrim.solid': 'Schneidender Volumenkörper',
+  'mutualTrim.solidHint': 'Eine Fläche eines Volumenkörpers wählen, der die Flächen auch schneidet. Optional.',
+  'mutualTrim.result': 'Stücke',
+  'mutualTrim.pieces': 'Stücke, die bleiben',
+  'mutualTrim.piecesHint': 'Die Stücke erscheinen, sobald die Flächen einander schneiden.',
+  'mutualTrim.piece': '{sheet}: Stück {number}',
+  'pieces.stays': 'Behalten',
+  'pieces.goes': 'Entfernen',
+  'pieces.meaning': 'Spätere Änderungen',
+  'mutualTrim.meaning.drop': 'Neue behalten',
+  'mutualTrim.meaning.keep': 'Neue entfernen',
+  'pieces.lost': 'Auswahlen, deren Stück es nicht mehr gibt',
+  'mutualTrim.join': 'Stücke verbinden',
+  'enclose.section': 'Eingeschlossene Bereiche',
+  'enclose.sheets': 'Flächen',
+  'enclose.sheetsHint': 'Eine Fläche jedes Flächenkörpers um die Bereiche wählen. Sie dürfen überstehen.',
+  'enclose.solids': 'Volumenkörper',
+  'enclose.solidsHint':
+    'Eine Fläche eines Volumenkörpers wählen, dessen Flächen einen Bereich mit schließen. Optional.',
+  'enclose.result': 'Bereiche',
+  'enclose.regions': 'Bereiche, die Volumenkörper werden',
+  'enclose.regionsHint': 'Die Bereiche erscheinen, sobald die Flächen einen einschließen.',
+  'enclose.region': 'Bereich {number}',
+  'enclose.meaning.drop': 'Neue behalten',
+  'enclose.meaning.keep': 'Neue entfernen',
   'trimSurface.section': 'Fläche trimmen',
   'trimSurface.targets': 'Zu trimmende Flächen',
   'trimSurface.targetsHint': 'Eine Fläche jedes Flächenkörpers wählen, der getrimmt wird.',
@@ -1656,13 +2085,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'parameter.moveOffset': 'Verschiebung',
   'parameter.moveWeight': 'Gewicht einer Verschiebung',
   'parameter.width': 'Breite',
-  'parameter.moveRadius': 'Abklingen eines Eintrags',
+  'parameter.moveRadius': 'Abklingen einer Bewegung',
+  'parameter.softness': 'Weichheit eines Netzes',
+  'parameter.tension': 'Spannung eines Anschlusses',
+  'parameter.fullness': 'Fülle eines Anschlusses',
   'pattern.skipSection': 'Zu überspringende Instanzen',
   'pattern.skip': 'Übersprungen',
   'pattern.skipHint': 'Klicke den Marker einer Instanz in der Ansicht an.',
   'pattern.instance': 'Instanz ({first}, {second})',
 
   'unit.mm': 'mm',
+  'unit.px': 'px',
   'unit.deg': '°',
   'parameterMark.length': '{value} mm',
 
@@ -1757,10 +2190,109 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'debug.drawFailure.noWorld': 'Keine World unter den Variablen dieses Frames',
   'debug.drawFailure.noDrawingFunction': 'Keine Funktion des Kernels zeichnet {type}',
   'debug.drawFailure.unreadableMemory': 'Der Speicher an {address} lässt sich nicht lesen',
-  'xray.fields': 'Daten des Kernels',
-  'xray.hint':
-    'Eine Fläche, eine Kante oder einen Punkt anklicken. Die 3D-Ansicht zeigt das Netz: die Dreiecke, ihre Seiten ' +
-    'und Punkte, bei einer Kante ihre Abtastung.',
+  'xray.hint': 'Wähle eine Fläche, eine Kante oder einen Punkt aus.',
+  'xray.showNet': 'Kontrollpunkte in der Ansicht zeigen',
+  'xray.showMesh': 'Netz in der Ansicht zeigen',
+  'xray.copyAll': 'Alles kopieren',
+  'xray.copySection': 'Kopieren: {section}',
+  'xray.surface': 'Fläche',
+  'xray.curve': 'Kurve',
+  'xray.position': 'Position',
+  'xray.controlPoints': 'Kontrollpunkte',
+  'xray.topology': 'Nachbarn',
+  'xray.accuracy': 'Toleranzen',
+  'xray.mesh': 'Netz',
+  'xray.nurbsSurface': 'NURBS-Fläche',
+  'xray.nurbsCurve': 'NURBS-Kurve',
+  'xray.noPoints': '{kind}: keine Kontrollpunkte. Der Kernel hält diese Geometrie durch die Zahlen oben.',
+  'xray.u': 'U',
+  'xray.v': 'V',
+  'xray.x': 'X',
+  'xray.y': 'Y',
+  'xray.z': 'Z',
+  'xray.weight': 'W',
+  'xray.alongU': 'Entlang U: {count}',
+  'xray.alongV': 'Entlang V: {count}',
+  'xray.pointCount': 'Punkte: {count}',
+  'xray.degree': 'Grad',
+  'xray.spans': 'Segmente',
+  'xray.points': 'Kontrollpunkte',
+  'xray.continuity': 'Stetigkeit innen',
+  'xray.broken': 'unterbrochen',
+  'xray.closure': 'Enden',
+  'xray.closure.open': 'offen',
+  'xray.closure.closed': 'geschlossen',
+  'xray.closure.periodic': 'periodisch',
+  'xray.range': 'Parameter',
+  'xray.knots': 'Knoten',
+  'xray.parameter': 'Parameter',
+  'xray.rational': 'Rational',
+  'xray.yes': 'ja',
+  'xray.no': 'nein',
+  'xray.unknown': 'nicht bekannt',
+  'xray.cover': 'Die Fläche bedeckt',
+  'xray.cover.whole': 'das ganze Patch',
+  'xray.cover.trimmed': 'einen getrimmten Teil des Patches',
+  'xray.cover.beyond': 'mehr als das Patch',
+  'xray.outside': 'Außenseite',
+  'xray.outside.along': 'in Richtung U × V',
+  'xray.outside.against': 'gegen U × V',
+  'xray.origin': 'Ursprung',
+  'xray.apex': 'Spitze',
+  'xray.halfAngle': 'Halber Winkel',
+  'xray.radiusAtOrigin': 'Radius am Ursprung',
+  'xray.major': 'Großer Radius',
+  'xray.minor': 'Kleiner Radius',
+  'xray.majorDirection': 'Hauptrichtung',
+  'xray.profile': 'Profil',
+  'xray.path': 'Pfad',
+  'xray.base': 'Ausgangsfläche',
+  'xray.distance': 'Abstand',
+  'xray.sections': 'Querschnitte',
+  'xray.guides': 'Leitkurven',
+  'xray.twist': 'Verdrehung',
+  'xray.twist.turns': 'Umdrehungen: {turns}, Umläufe: {runs}',
+  'xray.degreesPerMm': '°/mm',
+  'xray.section': 'Querschnitt',
+  'xray.section.arc': 'Kreisbogen',
+  'xray.section.conic': 'Kegelschnitt',
+  'xray.section.g2': 'krümmungsstetig (G2)',
+  'xray.section.g3': 'krümmungsstetig (G3)',
+  'xray.section.chamfer': 'Fase',
+  'xray.width': 'Breite',
+  'xray.rho': 'Rho',
+  'xray.shape': 'Anteil der Übergänge',
+  'xray.offsetLeft': 'Offset links',
+  'xray.offsetRight': 'Offset rechts',
+  'xray.distanceLeft': 'Abstand links',
+  'xray.distanceRight': 'Abstand rechts',
+  'xray.edgeRange': 'Kante von – bis',
+  'xray.body': 'Körper',
+  'xray.solid': 'Volumenkörper',
+  'xray.sheet': 'Flächenkörper',
+  'xray.loops': 'Konturen',
+  'xray.loop': 'Kontur {number} (Kanten: {edges})',
+  'xray.joint': 'Übergang der Flächen',
+  'xray.joint.open': 'offen',
+  'xray.joint.sharp': 'scharf',
+  'xray.joint.smooth': 'tangential',
+  'xray.faces': 'Flächen',
+  'xray.edges': 'Kanten',
+  'xray.vertices': 'Punkte',
+  'xray.ring': 'Ein Ring ohne Eckpunkte.',
+  'xray.tolerance': 'Toleranz',
+  'xray.largestTolerance': 'Größte der Kanten',
+  'xray.toleranceFrom': 'Herkunft',
+  'xray.tolerance.own': 'eigene',
+  'xray.tolerance.resolution': 'Auflösung des Kernels',
+  'xray.mesh.chord': 'Sehnenfehler',
+  'xray.mesh.triangles': 'Dreiecke',
+  'xray.mesh.points': 'Punkte',
+  'xray.mesh.boundary': 'Punkte auf dem Rand',
+  'xray.mesh.samples': 'Stützstellen',
+  'xray.mesh.complete': 'Erfüllt die Qualität',
+  'xray.mesh.held': 'In der Ansicht',
+  'xray.mesh.notHeld': 'nein, mit Standardqualität erzeugt',
   'debug.inspector': 'Inspector',
   'debug.inspectHint':
     'Eine Fläche, eine Kante oder einen Eckpunkt des Modells wählen, um zu sehen, was der Kernel darüber weiß.',
@@ -1893,9 +2425,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.status.superseded': 'Ersetzt',
   'log.status.cancelled': 'Abgebrochen',
   'log.status.lost': 'Verloren',
+  'log.status.withheld': 'Nicht gesendet',
   'log.status.unavailable': 'Kein Kernel',
 
   'notice.stopped': 'Abgebrochen.',
+  'notice.moveTakenBack': 'Die Bewegung wurde zurückgenommen. {cause}',
   'notice.cancelled': 'Abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
   'notice.crashed':
     'Der Kernel ist mit einem internen Fehler abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand ' +
@@ -1981,6 +2515,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Boundary': 'Rand',
   'token.SplitLine': 'Trennlinie',
   'token.Section': 'Schnittkurve',
+  'token.SubdFace': 'SubD-Fläche',
   'token.Subd': 'SubD',
   'token.CageVertex': 'Eckpunkt',
   'token.CageEdge': 'Kante',
@@ -2083,6 +2618,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.FixedPlane': 'Ebene',
   'token.TakenPlane': 'Übernommene Ebene',
   'token.Stroke': 'Strich',
+  'token.MutualTrim': 'Gegenseitig trimmen',
+  'token.Enclose': 'Einschließen',
   'token.TrimSurface': 'Fläche trimmen',
   'token.CutWithSurface': 'Mit Fläche schneiden',
   'role.Side': 'Seitenfläche',
@@ -2113,6 +2650,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Plane.CurvesNotFlat':
     'Die gewählten Kurven sind nicht ganz eben. Dies ist die nächstliegende Ebene; sie weichen um bis zu {n0} mm von ihr ab.',
   'warning.Mirror.ImageWithoutEffect': 'Das Spiegelbild wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
+  'warning.Loft.GuideEdgeTaken':
+    '{o0} der Leitkurve gibt es nicht mehr: Ihre Verrundung oder Fase nimmt jetzt die ganze Kante ein. Die Leitkurve läuft stattdessen an dieser entlang.',
   'warning.Freeform.ConditionUnused':
     'Die Bedingung an {o0} wird nicht verwendet: Keine gewählte Fläche hat diese Kante.',
   'warning.Freeform.EditsBound':
@@ -2120,6 +2659,26 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Freeform.NetBound':
     'Die gehaltenen Kanten binden jeden Kontrollpunkt des Netzes von {o0}: Keiner bleibt zum Verschieben. Mehr Abschnitte verwenden oder die Kanten mit einer niedrigeren Stetigkeit halten.',
   'warning.Freeform.EditsReplaced': 'Eintrag {n0} wurde an einem anderen Netz gemacht und wird angenähert angewendet.',
+  'warning.Freeform.TakenOff':
+    '{o0} ist aus ihrem Körper gelöst und jetzt ein eigener Flächenkörper: Ihr Netz erreicht {o1} nicht. Dort bleibt eine Lücke von bis zu {n0} mm, erlaubt sind innerhalb eines Körpers höchstens {n1} mm. Mit mehr Abschnitten oder einem höheren Grad kann sie im Körper bleiben.',
+  'warning.Freeform.TakenOffUncut':
+    '{o0} ist aus ihrem Körper gelöst und jetzt ein eigener Flächenkörper: Ihr Netz erreicht {o1} nicht. Dort bleibt eine Lücke von bis zu {n0} mm, erlaubt sind innerhalb eines Körpers höchstens {n1} mm. Die Seiten der Fläche gehen in beiden Richtungen von gerade in gekrümmt über, deshalb lässt sie sich auch nicht in Streifen teilen. Damit sie im Körper bleibt, die Fläche mit einer Trennlinie teilen, wo sich eine der Seiten ändert, und die Teile einzeln neu aufbauen.',
+  'warning.Freeform.ContinuityMissed.G0':
+    'Das Netz erreicht {o0} nicht: Eine Lücke von bis zu {n0} mm bleibt. Mehr Abschnitte oder ein höherer Grad können helfen.',
+  'warning.Freeform.ContinuityMissed.G1':
+    'Das Netz verfehlt G1 an {o0}: Es weicht um bis zu {n0}° von der Fläche daneben ab. Mehr Abschnitte oder ein höherer Grad können helfen.',
+  'warning.Freeform.ContinuityMissed.G2':
+    'Das Netz verfehlt G2 an {o0}: Die Krümmung weicht um bis zu {n0} % ab. Mehr Abschnitte oder ein höherer Grad können helfen, aber nicht, wo eine erhaltene Kante an ihrem Ende sich anders krümmt als die Fläche daneben.',
+  'warning.Freeform.ContinuityMissed.G3':
+    'Das Netz verfehlt G3 an {o0}: Die Änderung der Krümmung weicht um bis zu {n0} % ab. Mehr Abschnitte oder ein höherer Grad können helfen, aber nicht, wo eine erhaltene Kante an ihrem Ende sich anders krümmt als die Fläche daneben.',
+  'warning.Freeform.CornerOffTangent':
+    'Das Netz kann an {o0} nicht tangential sein: Am Ende dieser Kante weichen die Kanten, die das Netz halten, um {n0}° von der Fläche daneben ab. Mehr Abschnitte ändern daran nichts. Diese Kante auf G0 stellen, um sie nur in der Lage zu halten.',
+  'warning.Meow.GapClosedAlongRim':
+    'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung schließt sie dazwischen entlang des Randes.',
+  'warning.Meow.GapClosedByLine':
+    'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Eine gerade Linie schließt sie, und die Füllung folgt dieser Linie. Für eine glatte Füllung müssen sich die beiden Enden treffen.',
+  'warning.Meow.GapClosedByVertex':
+    'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung verbindet die beiden Enden in einem Punkt mit einer Toleranz so breit wie die Lücke.',
   'warning.Rib.PartlyOpen':
     'Neben den Kurven {objects} schließen die Körper nicht jeden Teil der Rippe ab: Die offenen Teile werden ausgelassen.',
   'warning.Sweep.SelfIntersecting':
@@ -2142,7 +2701,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ProfileIsPath':
     'Der Rand von {o0} ist auch der Pfad. Wähle das Profil, das du am Pfad entlangführen möchtest.',
   'error.Parameter.ProfileInSpace':
-    'Die Kurven der 3D-Skizze {objects} ergeben kein Profil für einen linearen oder rotierten Austrag. Wählen Sie Bereiche oder Kurven einer 2D-Skizze.',
+    'Die Kurven der 3D-Skizze {objects} ergeben kein Profil für einen linearen oder rotierten Austrag. Wählen Sie Bereiche oder die Kurven einer 2D-Skizze.',
   'error.Parameter.EndTrimsSurface':
     'Eine Fläche kann noch nicht an dieser Fläche oder diesem Körper enden: Sie müsste dort beschnitten werden. ' +
     'Eine Länge angeben oder an einem Eckpunkt oder einer Ebene parallel zur Skizze enden.',
@@ -2188,7 +2747,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} hat keine Achse. Eine gerade Kante oder eine Linie einer Skizze wählen, oder einen Kreis oder Bogen.',
   'error.Parameter.NoCurve': '{o0} ist keine Kurve. Eine Kante oder eine Kurve einer Skizze wählen.',
   'error.Parameter.ScaleNotPositive': 'Der Faktor der Skalierung muss über 0 liegen (er ist {n0}).',
-  'error.Parameter.ShareOutOfRange': 'Der Anteil der Länge muss zwischen 0 und 1 liegen (er ist {n0}).',
+  'error.Parameter.ShareOutOfRange': 'Der Anteil muss zwischen 0 und 1 liegen (er ist {n0}).',
   'error.Parameter.HelixSize':
     'Steigung ({n0} mm), Höhe ({n1} mm) und Umdrehungen ({n2}) der Helix müssen endlich und größer als 0 sein, Steigung und Höhe größer als die lineare Auflösung.',
   'error.Parameter.HelixTaper': 'Der Kegelwinkel der Helix muss zwischen −90° und 90° liegen.',
@@ -2209,6 +2768,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Änderungen verschieben die Kontrollpunkte einer Fläche, gewählt sind aber {n0} Flächen.',
   'error.Parameter.EntryWithoutPoints': 'Eintrag {n0} verschiebt keinen Kontrollpunkt.',
   'error.Parameter.EntryPointOutside': 'Eintrag {n0} nennt den Kontrollpunkt ({n1}, {n2}), den sein Netz nicht hat.',
+  'error.Parameter.SoftnessOutOfRange': 'Die Weichheit darf nicht negativ sein (sie ist {n0}).',
+  'error.Parameter.CornersNotFour': 'Ein Netz hat vier Ecken, gewählt sind {n0}.',
+  'error.Parameter.JointOutOfRange':
+    'Die Spannung der Kantenbedingung {n0} muss größer als 0 sein und ihre Fülle eine Zahl (es ist {n1}).',
+  'error.Parameter.InvalidLayer': 'Die Formung {n0} passt nicht zu ihrem Netz.',
+  'error.Parameter.InvalidStroke': 'Zug {n0} lässt sich nicht anwenden.',
   'error.Parameter.LengthUnmeasured': 'Die Länge von {o0} konnte nicht gemessen werden.',
   'error.Parameter.NoDirection':
     '{o0} gibt keine Richtung. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis einer Skizze, eine ebene oder runde Fläche oder eine Ebene wählen.',
@@ -2299,6 +2864,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.FlatteningFolds':
     '{objects} falten sich beim Abwickeln über sich selbst: Sie sind zu stark gekrümmt. Weniger oder flachere Flächen wählen.',
   'error.Parameter.FlatteningFails': 'Die Flächen ließen sich bei {o0} nicht abwickeln: ein Fehler des Kernels.',
+  'error.Parameter.LineCutsNothing':
+    'Die Linie durchquert {o0} dort nicht: Sie läuft an ihren Kanten entlang oder daneben. Sie in die Fläche schieben.',
   'error.Parameter.NothingSplit':
     'Keine Kurve von {o0} teilt eine Fläche. Die Flächen müssen in der Ebene der Skizze liegen oder die der Flächenskizze sein. Einen geschlossenen Zug zeichnen oder zwei Kanten verbinden. Auch ein kleiner Spalt verhindert die Teilung. Den Endpunkt mit „Punkt auf Kurve“ auf den Rand legen.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
@@ -2329,6 +2896,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NoOverlap': '{objects} haben kein gemeinsames Volumen.',
   'error.Parameter.TooFewBodies': 'Zu wenige Körper ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} ist zugleich Ziel und Werkzeug.',
+  'error.Parameter.NothingDivided':
+    'Die Flächen teilen einander nicht: Kein Schnitt läuft von Kante zu Kante durch eine von ihnen.',
+  'error.Parameter.NothingEnclosed':
+    'Die Flächen schließen nichts ein: Sie lassen eine Lücke oder enden, bevor sie sich treffen. Sie verlängern oder die fehlenden wählen.',
+  'error.Parameter.PiecesCrowded':
+    'Wo sich {objects} kreuzen, treffen mehr als zwei der Stücke zusammen, die bleiben. Stücke entfernen, bis an jedem Schnitt höchstens zwei übrig sind, oder sie nicht verbinden.',
   'error.Parameter.NothingMerged': 'Kein Körper berührt einen anderen; nichts wurde vereinigt.',
   'error.Parameter.EdgeInTwoSets': '{o0} gehört zu zwei Sätzen mit verschiedenen Maßen.',
   'error.Parameter.NothingToBlend':
@@ -2368,6 +2941,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Wo die Bohrung an {o0} beginnt, ist unklar: Ihre Achse streift {o1} oder läuft durch eine seiner Kanten. Den Punkt verschieben.',
   'error.Reference.WrongKind': 'Eine Referenz nennt ein Objekt der falschen Art.',
   'error.Reference.Lost': 'Eine Referenz ist verloren: Ihr Objekt gibt es nicht mehr. Es neu wählen.',
+  'error.Reference.NotFlat':
+    'Die Kontur des gewählten Bereichs ist nicht mehr eben: Ihre Kurven liegen bis zu {n0} mm neben einer Ebene. Machen Sie sie wieder eben oder wählen Sie einen anderen Bereich.',
   'error.Reference.NotInInput':
     'Das gewählte Objekt liegt nicht im Modell, auf dem dieses Feature aufbaut: Das Feature selbst oder ein späteres ' +
     'erzeugt es. Ein Objekt wählen, das es vor dem Feature schon gibt.',
@@ -2387,7 +2962,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Entlang der Richtung gesehen liegen {o0} und {o1} aufeinander. Eine andere Ebene wählen.',
   'error.Curve.ProjectionMisses': 'Die Projektion trifft keine Fläche: andere Flächen oder einen anderen Sinn wählen.',
   'error.Curve.ProjectionSeveral':
-    'Die Projektion zerfällt in {n0} Kurven (auf {objects}), sie muss eine sein. Weniger Flächen oder einen Sinn wählen; der markierte Punkt ist das erste lose Ende.',
+    'Die Projektion trifft die Flächen in {n0} getrennten Kurven (auf {objects}), sie muss eine sein. Liegen sie beiderseits der Quelle, einen Sinn wählen; liegen sie nebeneinander, weniger Flächen wählen. Der markierte Punkt ist das erste lose Ende.',
   'error.Curve.ProjectionBranches':
     'Am markierten Punkt treffen sich mehr als zwei Stücke der Projektion (auf {objects}). Weniger Flächen wählen.',
   'error.Curve.FaceOnProjection':
@@ -2516,6 +3091,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'keine ganze Zahl von Umdrehungen: Das Profil träfe am Anfang nicht auf sich selbst.',
   'error.Operation.Sweep.Reverses':
     'Der Pfad führt das Profil auf die andere Seite seiner Ebene zurück; der Körper würde sich selbst überlagern.',
+  'error.Operation.Sweep.AlongProfile':
+    'Das Profil behält seine Richtung, aber {o0} läuft in der Ebene des Profils entlang oder kehrt durch sie zurück; ' +
+    'dort überstreicht das Profil nichts. Den Pfad so ändern, dass er durchgehend von dieser Ebene wegführt, oder das ' +
+    'Profil mit dem Pfad drehen. Offene Kurven können einem solchen Pfad folgen, wenn er in einer Ebene liegt, die ' +
+    'sie in einer Richtung durchqueren.',
+  'error.Operation.Sweep.ClosedPath':
+    'Der Pfad ist geschlossen. Ein Körper, dessen Profil seine Richtung behält, kann keinem geschlossenen Pfad ' +
+    'folgen: Auf dem Rückweg liefe er durch das, was er auf dem Hinweg überstrichen hat. Den Pfad öffnen oder das ' +
+    'Profil mit dem Pfad drehen.',
   'error.Operation.Sweep.TouchesAxis':
     'Das Profil berührt die Achse zwischen {o0} und {o1}: Die Fläche träfe sich dort in einem einzigen Punkt. ' +
     'Halte das Profil von der Achse fern oder lass es dort enden.',
@@ -2606,6 +3190,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.CannotExtend':
     'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß kann helfen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
+  'error.Operation.Blend.SheetOpen':
+    'Bei {o0} ist der Flächenkörper entlang {o1} offen, und die Verrundung oder Fase würde in der Öffnung eine Stufe hinterlassen. Ihn zuerst mit der angrenzenden Fläche zusammenfügen oder die Kante verrunden, bevor die Öffnung entsteht.',
   'error.Operation.Blend.WallBeyondEnd':
     'Bei {o0} muss die Verrundung oder Fase an {o1} enden, lässt sich dort aber nicht anschließen.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
@@ -2670,11 +3256,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.SurfaceEnds':
     'Die Fläche von {o0} hat bei dieser Dicke keinen Offset: Sie erreicht ihren Krümmungsmittelpunkt, oder die Fläche endet.',
   'error.Operation.Thicken.Collapses': '{o0} behielte keine Länge: Die Dicke ist zu groß für die Flächen daneben.',
+  'error.Operation.Thicken.VertexEnds':
+    'Die drei Flächen an {o0} treffen sich nicht mehr in einem Punkt, sobald sie um {n0} mm verschoben sind. Wähle eine geringere Dicke.',
   'error.Operation.Thicken.VertexSplits':
     'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
   'error.Operation.Thicken.OverlapsAtRim':
     'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die versetzten Flächen neben ihr überlappen sich dort auf eine Weise, die sich noch nicht bauen lässt.',
   'error.Operation.Thicken.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
+  'error.Operation.Thicken.FacesPart':
+    'Die Wand lässt sich an {o0} nicht schließen: An der markierten Stelle knicken die Flächen daneben um {a0}° gegeneinander ab, und bei dieser Dicke treffen sich ihre Offsets nicht mehr. Verringere die Dicke, wechsle die Seite oder verrunde die Kante.',
   'error.Operation.Thicken.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
   'error.Operation.Thicken.LayersCross':
@@ -2698,6 +3288,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Flächen lassen sich nicht so drehen, dass alle in dieselbe Richtung zeigen: An {o0} widersprechen sie sich.',
   'error.Operation.Knit.NotClosed':
     'Die Flächen schließen sich nicht: {objects} bleiben offen, deshalb entsteht kein Volumenkörper. Mit dem Ergebnis „Flächenkörper“ werden sie so verbunden, wie sie sind.',
+  'error.Operation.Knit.Tangent':
+    'In einer Kante von {objects} treffen mehr als zwei Flächen zusammen, und zwei davon berühren sich dort: Was zwischen ihnen liegt, ist nicht zu entscheiden.',
+  'error.Operation.Knit.Pinched':
+    'Ein Bereich berührt sich selbst, wo {objects} zusammentreffen: Sein Volumenkörper hätte dort keine Dicke.',
+  'error.Operation.Knit.Unresolved': 'Die Schnitte lassen ein Stück von {o0} ohne Fläche übrig.',
   'error.Operation.Knit.ToleranceExceeded':
     'Die Flächen träfen sich erst mit einer Toleranz von {n0} mm, mehr als das Modell zulässt.',
   'error.Operation.Knit.BelowMinimumSize': '{objects} liegen enger zusammen, als das Modell auflöst.',
@@ -2709,6 +3304,20 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} und {o1} berühren sich entlang einer Kurve, der der Kernel nicht folgen kann.',
   'error.Operation.Knit.IntersectionFailed.Unsupported':
     'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
+  'error.Operation.ParameterCut.AtPole':
+    'Die Linie ist dort ein einzelner Punkt: Die Fläche von {o0} läuft in eine Spitze. Die Linie davon weg schieben.',
+  'error.Operation.ParameterCut.ToleranceExceeded':
+    'Der Schnitt bräuchte eine Toleranz von {n0} mm, mehr als das Modell zulässt.',
+  'error.Operation.ParameterCut.BelowMinimumSize':
+    'Der Schnitt endet zu nah an einer Ecke von {o0}. Ihn auf die Ecke oder von ihr weg schieben.',
+  'error.Operation.ParameterCut.IntersectionFailed.NotConverged':
+    'Wo die Linie den Rand von {o0} kreuzt, ließ sich nicht berechnen.',
+  'error.Operation.ParameterCut.IntersectionFailed.Coincident':
+    'Die Linie liegt über ein Stück auf dem Rand von {o0}, dessen Enden sich nicht finden ließen.',
+  'error.Operation.ParameterCut.IntersectionFailed.Tangential':
+    'Die Linie berührt den Rand von {o0} entlang eines Stücks, das sich nicht berechnen ließ.',
+  'error.Operation.ParameterCut.IntersectionFailed.Unsupported':
+    'Der Kernel kann die Linie noch nicht mit dem Rand von {o0} schneiden.',
   'error.Operation.PipeCut.Folds':
     '{o0} ist für diesen Radius zu stark gekrümmt: Der Radius muss kleiner als {n0} mm sein.',
   'error.Operation.PipeCut.UnsupportedEdge':
@@ -2729,6 +3338,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.PipeCut.IntersectionFailed.Unsupported':
     'Den Schnitt der Zone der Kugel mit dem Modell kann der Kernel hier noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
   'error.Operation.Planar.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an keine andere Kurve an.',
+  'error.Operation.Planar.NotClosed.Apart': 'Die Grenze bleibt offen: Ein Ende von {o0} liegt {n0} mm neben {o1}.',
+  'error.Operation.Planar.NotClosed.OnClosed':
+    '{o1} schließt sich selbst, aber ein Ende von {o0} liegt darauf. Statt des Ganzen das Stück wählen, an dem die Grenze entlangläuft.',
+  'error.Operation.Planar.NotClosed.OnPiece':
+    'Die Grenze bleibt offen: {o1} läuft über das Ende von {o0} hinaus. Nur das Stück bis dorthin wählen.',
   'error.Operation.Planar.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
   'error.Operation.Planar.Crosses':
     '{objects} kreuzen oder berühren sich oder liegen aufeinander. Die Kurven einer Grenze treffen sich nur an ihren Enden.',
@@ -2736,7 +3350,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Planar.NotPlanar': '{o0} liegt nicht in der Ebene der Grenze.',
   'error.Operation.Planar.NoPlane': 'Die Kurven liegen auf einer Geraden: Sie legen keine Ebene fest.',
   'error.Operation.Meow.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an kein anderes Stück an.',
+  'error.Operation.Meow.NotClosed.Apart':
+    'Die Grenze bleibt offen: Ein Ende von {o0} liegt {n0} mm neben {o1}. Die beiden müssen sich treffen. Ist der Absatz gewollt, wähle eine eigene Linie dazwischen aus.',
+  'error.Operation.Meow.NotClosed.OnClosed':
+    '{o1} schließt sich selbst, aber ein Ende von {o0} liegt darauf. Statt des Ganzen das Stück wählen, an dem die Grenze entlangläuft.',
+  'error.Operation.Meow.NotClosed.OnPiece':
+    'Die Grenze bleibt offen: {o1} läuft über das Ende von {o0} hinaus. Nur das Stück bis dorthin wählen.',
   'error.Operation.Meow.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
+  'error.Operation.Meow.OverGap':
+    'Die gewählte Grenze ist um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung schließt diese Lücke selbst und scheitert damit: {error} Die beiden Enden müssen sich treffen.',
   'error.Operation.Meow.TooManyChains':
     'Die Stücke bilden mehr als zwei geschlossene Schleifen. Eine Füllung schließt eine Schleife oder den Ring zwischen zweien.',
   'error.Operation.Meow.NoDomain':
@@ -2750,6 +3372,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Meow.Invalid': 'Die Füllung ist keine gültige Fläche.',
   'error.Operation.Meow.OffEdges':
     'Die Füllung kann ihrem Rand nicht genau genug folgen (sie läge weiter von ihren Kanten entfernt, als das Modell zulässt). Eine geringere Stetigkeit an den Kanten, wo der Rand scharf abknickt, kann helfen.',
+  'error.Operation.Meow.Net.NoSides': 'Ein gewähltes Netz braucht eine Grenze aus vier Seiten mit klaren Ecken.',
+  'error.Operation.Meow.Net.OffPiece':
+    'Das gewählte Netz bleibt bis zu {n0} mm von {objects} entfernt. Ein höherer Grad oder mehr Abschnitte können helfen.',
+  'error.Operation.Meow.Net.Folds':
+    'Das gewählte Netz faltet sich über sich selbst. Mehr Abschnitte oder eine geringere Stetigkeit können helfen.',
+  'error.Operation.Meow.Net.NotFitted': 'Das gewählte Netz ließ sich nicht an die Füllung anpassen.',
   'error.Operation.Freeform.NoChart.Pole':
     '{o0} lässt sich nicht als ein Netz neu aufbauen: Ihre Fläche hat einen Pol darauf.',
   'error.Operation.Freeform.NoChart.Wraps':
@@ -2764,18 +3392,32 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Freeform.DirectionAmbiguous':
     'Entlang welcher Seite von {o0} U läuft, ist nicht entschieden. Eine Kante als Richtung wählen.',
   'error.Operation.Freeform.FreeOnSharedEdge': '{o0} gehört auch zu einer anderen Fläche und kann nicht frei sein.',
+  'error.Operation.Freeform.EditsOnPieces':
+    'Kein einzelnes Netz folgt den Seiten von {o0}. Die Fläche ist in mehrere Netze geteilt, deren Kontrollpunkte sich noch nicht verschieben lassen. Die Änderungen löschen oder „Teilen, wo sich die Seiten ändern“ ausschalten.',
   'error.Operation.Freeform.NoCommonTangentPlane':
     'Die Flächen an {o0} haben keine gemeinsame Tangentialebene, die sich halten ließe. Für diese Kante G0 wählen.',
   'error.Operation.Freeform.NoTarget':
     'Die Fläche neben {o0} lässt sich entlang der Kante nicht vermessen, um ihre Stetigkeit zu halten.',
   'error.Operation.Freeform.EdgeOff':
-    'Das Netz erreicht {o0} nicht: Es bleibt bis zu {n0} mm von der Kante entfernt, erlaubt sind höchstens {n1} mm. Mehr Abschnitte oder ein höherer Grad können helfen. Eine offene Kante lässt sich auch auf „Frei“ stellen: Dann muss das Netz ihr nicht folgen.',
-  'error.Operation.Freeform.ContinuityMissed':
-    'Das Netz verfehlt G{n0} an {o0} (gemessen {n1}). Mehr Abschnitte oder ein höherer Grad können helfen.',
+    'Das Netz erreicht {o0} nicht: Es bleibt bis zu {n0} mm von der Kante entfernt, erlaubt sind höchstens {n1} mm. Die Fläche schließt dort an sich selbst an, darum kann sie sich an dieser Kante nicht aus ihrem Körper lösen. Mehr Abschnitte oder ein höherer Grad können helfen.',
+  'error.Operation.Freeform.ContinuityMissed.G1':
+    'Das Netz ist an {o0} nicht tangential: Es weicht um {n0}° von der Fläche daneben ab, erlaubt sind höchstens {n1}°. Mehr Abschnitte oder ein höherer Grad können helfen; oder diese Kante auf G0 stellen, dann wird nur ihre Lage gehalten.',
+  'error.Operation.Freeform.ContinuityMissed.G2':
+    'An {o0} springt die Krümmung: Sie weicht um {n0} % von der Fläche daneben ab, erlaubt sind höchstens {n1} %. Mehr Abschnitte oder ein höherer Grad können helfen; oder diese Kante auf G1 stellen.',
+  'error.Operation.Freeform.ContinuityMissed.G3':
+    'An {o0} springt die Änderung der Krümmung: Sie weicht um {n0} % von der Fläche daneben ab, erlaubt sind höchstens {n1} %. Mehr Abschnitte oder ein höherer Grad können helfen; oder diese Kante auf G2 stellen.',
   'error.Operation.Freeform.CornerOffTangent':
     'Das Netz kann an {o0} nicht tangential sein: Am Ende dieser Kante weichen die Kanten, die das Netz halten, um {n0}° von der Fläche daneben ab. Mehr Abschnitte ändern daran nichts. Diese Kante auf G0 stellen, dann wird nur ihre Lage gehalten.',
   'error.Operation.Freeform.BaseFolds':
     'Das neu aufgebaute Netz von {o0} faltet sich über sich selbst. Mehr Abschnitte oder eine andere Richtung können helfen.',
+  'error.Operation.Freeform.EdgeFolds.G2':
+    'G2 an {o0} faltet das Netz von {o1} über sich selbst: Es kann der Krümmung der Fläche neben der Kante nicht folgen. G1 für diese Kante hilft.',
+  'error.Operation.Freeform.EdgeFolds.G3':
+    'G3 an {o0} faltet das Netz von {o1} über sich selbst: Es kann der Krümmung der Fläche neben der Kante nicht folgen. G1 für diese Kante hilft.',
+  'error.Operation.Freeform.EndsDiffer.G2':
+    'Das Netz von {o1} kann G2 nicht an der ganzen {o0} haben: Die Kanten an ihren Enden bleiben erhalten und krümmen sich anders als die Fläche daneben. G1 für diese Kante hilft.',
+  'error.Operation.Freeform.EndsDiffer.G3':
+    'Das Netz von {o1} kann G3 nicht an der ganzen {o0} haben: Die Kanten an ihren Enden bleiben erhalten und krümmen sich anders als die Fläche daneben. G1 für diese Kante hilft.',
   'error.Operation.Freeform.Folds':
     'Eintrag {n0} faltet das Netz von {o0} über sich selbst. Ein kleinerer Versatz oder ein Abklingen können helfen.',
   'error.Operation.Freeform.Crosses': 'Die neu aufgebaute {o0} schneidet {o1}.',
@@ -2785,15 +3427,30 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Netz von {o0} kommt mit bis zu {n1} Abschnitten je Richtung nicht näher als {n0} mm an die Fläche heran. Eine gröbere Toleranz oder einen höheren Grad wählen.',
   'error.Operation.Freeform.NetNotOrdered':
     'Kein Netz von {o0} innerhalb dieser Toleranz hat mit bis zu {n1} Abschnitten je Richtung geordnete Kontrollpunkte. Geordnet kommt ein Netz auf {n0} mm an die Fläche heran: diese oder eine gröbere Toleranz wählen oder die Zahl der Abschnitte selbst angeben.',
+  'error.Operation.Freeform.SidesNotOrdered':
+    'Kein Netz von {o0}, das seinen Kanten folgt, hat mit bis zu {n0} Abschnitten je Richtung geordnete Kontrollpunkte. Eine offene Kante auf „Frei“ stellen, wo das Netz ihr nicht folgen muss, oder die Zahl der Abschnitte selbst angeben.',
   'error.Operation.Freeform.NetNeverOrdered':
     'Kein Netz von {o0} hat mit bis zu {n0} Abschnitten je Richtung geordnete Kontrollpunkte, gleich bei welcher Toleranz: Die Fläche selbst ist uneben. Die Zahl der Abschnitte selbst angeben oder zuerst die Fläche glätten.',
   'error.Operation.Freeform.NotConverged':
     'Das Netz von {o0} hat sich nicht so eingestellt, dass es seine Kanten hält.',
+  'error.Operation.Freeform.TargetRefused.Shared':
+    'An {o0} lässt sich nur eine offene Kante bringen; diese gehört zu zwei Flächen.',
+  'error.Operation.Freeform.TargetRefused.OnRebuilt':
+    '{o0} gehört zu einer Fläche, die hier neu aufgebaut wird, und kann nicht das Ziel sein.',
+  'error.Operation.Freeform.TargetRefused.NoFace':
+    '{o0} hat keine Fläche, zu der eine Stetigkeit gehalten werden kann. G0 wählen oder die Kante einer Fläche.',
+  'error.Operation.Freeform.TargetRefused.NothingBeside':
+    'Kein Teil von {o0} liegt neben der Kante. Sie über die ganze Kante reichen lassen.',
+  'error.Operation.Freeform.CornersNotOnFace':
+    'Die vier Ecken müssen verschiedene Eckpunkte des äußeren Randes von {o0} sein.',
+  'error.Operation.Freeform.LayerFolds': 'Die Formung faltet das Netz von {o0} über sich selbst.',
   'error.Operation.Offset.NothingLeft':
     'Vom Versatz bleibt nichts übrig: Der Abstand erreicht bei jeder Fläche den Krümmungsmittelpunkt. Er muss kleiner als {n0} mm sein, der Radius von {o0}, oder zur anderen Seite gehen.',
   'error.Operation.Offset.SurfaceEnds':
     'Die Fläche von {o0} lässt sich nicht so weit verschieben: Sie erreichte ihren Krümmungsmittelpunkt, oder die Fläche endet.',
   'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Die Flächen daneben werden zu weit verschoben.',
+  'error.Operation.Offset.VertexEnds':
+    'Die drei Flächen an {o0} treffen sich nicht mehr in einem Punkt, sobald sie um {n0} mm verschoben sind. Wähle einen kleineren Abstand.',
   'error.Operation.Offset.VertexSplits':
     'Die verschobenen Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
   'error.Operation.Offset.OverlapsAtRim':
@@ -2806,6 +3463,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.LoopsPass':
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Fläche wird zu weit verschoben.',
   'error.Operation.Offset.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
+  'error.Operation.Offset.UnevenWall':
+    'Bei {o0} hätten die Wände nicht überall ihre Dicke. Die Flächen, die dort nötig wären, lassen sich noch nicht bauen.',
   'error.Operation.Offset.BlendInTheWay':
     '{o0} lässt sich noch nicht herausnehmen und auf den geänderten Flächen neu aufbauen, deshalb werden sie nicht geändert.',
   'error.Operation.Offset.Blend':
@@ -2873,12 +3532,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
   'error.Sketch.NoSharedEnd':
-    '{o0} und {o1} haben kein gemeinsames Ende. In einer 3D-Skizze wird ein Bogen nur zu einer Kurve tangential, die an einem seiner Enden beginnt oder endet.',
+    '{o0} und {o1} haben kein gemeinsames Ende. In einer 3D-Skizze wird ein Bogen nur zu einer Kurve tangential oder rechtwinklig, die an einem seiner Enden beginnt oder endet.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',
   'error.Sketch.IntersectionFailed':
     'Der Schnitt von {o0} und {o1} ist gescheitert. Wo sie dicht nebeneinander her laufen, eines auf das andere legen oder sie auseinanderschieben.',
   'error.Sketch.Crowded': 'End- und Schnittpunkte von {objects} liegen zu dicht beieinander.',
   'error.Sketch.BelowMinimumSize': 'Ein Stück des Rands von {objects} ist kürzer als die Mindestgröße.',
+  'error.Sketch.NotInOnePlane':
+    'Das Profil muss in einer Ebene liegen, der des zuerst gewählten Bereichs. {objects} liegt außerhalb.',
   'error.Sketch.PlanarOnly':
     'Das gibt es nur in einer ebenen Skizze, nicht in einer 3D-Skizze oder einer Flächenskizze.',
   'error.Sketch.Origin': 'Der Ursprung der Skizze kann weder gelöscht noch verschoben werden.',
@@ -3002,6 +3663,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Modell an einer Ebene aufschneiden, um hineinzusehen. Der Schnitt bleibt, bis er ausgeschaltet wird.',
   'command.zebra': 'Zebrastreifen',
   'tip.zebra': 'Streifen auf den Flächen spiegeln: Knicke brechen sie, Sprünge der Krümmung knicken sie.',
+  'command.contours': 'Höhenlinien',
+  'tip.contours':
+    'Linien gleicher Höhe entlang einer Richtung auf die Flächen legen: Wellen und flache Stellen fallen auf.',
+  'command.sides': 'Seiten',
+  'tip.sides': 'Vorder- und Rückseite jeder Fläche in zwei Farben zeigen.',
   'command.draftAnalysis': 'Formschräge',
   'tip.draftAnalysis': 'Die Flächen nach ihrer Formschräge gegen eine Entformungsrichtung einfärben.',
   'command.curvature': 'Krümmung',
@@ -3042,12 +3708,33 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'section.offsetSlider': 'Abstand des Schnitts',
   'section.reverse': 'Die andere Seite behalten',
   'zebra.mode': 'Streifen',
-  'zebra.reflection': 'Spiegelung',
+  'zebra.world': 'Welt',
+  'zebra.view': 'Ansicht',
   'zebra.isophote': 'Isophoten',
   'zebra.stripes': 'Anzahl der Streifen',
   'zebra.width': 'Dunkler Anteil (%)',
   'zebra.turned': 'Streifen drehen',
   'zebra.light': 'Licht',
+  'contours.along': 'Höhe entlang',
+  'contours.alongDirection': 'Richtung',
+  'contours.alongView': 'Ansicht',
+  'contours.direction': 'Richtung',
+  'contours.distance': 'Abstand',
+  'contours.auto': 'Abstand nach der Größe',
+  'contours.offset': 'Versatz',
+  'contours.lines': 'Linien',
+  'contours.strong': 'Stärkere Linien',
+  'contours.every': 'Jede wievielte',
+  'contours.width': 'Breite',
+  'contours.autoColor': 'Farbe nach der Fläche',
+  'contours.color': 'Farbe',
+  'contours.under': 'Unter den Linien',
+  'contours.banded': 'Bänder nach Höhe',
+  'contours.legend': 'Farben der Höhen',
+  'contours.far': 'Fern',
+  'contours.near': 'Nah',
+  'sides.front': 'Vorderseite: Die Normale zeigt zu dir',
+  'sides.back': 'Rückseite',
   'draftAnalysis.pull': 'Entformungsrichtung',
   'draftAnalysis.angle': 'Formschräge',
   'draftAnalysis.positive': 'Positive Schräge',
@@ -3107,6 +3794,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'continuity.fail': 'Nicht erfüllt',
   'continuity.corner': 'Ecke',
   'continuity.open': 'Offen',
+  'continuity.beside': 'Zwei offene Kanten verschiedener Flächenkörper, gegeneinander geprüft',
   'measure.hint': 'Eine oder zwei Flächen, Kanten oder Eckpunkte auswählen.',
   'measure.pending': 'Wird gemessen…',
   'measure.pair': 'Zwischen beiden',
@@ -3135,6 +3823,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'measure.surface.cone': 'Kegel',
   'measure.surface.sphere': 'Kugel',
   'measure.surface.torus': 'Torus',
+  'measure.surface.subd': 'Unterteilungsfläche',
+  'xray.charts': 'Parameterkarten',
+  'xray.polygons': 'Käfigpolygone',
   'measure.surface.nurbs': 'Freiformfläche',
   'measure.surface.extrusion': 'Extrusionsfläche',
   'measure.surface.blend': 'Verrundung',
@@ -3256,6 +3947,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'appearance.light': 'Licht',
   'log.request.openSubd': 'Käfig öffnen',
   'log.request.editSubd': 'Käfig bearbeiten',
+  'log.request.replaceSubdEdit': 'Letzte Käfig-Änderung anpassen',
   'log.request.previewSubd': 'Käfig-Änderung vorschauen',
   'log.request.endSubdPreview': 'Käfig-Vorschau beenden',
   'log.request.selectSubd': 'Im Käfig auswählen',
@@ -3604,6 +4296,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Request.NothingLeft':
     'Die Operation bewegt, was die vorherige ausgewählt ließ, und diese ließ nichts ausgewählt.',
   'log.request.subdFrame': 'Rahmen der Auswahl',
+  'log.request.subdInfluence': 'Einfluss der Auswahl',
   'tab.subd': 'SubD',
   'common.yes': 'Ja',
   'common.no': 'Nein',
@@ -3802,7 +4495,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.clearTaken': 'Leeren',
   'subd.fileRead': 'Datei gelesen',
   'subd.hint.chooseFile': 'Eine OBJ-Datei wählen.',
-  'subd.hint.chooseTool': 'Ein Werkzeug im Reiter SubD wählen oder einen Griff des Manipulators an der Auswahl ziehen.',
+  'subd.handle': 'Griff',
+  'subd.handle.softness': 'Weichheit',
+  'subd.handle.byValues': 'Nach Werten…',
+  'subd.handle.byValuesTip':
+    'Verschiebt, dreht und skaliert die Auswahl nach eingegebenen Werten, mit diesem Raum und dieser Weichheit.',
+  'subd.handle.hint':
+    'Einen Pfeil ziehen, oder den Eckpunkt, die Kante oder die Fläche selbst entlang der Flächennormalen. Umschalt: zehnmal feiner. Eine nach dem Zug getippte Zahl macht ihn genau so groß. B gedrückt halten zeigt die Form vor der letzten Änderung.',
+  'subd.hint.chooseTool':
+    'Einen Eckpunkt, eine Kante oder eine Fläche anklicken und ziehen, oder ein Werkzeug im Reiter SubD wählen. B gedrückt halten zeigt die Form vor der letzten Änderung.',
   'subd.hint.takeFaces': 'Die Flächen dieser Seite wählen, dann die Auswahl übernehmen.',
   'subd.hint.takeChain': 'Die Eckpunkte dieser Kette der Reihe nach wählen, dann die Auswahl übernehmen.',
   'subd.count.vertex.one': '{count} Eckpunkt',

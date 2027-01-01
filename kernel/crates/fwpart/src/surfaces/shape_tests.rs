@@ -5,6 +5,7 @@
 
 use pm_analysis::prelude::*;
 use pm_naming::Token;
+use pm_numerics::{LINEAR_RESOLUTION, Vec2};
 use pm_topology::BodyKind;
 use serde_json::{Value, json};
 
@@ -188,18 +189,26 @@ fn polyline(id: &str, plane: Value, corners: &[(f64, f64)]) -> Value {
     })
 }
 
-/// The rectangle of 20 by 10 in the plane front whose corner (20, 0) a line of 0.34 µm bridges, `F1`: its lines e1 to
-/// e5, e2 the bridge.
-fn bridged_rectangle() -> Value {
+/// The sides of the rectangle whose corner a gap leaves open ([`bridged_rectangle`]).
+const RECTANGLE: Vec2 = Vec2::new(20.0, 10.0);
+
+/// The step from the end of its first side to the start of the second, 0.34 µm long: more than two exact ends may lie
+/// apart, far less than what a Vertex may span.
+const GAP: Vec2 = Vec2::new(0.00034, 0.000_042_3);
+
+/// The rectangle [`RECTANGLE`] in the plane front with its first corner at `corner`, whose second corner a line over
+/// [`GAP`] bridges, `F1`: its lines e1 to e5, e2 the bridge.
+fn bridged_rectangle(corner: Vec2) -> Value {
+    let (x, y) = (corner.x, corner.y);
     polyline(
         "F1",
         json!({"kind": "std", "id": "front"}),
         &[
-            (0.0, 0.0),
-            (20.0, 0.0),
-            (20.00034, 0.0000423),
-            (20.0, 10.0),
-            (0.0, 10.0),
+            (x, y),
+            (x + RECTANGLE.x, y),
+            (x + RECTANGLE.x + GAP.x, y + GAP.y),
+            (x + RECTANGLE.x, y + RECTANGLE.y),
+            (x, y + RECTANGLE.y),
         ],
     )
 }
@@ -215,20 +224,40 @@ fn fill_without_bridge() -> Value {
 
 #[test]
 fn an_old_fill_whose_curves_leave_a_corner_bridged_is_closed_there() {
-    // The fill closes the gap of 0.34 µm by a line of its own, where the old fill joined the two ends; thickened by 1,
-    // both kernels give 200.0017 mm³.
-    let features = vec![
-        bridged_rectangle(),
-        fill_without_bridge(),
-        json!({
-            "id": "F3", "type": "thicken", "surface": "F2", "thickness": 1, "side": "front", "op": "add",
-            "located": {"sheets": {"F2": [{"name": "F2.F", "at": [7.73374741600202, 3.183098861837907, 0], "normal": [0, 0, 1]}]}}
-        }),
-    ];
-    let translation = translate(features).expect("translated");
-    assert!(translation.result.is_ok(), "{:?}", translation.result);
-    let got = volume(&translation);
-    assert!(within(got, 200.001_699_93, 1e-6), "{got}");
+    // Thickened by 1, the rectangle with the gap closed by a line has the volume of its area. The fill joins the two ends
+    // in one Vertex instead, as the old fill did, and no Edge runs between them. An area measured as the integral of
+    // r × dr / 2 along the Edges lacks the part over the gap: the triangle of the gap and the point r is taken from, at
+    // most half of the gap times the largest lever within the rectangle, its diagonal.
+    let exact = RECTANGLE.x * RECTANGLE.y + GAP.x * RECTANGLE.y / 2.0;
+    let sliver = GAP.length() * RECTANGLE.length() / 2.0;
+    // Moved by a metre, the solid is the same: the lever is one within the rectangle, not the way to the origin.
+    for corner in [Vec2::ZERO, Vec2::new(1000.0, 0.0), Vec2::new(0.0, 1000.0)] {
+        let inside = corner + Vec2::new(7.73374741600202, 3.183098861837907);
+        let features = vec![
+            bridged_rectangle(corner),
+            fill_without_bridge(),
+            json!({
+                "id": "F3", "type": "thicken", "surface": "F2", "thickness": 1, "side": "front", "op": "add",
+                "located": {"sheets": {"F2": [{"name": "F2.F", "at": [inside.x, inside.y, 0], "normal": [0, 0, 1]}]}}
+            }),
+        ];
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result);
+        let filled = translation.part.state_after(1).expect("computed");
+        let [sheet] = filled.bodies()[..] else {
+            panic!("the fill alone, got {:?}", filled.bodies());
+        };
+        let world = filled.world();
+        let body = world.body(sheet);
+        assert_eq!((body.edges().count(), body.vertices().count()), (4, 4));
+        let spans = body
+            .vertices()
+            .any(|vertex| vertex.tolerance() >= GAP.length() - LINEAR_RESOLUTION);
+        assert!(spans, "a Vertex covers the gap");
+        assert_eq!(world.deep_check(Some(sheet)), vec![]);
+        let got = volume(&translation);
+        assert!((got - exact).abs() <= sliver, "{got} against {exact} at {corner:?}");
+    }
 }
 
 /// The open box of the knits with a tolerance: the walls `F2` over the rectangle of 20 by 10 in the plane front, 5

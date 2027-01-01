@@ -1,4 +1,4 @@
-description = "Remove the opening of a rounded extrusion and thicken behind the sheet by 11 mm. The inner walls meet along sharp Edges beyond the centres of the 10 mm rounds. At the rim of the sheet one of these ends beside a side that leans out of the plane across it. The boundary of the wall is a section with that side there, which is not built yet, so the Thicken is refused with the Vertex."
+description = "Remove the opening of a rounded extrusion and thicken behind the sheet by 11 mm. The inner walls meet along sharp Edges beyond the centres of the 10 mm rounds. At the rim of the sheet one of these ends between two sides that both lean back over it, so that a wedge of the wall over the Face that ends stands free beside the other wall. Its Edge on the side over the other Face leaves that side, so the Thicken is refused with the Vertex."
 # The wall has 199,627.42 mm³ by the definition. The one built before lacked 0.65, 0.32 and 0.23 mm³ at three corners.
 
 [fails]

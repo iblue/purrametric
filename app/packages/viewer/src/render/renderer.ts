@@ -81,7 +81,7 @@ import {
 } from './palette';
 import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BACKGROUND_FRAGMENT, FLAT_FRAGMENT, FLAT_VERTEX } from './shaders/flat';
-import { hasCornerValues } from './shaders/analysis';
+import { needsValues } from './shaders/analysis';
 import { LINE_FRAGMENT, LINE_VERTEX, STYLED_LINE_VERTEX } from './shaders/line';
 import { GHOST_FRAGMENT, GHOST_VERTEX, TRANSLUCENT_FRAGMENT, TRANSLUCENT_VERTEX } from './shaders/surface';
 import { UNIT_SLOT_STATES, UNIT_THREADS, unbindTextures } from './texture-units';
@@ -607,7 +607,8 @@ export class Renderer {
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
       let nearGlass: WebGLTexture | null = null;
       if (analysis !== null && analysisProgram !== null) {
-        const faces = { buffers: active.buffers, values: active.buffers.values };
+        const { values, lattices } = active.buffers;
+        const faces = { buffers: active.buffers, looks: this.faces.looks, values, lattices };
         const overlap = this.faces.findOverlap(shading, active.buffers);
         this.analysis.draw(analysisProgram, analysis, shading, faces, 1, overlap);
       } else {
@@ -640,21 +641,14 @@ export class Renderer {
     if (frame.ghost !== null) {
       if (analysis !== null && analysisProgram !== null) {
         const ghost = frame.ghost;
+        const faces = { buffers: ghost, looks: this.faces.looks, values: ghost.values, lattices: ghost.lattices };
         this.drawAnalysisGhost(
           ghost,
           () => {
-            this.analysis.draw(analysisProgram, analysis, shading, { buffers: ghost, values: ghost.values }, 1, null);
+            this.analysis.draw(analysisProgram, analysis, shading, faces, 1, null);
           },
           () => {
-            const faint = GHOST_ANALYSIS_BEHIND_OPACITY;
-            this.analysis.draw(
-              analysisProgram,
-              analysis,
-              shading,
-              { buffers: ghost, values: ghost.values },
-              faint,
-              null,
-            );
+            this.analysis.draw(analysisProgram, analysis, shading, faces, GHOST_ANALYSIS_BEHIND_OPACITY, null);
           },
           lines,
         );
@@ -889,9 +883,9 @@ export class Renderer {
   }
 
   /**
-   * The faces of the cage or the pieces of its surface (see `CageBuffers.shaded`), shaded as the faces of the model are,
-   * or in the zebra or draft analysis if one is shown (a curvature map and a strain tint need values per corner that
-   * these faces do not have: they keep their look), with the caps of a section.
+   * The faces of the cage or the pieces of its surface (see `CageBuffers.shaded`), shaded as the faces of the model
+   * are, or in the analysis if one is shown (a curvature map and a strain tint need values that these faces do not have:
+   * they keep their look), with the caps of a section.
    *
    * # Cost
    * As for the faces of the model: three draws (shadow, occlusion, shading), with a section more; the shadow and the
@@ -905,9 +899,10 @@ export class Renderer {
     lighting: Lighting,
   ): DrawnModel {
     let nearGlass: WebGLTexture | null = null;
-    if (analysis !== null && analysisProgram !== null && !hasCornerValues(analysis.kind)) {
+    if (analysis !== null && analysisProgram !== null && !needsValues(analysis.kind)) {
       const overlap = this.faces.findOverlap(shading, set.faces);
-      this.analysis.draw(analysisProgram, analysis, shading, { buffers: set.faces, values: null }, 1, overlap);
+      const faces = { buffers: set.faces, looks: this.faces.looks, values: null, lattices: null };
+      this.analysis.draw(analysisProgram, analysis, shading, faces, 1, overlap);
     } else {
       nearGlass = this.faces.draw(shading, set.faces, set.bounds, lighting);
     }
@@ -954,16 +949,25 @@ export class Renderer {
   }
 
   /**
-   * The marks of the analyses, style by style, hidden where faces lie in front of them; those that show behind the
-   * faces are drawn there first, fainter and thinner. Then the areas, colour by colour, translucent (see
+   * Opaque analysis surfaces write depth so each sample sees only the nearest sheet of the surface.
+   * Then the lines, style by style, hidden where faces lie in front of them. Those that show behind the
+   * faces are drawn there first, fainter and thinner. Then the translucent areas, colour by colour (see
    * `drawTranslucent`): with the alpha of their colour where no face lies in front, and where one does with that alpha
    * times `MARK_BEHIND_OPACITY` if they show behind the faces, else not at all.
    *
    * # Cost
-   * One draw per style, two for one that shows behind the faces; two draws per colour of areas; a few allocations per
-   * style.
+   * One draw per line style and opaque surface colour, two for translucent or occluded marks.
+   * A few allocations per style.
    */
   private drawMarks(marks: MarkBuffers, view: Mat4, lines: LineFrame): void {
+    for (const area of marks.areas) {
+      const [r, g, b, a] = area.color;
+      if (a === 1 && area.behind !== 'faint') {
+        this.gl.depthMask(true);
+        this.drawTranslucent(area.triangles, [r, g, b], a, 0, view, lines);
+        this.gl.depthMask(false);
+      }
+    }
     for (const layer of marks.layers) {
       if (layer.style.behind === 'faint') {
         this.drawLines(layer.segments, marks.states, markStyle(layer.style, true), lines, 'over');
@@ -972,6 +976,7 @@ export class Renderer {
     }
     for (const area of marks.areas) {
       const [r, g, b, a] = area.color;
+      if (a === 1 && area.behind !== 'faint') continue;
       const behind = area.behind === 'faint' ? a * MARK_BEHIND_OPACITY : 0;
       this.drawTranslucent(area.triangles, [r, g, b], a, behind, view, lines);
     }
@@ -1030,6 +1035,7 @@ export class Renderer {
       [true, front],
       [false, behind],
     ] as const) {
+      if (opacity === 0) continue;
       if (depthTest) {
         gl.enable(gl.DEPTH_TEST);
       } else {
@@ -1049,6 +1055,7 @@ export class Renderer {
     this.inFlight.length = 0;
     this.swatches.dispose();
     this.faces.dispose();
+    this.analysis.dispose();
     this.target.dispose();
     this.programs.dispose();
   }

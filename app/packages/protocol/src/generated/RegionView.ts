@@ -27,6 +27,13 @@ triangles: U32Buffer,
  */
 inSketchProfile: boolean, 
 /**
+ * In a model view, whether a feature that goes along the normal of the region is made reversed (`flip`) when it is
+ * made of this region, so that it goes the way a user expects: only for a region of a 3D sketch, whose normal its
+ * contour gives and no one chose, and which then goes up, or for an upright region to the side a sketch on the
+ * nearest base plane faces. It counts once, when the feature is made. False in a sketch view.
+ */
+startsReversed: boolean, 
+/**
  * For a region of an open Surface Sketch, where its corners lie on the Faces laid into the flat
  * ([`LaidFacesView`]), so that it is drawn on their triangles wherever the view shows them: on the Faces, in the
  * flat and on the way between; `positions` are then its points in the flat, on the main turn. None otherwise.

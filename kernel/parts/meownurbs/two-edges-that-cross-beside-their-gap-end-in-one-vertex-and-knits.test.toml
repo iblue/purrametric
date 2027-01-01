@@ -1,0 +1,14 @@
+description = "The part of a user in which a Face is deleted and filled again in its plane. Two of the four Edges cross 0.002 mm before their common corner and end 0.00023 mm apart. The fill, which joins them in one Vertex, is knitted to the Body along its three Edges."
+
+[[warns]]
+feature = "MeowNurbs 5"
+warning = "Meow.GapClosedByVertex"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 26
+edges = 65
+vertices = 40
+genus = 0
+area = 54141.95594581471

@@ -7,6 +7,7 @@ use pm_numerics::{Box2, LowerBound, Range, UpperBound, Vec3, compare_exact, cros
 use crate::analytic_box::dot3;
 use crate::approximation::{HigherDerivativeBounds, remainder, second_derivative_bounds};
 use crate::derivatives::SurfaceDerivatives;
+use crate::domain::ParameterAxis;
 
 /// The contributions of u and v to the change of a quantity over a piece, in one unit: that of the tangent map, scaled
 /// by the area at the centre ([`Metric::over`]), or that of the length of the normal
@@ -25,32 +26,39 @@ impl Variation {
         self.0[0] + self.0[1]
     }
 
-    /// The halves of `piece` along the direction that contributes more, among the directions in which it is no sliver
-    /// ([`is_sliver`]); none where it is one in both. Where both contributions are ∞ nothing tells the directions apart,
-    /// and the longer side in the parameters is halved, so that halving again takes the other in turn.
+    /// The halves of `piece` along the direction that contributes more ([`Variation::axis`]); none where it is too
+    /// small to be halved.
     pub(super) fn halves(self, piece: Box2) -> Option<[Box2; 2]> {
+        self.axis(piece).map(|axis| axis.halves(piece))
+    }
+
+    /// The direction that contributes more, among those in which `piece` is no sliver ([`is_sliver`]); none where it is
+    /// one in both. Where both contributions are ∞ nothing tells the directions apart, and it is that of the longer
+    /// side in the parameters, so that halving again takes the other in turn.
+    pub(super) fn axis(self, piece: Box2) -> Option<ParameterAxis> {
         let [u, v] = self.0;
-        let axis = match (is_sliver(piece.min.x, piece.max.x), is_sliver(piece.min.y, piece.max.y)) {
-            (true, true) => return None,
-            (true, false) => 1,
-            (false, true) => 0,
+        match (is_sliver(piece.min.x, piece.max.x), is_sliver(piece.min.y, piece.max.y)) {
+            (true, true) => None,
+            (true, false) => Some(ParameterAxis::V),
+            (false, true) => Some(ParameterAxis::U),
             (false, false) => {
                 let [along_u, along_v] = if u.is_finite() || v.is_finite() {
                     [u.value(), v.value()]
                 } else {
                     [piece.max.x - piece.min.x, piece.max.y - piece.min.y]
                 };
-                usize::from(
-                    compare_exact(
-                        along_v,
-                        along_u,
-                        "the larger contribution chooses the split axis, with u on a tie; either split is valid",
-                    ) == Ordering::Greater,
-                )
+                let more_along_v = compare_exact(
+                    along_v,
+                    along_u,
+                    "the larger contribution chooses the split axis, with u on a tie; either split is valid",
+                ) == Ordering::Greater;
+                Some(if more_along_v {
+                    ParameterAxis::V
+                } else {
+                    ParameterAxis::U
+                })
             }
-        };
-        let (a, b) = piece.split(axis, piece.center().component(axis));
-        Some([a, b])
+        }
     }
 }
 

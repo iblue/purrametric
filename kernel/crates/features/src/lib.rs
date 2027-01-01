@@ -35,6 +35,7 @@ mod chamfer;
 mod copies;
 mod curves;
 mod cut_with_surface;
+mod cutting;
 mod delete_body;
 mod delete_face;
 mod derive;
@@ -42,9 +43,11 @@ mod draft;
 mod drivers;
 mod edge_piece;
 mod edit_curve;
+mod enclose;
 mod error;
 mod extend_surface;
 mod extrude;
+mod facing;
 mod feature;
 mod fillet;
 mod freeform;
@@ -62,11 +65,14 @@ mod loft_feature;
 mod meownurbs;
 mod mirror;
 mod move_face;
+mod mutual_trim;
 mod namer;
 mod offset_surface;
+pub mod optimization;
 mod parameter;
 mod part;
 mod pattern;
+mod piece_picks;
 mod pipe_cut;
 mod planar_surface;
 mod plane_choice;
@@ -81,6 +87,7 @@ mod rib;
 mod seed;
 mod seed_at_once;
 mod sketch_feature;
+mod sketch_piece;
 mod split_line;
 mod state;
 mod subd;
@@ -110,6 +117,7 @@ pub use draft::DraftFeature;
 pub use drivers::{DriverRefusal, VariableRefusal};
 pub use edge_piece::EdgePiece;
 pub use edit_curve::{ControlMove, EditCurveFeature, EditCurveReport, MoveFrame, MoveTarget};
+pub use enclose::EncloseFeature;
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,
@@ -123,7 +131,9 @@ pub use fillet::{
     Transition,
 };
 pub use freeform::{
-    FREEFORM_DEFAULT_DEGREE, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFeatureReport, FreeformFrame,
+    FREEFORM_CORNERS, FREEFORM_DEFAULT_DEGREE, FreeformCondition, FreeformEntry, FreeformFeature,
+    FreeformFeatureReport, FreeformFrame, FreeformLayer, FreeformMotion, FreeformParameters, FreeformStroke,
+    FreeformTarget, FreeformTransform,
 };
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
@@ -138,6 +148,7 @@ pub use loft_feature::{
 pub use meownurbs::{MeowBoundary, MeowNurbsFeature};
 pub use mirror::MirrorFeature;
 pub use move_face::{FaceMotion, MotionSpace, MoveFaceFeature};
+pub use mutual_trim::MutualTrimFeature;
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, ParameterLocation};
@@ -146,12 +157,14 @@ pub use pattern::{
     AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, MAX_INSTANCES,
     ModifiedInstance, PatternFeature, PatternLayout, Reach, SEED, UpTo, UpToGiven, Variation, Vary,
 };
+pub use piece_picks::{PiecePick, TrimPiece};
 pub use pipe_cut::PipeCutFeature;
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PlanePlace, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
 pub use plane_picks::PlanePick;
 pub use pm_geometric_algorithms::Fairing;
+pub use pm_operations::SweepOrientation;
 pub use pm_oriented_geometry::SmoothNeighbours;
 pub use point_feature::{PointDefinition, PointFeature};
 pub use project_curve::{CurveReport, FaceScope, ProjectCurveFeature, ProjectionSense};
@@ -161,9 +174,9 @@ pub use revolve::{RevolveExtent, RevolveFeature};
 pub use rib::RibFeature;
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
-pub use split_line::SplitLineFeature;
+pub use split_line::{SplitAlong, SplitLineFeature, SurfaceLine};
 pub use state::{PlacedCurve, PlacedSketch, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
-pub use subd::{SubdFailure, SubdFeature, SubdMatch};
+pub use subd::{SubdDefinition, SubdFailure, SubdFeature, SubdMatch};
 pub use subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces, LaidRegion};
 pub use surface_placement::{ImagePiece, PlacedFace, SurfacePlacement};
@@ -191,6 +204,8 @@ pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(test)]
 mod appearance_tests;
 #[cfg(test)]
+mod between_circles_tests;
+#[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]
 mod conic_sketch_tests;
@@ -204,6 +219,8 @@ mod delete_tests;
 mod draft_tests;
 #[cfg(test)]
 mod edge_piece_tests;
+#[cfg(test)]
+mod enclose_tests;
 #[cfg(test)]
 mod extend_tests;
 #[cfg(test)]
@@ -219,6 +236,8 @@ mod extrude_tests;
 #[cfg(test)]
 mod extrude_up_to_tests;
 #[cfg(test)]
+mod facing_tests;
+#[cfg(test)]
 mod fillet_tests;
 #[cfg(test)]
 mod freeform_tests;
@@ -230,6 +249,8 @@ mod hole_tests;
 mod hollow_tests;
 #[cfg(test)]
 mod import_tests;
+#[cfg(test)]
+mod kept_sweep_tests;
 #[cfg(test)]
 mod knit_tests;
 #[cfg(test)]
@@ -248,6 +269,8 @@ mod mirror_tests;
 mod move_face_sweep_tests;
 #[cfg(test)]
 mod move_face_tests;
+#[cfg(test)]
+mod mutual_trim_tests;
 #[cfg(test)]
 mod offset_surface_tests;
 #[cfg(test)]
@@ -276,6 +299,8 @@ mod seed_tests;
 mod sketch_mirror_tests;
 #[cfg(test)]
 mod sketch_pattern_tests;
+#[cfg(test)]
+mod spatial_regions_tests;
 #[cfg(test)]
 mod spline_tests;
 #[cfg(test)]

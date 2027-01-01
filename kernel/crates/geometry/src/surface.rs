@@ -2,6 +2,7 @@
 //! it forwards every method of [`SurfaceEval`] to its variant with one `match`.
 
 use std::cmp::Ordering;
+use std::f64::consts::FRAC_PI_2;
 use std::fmt;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use pm_numerics::{
 };
 use pm_trace::{Counter, Trace};
 
+use crate::SubdChart;
 use crate::approximation::{
     Approximation, HigherDerivativeBounds, KeptApproximation, exact_approximation, taylor_patch,
 };
@@ -64,7 +66,7 @@ const RIM_WINDOW: f64 = 8.0;
 /// the types that exist are present; a new type is a new variant, and every `match` without a wildcard reports where
 /// it has to be handled.
 ///
-/// Invariant: those of the variant. Cloning is cheap: at most one reference count.
+/// Invariant: those of the variant. Cloning is cheap: a fixed number of shared handles.
 ///
 /// # Cost
 /// 128 bytes (the largest analytic variant plus the tag).
@@ -94,6 +96,25 @@ pub enum Surface {
     GuidedLoft(Arc<GuidedLoftSurface>),
     /// The surface a distance from a base surface along its normal, shared.
     Offset(Arc<OffsetSurface>),
+    /// A chart of a shared subdivision Surface, addressed in local knot coordinates.
+    Subd(SubdChart),
+}
+
+/// What one look at a piece of the parameter plane of a surface tells of its regularity there: whether S_u × S_v
+/// vanishes nowhere in it, so that the surface does not fold ([`Surface::regularity_in`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Regularity {
+    /// Regular at every point of the piece.
+    Regular,
+    /// Not known to be regular all over the piece, to be asked again of its halves.
+    Open {
+        /// Whether the surface is known to be none at the middle of the piece: an offset surface whose distance has
+        /// reached a centre of curvature of its base there, or leaves less than the least size of a feature to one
+        /// ([`crate::Principal::clears`]). False where nothing is known of the middle.
+        ends_at_middle: bool,
+        /// The direction in which halving the piece narrows the bounds most; none where the bounds tell none.
+        halve: Option<ParameterAxis>,
+    },
 }
 
 /// Equal values. Two handles of one shared definition are equal without a comparison of its data: the surface of a
@@ -108,6 +129,7 @@ impl PartialEq for Surface {
             (Surface::Sphere(a), Surface::Sphere(b)) => a == b,
             (Surface::Torus(a), Surface::Torus(b)) => a == b,
             (Surface::Nurbs(a), Surface::Nurbs(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Surface::Subd(a), Surface::Subd(b)) => Arc::ptr_eq(a.net(), b.net()) || a.net() == b.net(),
             (Surface::Extrusion(a), Surface::Extrusion(b)) => Arc::ptr_eq(a, b) || a == b,
             (Surface::Blend(a), Surface::Blend(b)) => Arc::ptr_eq(a, b) || a == b,
             (Surface::Sweep(a), Surface::Sweep(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -129,6 +151,7 @@ macro_rules! each {
             Surface::Sphere($s) => $body,
             Surface::Torus($s) => $body,
             Surface::Nurbs($s) => $body,
+            Surface::Subd(SubdChart { net: $s, .. }) => $body,
             Surface::Extrusion($s) => $body,
             Surface::Blend($s) => $body,
             Surface::Sweep($s) => $body,
@@ -200,6 +223,13 @@ impl SurfaceEval for Surface {
         each!(self, s => s.bounding_box(region))
     }
 
+    fn tight_box(&self, region: Box2) -> Box3 {
+        if region.is_empty() {
+            return Box3::empty();
+        }
+        each!(self, s => s.tight_box(region))
+    }
+
     fn normal_cone(&self, region: Box2) -> NormalCone {
         each!(self, s => s.normal_cone(region))
     }
@@ -234,6 +264,7 @@ impl SurfaceEval for Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -325,11 +356,27 @@ impl SurfaceEval for Surface {
     }
 
     fn similar(&self, t: &Transform) -> Option<Surface> {
+        if let Surface::Subd(chart) = self {
+            return chart.similar(t);
+        }
         each!(self, s => s.similar(t))
     }
 }
 
 impl Surface {
+    /// The exact spline map in this parameter domain, including the placed polynomial
+    /// of a subdivision chart. Returns `None` for other representations.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn spline_net(&self) -> Option<&Arc<NurbsSurface>> {
+        match self {
+            Surface::Nurbs(net) => Some(net),
+            Surface::Subd(chart) => Some(chart.net()),
+            _ => None,
+        }
+    }
+
     /// How often a path in the parameter plane from `start` to `end` winds around the surface per periodic direction:
     /// the difference divided by the period, rounded to the nearest whole number ([`periods_between`]); 0 in a
     /// direction that is not periodic. The winding of a loop or of a curve that closes is that of its run from its
@@ -497,6 +544,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_) => None,
@@ -513,7 +561,7 @@ impl Surface {
     pub fn defined_widths(&self) -> Vec2 {
         let unbounded = Vec2::new(f64::INFINITY, f64::INFINITY);
         match self {
-            Surface::Nurbs(s) => {
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => {
                 let range = s.knot_range();
                 let (pu, pv) = s.periods();
                 let width = |lo: f64, hi: f64, period: Option<f64>| period.map_or(hi - lo, |_| f64::INFINITY);
@@ -543,10 +591,10 @@ impl Surface {
     /// One evaluation of the first derivatives per corner of a NURBS surface.
     pub fn defined_speeds(&self) -> Vec2 {
         let range = match self {
-            Surface::Nurbs(s) => s.knot_range(),
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => s.knot_range(),
             // An offset surface is defined over the knots of its base; its own speeds there stand for it.
             Surface::Offset(s) => match s.base() {
-                Surface::Nurbs(base) => base.knot_range(),
+                Surface::Nurbs(base) | Surface::Subd(SubdChart { net: base, .. }) => base.knot_range(),
                 _ => return Vec2::ZERO,
             },
             _ => return Vec2::ZERO,
@@ -650,19 +698,39 @@ impl Surface {
     }
 
     /// The joints of the surface in `region` or at its rim across which derivatives of the order `order` or below may jump
-    /// ([`SurfaceEval::singularities`], which leaves out a line within the parameter resolution of the rim).
+    /// ([`SurfaceEval::singularities`], which leaves out a line within the parameter resolution of the rim). Both sides
+    /// of each lie in the domain of the surface: where the surface ends on a line, with its data or at a pole, there is
+    /// no other side whose derivatives could differ.
     ///
     /// # Parameters
     /// - `region`: where the joints are asked for.
     /// - `order`: the highest order, at least 1.
     ///
     /// # Cost
-    /// That of [`SurfaceEval::singularities`].
+    /// That of [`SurfaceEval::singularities`]; where it names a line, the domain of the surface.
     pub fn joints_in(&self, region: Box2, order: usize) -> Vec<Singularity> {
         let wider = |p: Vec2| Vec2::new(parameter_resolution_at(p.x), parameter_resolution_at(p.y)) * RIM_WINDOW;
         let region = Box2::new(region.min - wider(region.min), region.max + wider(region.max));
         let mut lines = self.singularities(region);
         lines.retain(|line| line.joint_order().is_some_and(|of| of <= order));
+        if lines.is_empty() {
+            return lines;
+        }
+        let domain = self.domain(Box2::unbounded()).range;
+        lines.retain(|line| {
+            let across = line.across();
+            let [below, above] = line.sides();
+            compare_exact(
+                below,
+                domain.min.component(across),
+                "a side of a line, resolutions from it, against an end of the domain",
+            ) != Ordering::Less
+                && compare_exact(
+                    above,
+                    domain.max.component(across),
+                    "a side of a line, resolutions from it, against an end of the domain",
+                ) != Ordering::Greater
+        });
         lines
     }
 
@@ -975,7 +1043,7 @@ impl Surface {
     /// O(1).
     pub(crate) fn piece_memo(&self) -> Option<&PieceMemo> {
         match self {
-            Surface::Nurbs(s) => Some(&s.memo),
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => Some(&s.memo),
             Surface::Sweep(s) => Some(&s.memo),
             Surface::Loft(s) => Some(&s.memo),
             Surface::GuidedLoft(s) => Some(&s.memo),
@@ -1012,7 +1080,9 @@ impl Surface {
                 normal_cone: t.normal_cone(region),
                 ..a
             }),
-            Surface::Nurbs(s) => exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region)),
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => {
+                exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region))
+            }
             Surface::Extrusion(s) => exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region)),
             Surface::Blend(s) => taylor_patch(s.as_ref(), region),
             Surface::Sweep(s) => taylor_patch(s.as_ref(), region),
@@ -1054,7 +1124,7 @@ impl Surface {
     /// ```
     pub fn squared_distance_over(&self, region: Box2) -> Option<SquaredPatchDistance> {
         let patch = match self {
-            Surface::Nurbs(s) => s.exact_patch(region),
+            Surface::Nurbs(s) | Surface::Subd(SubdChart { net: s, .. }) => s.exact_patch(region),
             Surface::Extrusion(s) => s.exact_patch(region),
             Surface::Plane(_)
             | Surface::Cylinder(_)
@@ -1122,7 +1192,12 @@ impl Surface {
             Surface::GuidedLoft(s) => region().is_some_and(|r| s.has_taylor_patches(r)),
             // As its base: the offset computes from the base over the same region.
             Surface::Offset(s) => s.base().has_taylor_patches_over(region),
-            Surface::Torus(_) | Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => true,
+            Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Subd(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_) => true,
         }
     }
 
@@ -1135,6 +1210,7 @@ impl Surface {
                 true
             }
             Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -1159,6 +1235,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_) => false,
         }
     }
@@ -1191,6 +1268,7 @@ impl Surface {
             Surface::Plane(_)
             | Surface::Cone(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
@@ -1236,6 +1314,7 @@ impl Surface {
             | Surface::Offset(_) => false,
             Surface::Blend(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
@@ -1287,6 +1366,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
@@ -1305,6 +1385,7 @@ impl Surface {
             Surface::Sphere(_) => 3,
             Surface::Torus(_) => 4,
             Surface::Nurbs(_) => 5,
+            Surface::Subd(_) => 12,
             Surface::Extrusion(_) => 6,
             Surface::Blend(_) => 7,
             Surface::Sweep(_) => 8,
@@ -1327,6 +1408,7 @@ impl Surface {
             Surface::Sphere(_) => "Sphere",
             Surface::Torus(_) => "Torus",
             Surface::Nurbs(_) => "Nurbs",
+            Surface::Subd(_) => "Subd",
             Surface::Extrusion(_) => "Extrusion",
             Surface::Blend(_) => "Blend",
             Surface::Sweep(_) => "Sweep",
@@ -1377,6 +1459,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -1407,7 +1490,62 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_) => false,
+        }
+    }
+
+    /// What one look at `piece` tells of whether the surface is regular there, for whoever halves a region down to the
+    /// places at which it folds.
+    ///
+    /// The cone of the normals ([`SurfaceEval::normal_cone`]) bounds every S_u × S_v over the piece: where it is
+    /// narrower than a quarter turn they lie on one side of a plane, and none vanishes. An offset surface has the
+    /// normal of its base on both sides of a centre of curvature, while its S_u × S_v turns over there, so that its
+    /// cone tells nothing: it is asked for the centres themselves ([`OffsetSurface::regularity_in`]).
+    ///
+    /// # Returns
+    /// [`Regularity::Open`] is no proof that the surface folds in the piece, unless it tells so of the middle.
+    ///
+    /// # Preconditions
+    /// `piece` is bounded and not empty; on an offset surface it lies in the domain and in one smooth span
+    /// ([`SurfaceEval::span_regions`]).
+    ///
+    /// # Cost
+    /// The cone, or that of [`OffsetSurface::regularity_in`].
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// use pm_geometry::{Circle, Curve, ExtrusionSurface, Frame, OffsetSurface, Regularity, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// # let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let side = Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle, Vec3::Z)));
+    /// let past = Surface::Offset(Arc::new(OffsetSurface::on(side.clone(), -3.0).expect("carried")));
+    /// let piece = Box2::new(Vec2::ZERO, Vec2::new(0.1, 1.0));
+    /// assert_eq!(side.regularity_in(piece), Regularity::Regular);
+    /// // Past the axis the offset is turned over, although its normals are those of the side.
+    /// assert_eq!(past.normal_cone(piece), side.normal_cone(piece));
+    /// assert!(matches!(past.regularity_in(piece), Regularity::Open { ends_at_middle: true, .. }));
+    /// ```
+    pub fn regularity_in(&self, piece: Box2) -> Regularity {
+        if let Surface::Offset(offset) = self {
+            return offset.regularity_in(piece);
+        }
+        let one_sided = compare_exact(
+            self.normal_cone(piece).half_angle(),
+            FRAC_PI_2,
+            "a bound of the normals against the right angle from which they may point apart: the bound encloses them, \
+             and a cone of a right angle may hold opposite normals at its rim",
+        ) == Ordering::Less;
+        if one_sided {
+            Regularity::Regular
+        } else {
+            Regularity::Open {
+                ends_at_middle: false,
+                halve: None,
+            }
         }
     }
 
@@ -1455,6 +1593,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_) => true,
         }
     }
@@ -1742,7 +1881,7 @@ impl Surface {
     /// on a curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         match self {
-            Surface::Nurbs(n) => n.held_at_ends(b),
+            Surface::Nurbs(n) | Surface::Subd(SubdChart { net: n, .. }) => n.held_at_ends(b),
             Surface::Blend(blend) => blend.held_at_ends(b),
             Surface::Extrusion(e) => e.held_at_ends(b),
             Surface::Sweep(s) => s.held_at_ends(b),
@@ -1795,6 +1934,7 @@ impl Surface {
             Surface::Sphere(s) => s.uv_of(p, near),
             Surface::Torus(s) => s.uv_of(p, near),
             Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -1974,6 +2114,7 @@ impl Surface {
             Surface::Sphere(s) => Implicit::Sphere(s),
             Surface::Torus(s) => Implicit::Torus(s),
             Surface::Nurbs(_)
+            | Surface::Subd(_)
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
@@ -2935,6 +3076,7 @@ impl fmt::Display for Surface {
             Surface::Sphere(s) => write!(f, "sphere r={}", s.radius()),
             Surface::Torus(t) => write!(f, "torus R={} r={}", t.major(), t.minor()),
             Surface::Nurbs(n) => write!(f, "{n}"),
+            Surface::Subd(chart) => write!(f, "SubD chart {} of {}", chart.index(), chart.surface().patches.len()),
             Surface::Extrusion(e) => write!(f, "extrusion of {}", e.profile()),
             Surface::Blend(b) => write!(f, "blend along {}", b.edge()),
             Surface::Sweep(s) => write!(f, "{s}"),
@@ -4292,6 +4434,31 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_is_regular_where_its_normals_lie_on_one_side_and_an_offset_is_asked_for_its_centres() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let piece = |u: f64| Box2::new(Vec2::ZERO, Vec2::new(u, 0.5));
+        // The normals of a sphere over a third of a turn lie on one side of a plane, those over a whole one do not.
+        let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+        let unknown = Regularity::Open {
+            ends_at_middle: false,
+            halve: None,
+        };
+        assert_eq!(sphere.regularity_in(piece(1.0)), Regularity::Regular);
+        assert_eq!(sphere.regularity_in(piece(TAU)), unknown);
+        // Past the axis of a circle of radius 3 the normals of the offset still lie on one side.
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        let tube = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        let offset = |d: f64| Surface::Offset(Arc::new(OffsetSurface::on(tube.clone(), d).expect("an offset")));
+        assert_eq!(offset(-1.0).regularity_in(piece(0.2)), Regularity::Regular);
+        assert!(offset(-4.0).normal_cone(piece(0.2)).half_angle() < 0.2);
+        let past = Regularity::Open {
+            ends_at_middle: true,
+            halve: Some(ParameterAxis::U),
+        };
+        assert_eq!(offset(-4.0).regularity_in(piece(0.2)), past);
+    }
+
+    #[test]
     fn a_surface_is_proven_regular_within_its_domain_and_by_the_proof_of_a_type_that_can_fold() {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let region = |u: (f64, f64), v: (f64, f64)| Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1));
@@ -5193,6 +5360,138 @@ mod tests {
             assert_eq!(surface.held_at_ends(window), window, "{surface}");
             assert_eq!(surface.held_at_ends(Box2::unbounded()), Box2::unbounded(), "{surface}");
         }
+    }
+
+    #[test]
+    fn a_surface_on_curves_and_a_curve_on_it_end_where_the_data_of_its_curves_do() {
+        use crate::CurveEval;
+        // The general case: the domain is the box the surface is held in, with the reason of the curve at each side it
+        // ends at and none at the others, so that whoever follows a curve on it stops there or asks what continues it.
+        let window = held_window();
+        for (name, surface, held) in held_on_data() {
+            let domain = surface.domain(window);
+            let sides = |b: Box2| [b.min.x, b.max.x, b.min.y, b.max.y];
+            for (side, (at, ends)) in crate::SurfaceSide::ALL
+                .into_iter()
+                .zip(sides(domain.range).into_iter().zip(sides(held)))
+            {
+                assert!(
+                    pm_numerics::same_parameter(at, ends),
+                    "{name}, {side:?}: {at}, not {ends}"
+                );
+                let ended = sides(window)[side.index()] != ends;
+                let reason = ended.then_some(crate::DomainLimit::EndOfData);
+                assert_eq!(domain.limit(side), reason, "{name}, {side:?}");
+            }
+            // A diagonal of the box, continued beyond both its corners.
+            let along = (held.max - held.min).normalized().expect("a box with a width");
+            let length = (held.max - held.min).length();
+            let line = crate::PCurve::Line2(crate::Line2::new(held.min, along));
+            let curve = Curve::Surface(std::sync::Arc::new(crate::SurfaceCurve::new(surface, line)));
+            let ends = curve.domain(-1.0, length + 1.0);
+            let on = ends.range.expect("the diagonal lies in the box");
+            assert_eq!(
+                (ends.start, ends.end),
+                (Some(crate::DomainLimit::EndOfData), Some(crate::DomainLimit::EndOfData)),
+                "{name}"
+            );
+            assert!(on.lo().abs() < BEYOND_A_HELD_SIDE && (on.hi() - length).abs() < BEYOND_A_HELD_SIDE);
+            let _ = (curve.derivatives(on.lo(), 2), curve.derivatives(on.hi(), 2));
+        }
+        let going_on = Surface::Loft(std::sync::Arc::new(loft_of_sections(false)));
+        assert_eq!(going_on.domain(window), crate::Domain::unlimited(window));
+    }
+
+    #[test]
+    fn a_surface_on_curves_is_evaluated_up_to_the_parameter_resolution_beyond_the_end_of_their_data() {
+        // The parameter of the surface comes to that of a curve by a map, which may be steeper than the resolutions of
+        // the two differ: wherever `evaluated_at` says so, the surface is evaluated.
+        for (name, surface, _) in held_on_data()
+            .into_iter()
+            .chain([("steep loft", steep_loft(), held_window())])
+        {
+            let held = surface.held_at_ends(held_window());
+            let middle = (held.min + held.max) * 0.5;
+            let beyond = |at: f64, sign: f64| at + sign * 0.9 * pm_numerics::parameter_resolution_at(at);
+            for uv in [
+                Vec2::new(beyond(held.min.x, -1.0), middle.y),
+                Vec2::new(beyond(held.max.x, 1.0), middle.y),
+                Vec2::new(middle.x, beyond(held.min.y, -1.0)),
+                Vec2::new(middle.x, beyond(held.max.y, 1.0)),
+            ] {
+                assert!(surface.evaluated_at(uv), "{name} at {uv:?}");
+                let _ = (surface.eval(uv.x, uv.y), surface.derivatives(uv.x, uv.y, 2));
+            }
+        }
+    }
+
+    /// The loft of two segments of length 40 as data bounded at both ends, u in [0, 1] along them: forty parameters of
+    /// the curves to one of u.
+    fn steep_loft() -> Surface {
+        let section = |z: f64| {
+            let map = crate::SectionMap::Affine {
+                t_start: 0.0,
+                t_end: 40.0,
+            };
+            crate::LoftSection::new(bounded_line(Vec3::Z * z, Vec3::X, 40.0), map)
+        };
+        Surface::Loft(std::sync::Arc::new(crate::LoftSurface::new(
+            vec![section(0.0), section(2.0)],
+            crate::LoftBlend::new(&[0.0, 2.0]),
+        )))
+    }
+
+    #[test]
+    fn a_place_on_the_end_of_the_data_of_a_surface_is_not_led_beyond_it() {
+        // The line on which a guide ends is one across which the derivatives of a loft jump. A way across it leads to
+        // the other side of such a line, and there is none.
+        let surface = guided_by_data();
+        for (v, way) in [(0.0, -Vec3::Z), (2.0, Vec3::Z)] {
+            let uv = Vec2::new(0.5, v);
+            let place = surface.side_towards(uv, way, 1e-5, crate::C1_JOINT_ORDER);
+            assert!(surface.evaluated_at(place), "{place:?}");
+            let _ = surface.derivatives(place.x, place.y, 2);
+        }
+    }
+
+    #[test]
+    fn the_region_a_surface_on_curves_gives_ends_with_its_data() {
+        // The region a search for the nearest point covers: evaluated everywhere, also where a guide runs along one
+        // piece of a chain whose data end before the loft does.
+        for (name, surface, _) in held_on_data() {
+            let held = surface.held_at_ends(Box2::unbounded());
+            let region = surface.defined_region().expect("no inverse in closed form");
+            assert!(
+                held.expanded(BEYOND_A_HELD_SIDE).contains_box(&region),
+                "{name}: {region:?}"
+            );
+        }
+        let line = |z: f64| Curve::Line(crate::Line::new(Vec3::Z * z, Vec3::Z));
+        let along = |curve: Curve| crate::ChainPiece::new(curve, 0.0, 1.0, false);
+        let chain = crate::CurveChain::new(
+            vec![along(bounded_line(Vec3::ZERO, Vec3::Z, 1.0)), along(line(1.0))],
+            false,
+        );
+        let guide = crate::LoftGuide {
+            alone: Some(0),
+            chain,
+            parameters: vec![0.0, 2.0],
+        };
+        let kept = crate::LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 2.0)]);
+        let surface = Surface::GuidedLoft(std::sync::Arc::new(crate::GuidedLoftSurface::new(
+            loft_of_sections(false),
+            crate::LoftGuidance::Span {
+                anchors: vec![crate::LoftAnchor::Guide(guide), kept],
+                normals: vec![Vec3::Z; 2],
+                between: [0, 1],
+                fractions: [0.0, 1.0],
+                map: crate::StretchMap::Affine,
+            },
+        )));
+        let region = surface.defined_region().expect("no inverse in closed form");
+        assert!((region.max.y - 1.0).abs() < BEYOND_A_HELD_SIDE, "{region:?}");
+        let _ = surface.bounding_box(region);
+        let _ = surface.derivatives(0.5, region.max.y, 2);
     }
 
     /// Evaluates the surface `index` of [`held_on_data`] just beyond the side `side` of the box it is held in, in the

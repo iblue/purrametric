@@ -10,7 +10,7 @@ use pm_numerics::{
     sin_cos,
 };
 
-use crate::periodic::covers_period;
+use crate::periodic::{covers_period, representative_from};
 
 /// A value c + p·cos t + q·sin t = c + R·cos(t − φ) of a parameter t, with R = √(p² + q²) ≥ 0 and φ = atan2(q, p).
 ///
@@ -128,6 +128,55 @@ impl Wave {
             range = range.union(Range::point(bottom));
         }
         range
+    }
+
+    /// The parameters in [t0, t1] at which the wave is lowest and highest: an end, or an extreme between the ends; the
+    /// first in the order start, end, φ, φ + π where several are equally far. Both t0 for a wave without amplitude.
+    /// E.g. the places where a circle seen edge-on reaches farthest.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// O(1): one `atan2` and up to four evaluations of sine and cosine.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    /// use pm_geometry::Wave;
+    ///
+    /// // 3 sin t is lowest at 3π/2 and highest at π/2; over [0, 1] it rises from the start to the end.
+    /// let wave = Wave::new(0.0, 0.0, 3.0);
+    /// let [lowest, highest] = wave.outermost(0.0, TAU);
+    /// assert!((lowest - 1.5 * PI).abs() < 1e-15 && (highest - FRAC_PI_2).abs() < 1e-15);
+    /// assert_eq!(wave.outermost(0.0, 1.0), [0.0, 1.0]);
+    /// ```
+    pub fn outermost(self, t0: f64, t1: f64) -> [f64; 2] {
+        let phase = self.phase();
+        let extremes = [phase, phase + PI].map(|t| representative_from(t, t0, TAU));
+        let within = extremes.into_iter().filter(|&t| {
+            let to_end = compare_exact(
+                t,
+                t1,
+                "an extreme against the end of the range, beyond which it is no place of it",
+            );
+            to_end != Ordering::Greater
+        });
+        let mut found = [(t0, self.at(t0)); 2];
+        for t in [t1].into_iter().chain(within) {
+            let value = self.at(t);
+            for (farthest, side) in found.iter_mut().zip([Ordering::Less, Ordering::Greater]) {
+                let order = compare_exact(
+                    value,
+                    farthest.1,
+                    "values of one wave, the outermost of which is taken; on a tie both places are as far",
+                );
+                if order == side {
+                    *farthest = (t, value);
+                }
+            }
+        }
+        found.map(|(t, _)| t)
     }
 
     /// Ranges of cos⁽ʲ⁾ t and sin⁽ʲ⁾ t for every t in [t0, t1], j = 0 … 4 (entry j, cosine first): the enclosures of
@@ -315,6 +364,28 @@ mod tests {
 
     /// How many steps the tests sample a range with.
     const SAMPLES: u32 = 100;
+
+    #[test]
+    fn a_wave_is_outermost_at_an_extreme_within_the_range_and_else_at_an_end() {
+        /// How far a place found may lie from the extreme, whose angle is computed.
+        const NEAR: f64 = 1e-14;
+        // Highest at atan2(4, 3), lowest half a turn on; a range elsewhere on the circle finds them one turn on.
+        let wave = Wave::new(-2.0, 3.0, 4.0);
+        for start in [0.0, 10.0, -7.0] {
+            let [lowest, highest] = wave.outermost(start, start + TAU);
+            assert!((wave.at(lowest) + 7.0).abs() < NEAR && (wave.at(highest) - 3.0).abs() < NEAR);
+            assert!([lowest, highest].iter().all(|t| (start..=start + TAU).contains(t)));
+        }
+        // Between the two it falls from one end to the other, and around the top alone the lower end is the lowest.
+        let top = wave.phase();
+        assert_eq!(wave.outermost(top + 0.5, top + 2.5), [top + 2.5, top + 0.5]);
+        let [lowest, highest] = wave.outermost(top - 0.2, top + 1.0);
+        assert_eq!(lowest, top + 1.0);
+        assert!((highest - top).abs() < NEAR);
+        // A constant is outermost everywhere, a point only there.
+        assert_eq!(Wave::new(1.0, 0.0, 0.0).outermost(0.5, 2.0), [0.5; 2]);
+        assert_eq!(wave.outermost(0.7, 0.7), [0.7; 2]);
+    }
 
     #[test]
     fn a_wave_has_its_amplitude_phase_and_values() {

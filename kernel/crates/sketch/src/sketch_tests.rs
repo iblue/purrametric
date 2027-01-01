@@ -336,7 +336,10 @@ fn the_jacobian_matches_central_differences() {
         Constraint::Geometric(G::HorizontalLine { line: l1 }),
         Constraint::Geometric(G::VerticalPoints { a: p[2], b: p[3] }),
         Constraint::Geometric(G::Parallel { line_a: l1, line_b: l2 }),
-        Constraint::Geometric(G::Perpendicular { line_a: l2, line_b: l3 }),
+        Constraint::Geometric(G::Perpendicular {
+            curve_a: l2,
+            curve_b: l3,
+        }),
         Constraint::Geometric(G::Collinear { line_a: l1, line_b: l2 }),
         Constraint::Geometric(G::Tangent {
             curve_a: l1,

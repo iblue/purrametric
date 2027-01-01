@@ -1,0 +1,28 @@
+{
+  "test": "meownurbs/a-step-of-the-outline-that-no-fill-follows-is-named",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 1,
+    "name": "MeowNurbs 1",
+    "error": "Operation.Meow.NotClosed.Apart"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {
+        "CurveEvaluations": 974,
+        "NewtonSolves": 111,
+        "NewtonSteps": 84,
+        "Projections": 151
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 160,
+        "QuadratureIntervals": 1
+      }
+    }
+  ]
+}

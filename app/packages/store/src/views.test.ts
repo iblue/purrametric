@@ -36,6 +36,7 @@ import {
   sketchCurves,
   sketchOfRegion,
   sketchProfile,
+  startsReversed,
   viewMiddle,
   viewObjects,
   viewPolylines,
@@ -51,11 +52,21 @@ describe('the questions about a view', () => {
         sketches: [
           {
             feature: 20,
+            regionGaps: [],
             pieces: [],
             frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
             curves: [],
             points: [],
-            regions: [{ name: 21, positions: empty, triangles: new Uint32Array(0), inSketchProfile: true, laid: null }],
+            regions: [
+              {
+                name: 21,
+                positions: empty,
+                triangles: new Uint32Array(0),
+                inSketchProfile: true,
+                startsReversed: false,
+                laid: null,
+              },
+            ],
           },
         ],
       }),
@@ -73,6 +84,7 @@ describe('the questions about a view', () => {
         sketches: [
           {
             feature: 20,
+            regionGaps: [],
             pieces: [],
             frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
             curves: [{ entity: 22, curve: null, polylines: [], middle: null }],
@@ -89,11 +101,12 @@ describe('the questions about a view', () => {
 
 describe('sketchProfile', () => {
   const empty = new Float32Array(0);
-  const region = (name: number, inSketchProfile: boolean) => ({
+  const region = (name: number, inSketchProfile: boolean, reversed = false) => ({
     name,
     positions: empty,
     triangles: new Uint32Array(0),
     inSketchProfile,
+    startsReversed: reversed,
     laid: null,
   });
   const sketch = (feature: number, regions: ReturnType<typeof region>[]) => ({
@@ -102,6 +115,7 @@ describe('sketchProfile', () => {
     curves: [],
     points: [],
     regions,
+    regionGaps: [],
     pieces: [],
   });
   const view = composeView(
@@ -110,7 +124,7 @@ describe('sketchProfile', () => {
       sketches: [
         // A plate with a hole whose disc is no part of the profile, and an island in the hole that is.
         sketch(20, [region(21, true), region(22, false), region(23, true)]),
-        sketch(30, [region(31, true)]),
+        sketch(30, [region(31, true, true)]),
       ],
     }),
   );
@@ -122,6 +136,10 @@ describe('sketchProfile', () => {
 
   it('is empty for a sketch the view does not show', () => {
     expect(sketchProfile(view, 40)).toEqual([]);
+  });
+
+  it('starts a feature reversed from the regions of which the kernel says so, and from no other name', () => {
+    expect([21, 31, 40].map((name) => startsReversed(view, name))).toEqual([false, true, false]);
   });
 });
 
@@ -142,6 +160,7 @@ describe('sketchCurves', () => {
           curves: [curveView(21, 'line'), curveView(22, null), curveView(23, 'line')],
           points: [],
           regions: [],
+          regionGaps: [],
           pieces: [],
         },
       ],
@@ -272,6 +291,7 @@ describe('viewObjects', () => {
       curves: [{ entity: 50, curve: null, polylines: [empty], middle: null }],
       points: [{ point: 60, position: [1, 2, 3] as const }],
       regions: [],
+      regionGaps: [],
       pieces: [{ name: 55, entity: 50, polyline: empty, middle: [0, 0, 0] as const }],
     };
     const curved = { ...mesh(2, 9), planar: false };
@@ -348,6 +368,7 @@ describe('viewObjects of curves', () => {
       curves: [curve(50, [around]), curve(51, [along]), curve(52, [around, along]), curve(53, [])],
       points: [],
       regions: [],
+      regionGaps: [],
       pieces: [],
     };
     const curves = [
@@ -395,6 +416,7 @@ function shapes(): ComposedView {
     ],
     points: [{ point: 60, position: [10, 11, 12] as const }],
     regions: [],
+    regionGaps: [],
     pieces: [
       {
         name: 52,

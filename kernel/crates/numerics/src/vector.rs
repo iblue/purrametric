@@ -575,6 +575,135 @@ impl Vec3 {
         classify(self.dist(other), tol) == Comparison::Within
     }
 
+    /// The centre of the circle through `a`, `b` and `c` in space; empty for three points on a line, which no circle
+    /// passes through.
+    ///
+    /// # Cost
+    /// O(1), no square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// // On the middle of the hypotenuse of a right triangle.
+    /// let corners = [Vec3::new(0.0, 0.0, 7.0), Vec3::new(4.0, 0.0, 7.0), Vec3::new(0.0, 2.0, 7.0)];
+    /// assert_eq!(Vec3::circumcentre(corners[0], corners[1], corners[2]), Some(Vec3::new(2.0, 1.0, 7.0)));
+    /// ```
+    pub fn circumcentre(a: Vec3, b: Vec3, c: Vec3) -> Option<Vec3> {
+        let (p, q) = (b - a, c - a);
+        let n = p.cross(q);
+        let d = 2.0 * n.dot(n);
+        if d == 0.0 {
+            return None;
+        }
+        Some(a + (q.cross(n) * p.dot(p) + n.cross(p) * q.dot(q)) * (1.0 / d))
+    }
+
+    /// The centre of the sphere through `a`, `b`, `c` and `d`; empty for four points in a plane, which no sphere passes
+    /// through or many do.
+    ///
+    /// # Cost
+    /// O(1), no square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// // On the middle of the diagonal of a box.
+    /// let corners = [Vec3::ZERO, Vec3::X * 2.0, Vec3::Y * 4.0, Vec3::Z * 6.0];
+    /// let centre = Vec3::circumsphere_centre(corners[0], corners[1], corners[2], corners[3]);
+    /// assert_eq!(centre, Some(Vec3::new(1.0, 2.0, 3.0)));
+    /// ```
+    pub fn circumsphere_centre(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> Option<Vec3> {
+        let (p, q, r) = (b - a, c - a, d - a);
+        let volume = 2.0 * p.dot(q.cross(r));
+        if volume == 0.0 {
+            return None;
+        }
+        let sum = q.cross(r) * p.dot(p) + r.cross(p) * q.dot(q) + p.cross(q) * r.dot(r);
+        Some(a + sum * (1.0 / volume))
+    }
+
+    /// The smallest ball that holds all of `points`: its centre and its radius, the distance of the farthest of them.
+    /// Its centre is the point from which the farthest of them is as near as from no other. Empty without a point.
+    ///
+    /// At most four of the points carry it: it is the smallest ball around them alone. The search goes from one such
+    /// group to the next:
+    /// 1. The ball around the first point alone.
+    /// 2. Where no point lies outside, that is the ball.
+    /// 3. Otherwise the point farthest outside joins the group; the smallest ball around those at most five is the next
+    ///    one, and those that carry it the next group. The ball grows with every step, so no group comes twice.
+    ///
+    /// # Cost
+    /// Per step a distance to every point and up to 25 balls around at most five. A step per point that the ball before
+    /// did not hold; a handful, however many points there are.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The third point lies within the ball over the other two.
+    /// let points = [Vec3::X * -3.0, Vec3::X * 3.0, Vec3::Y * 2.0];
+    /// assert_eq!(Vec3::smallest_ball(&points), Some((Vec3::ZERO, 3.0)));
+    /// ```
+    pub fn smallest_ball(points: &[Vec3]) -> Option<(Vec3, f64)> {
+        let mut group = vec![*points.first()?];
+        let (mut centre, mut radius) = (group[0], 0.0);
+        loop {
+            let (mut farthest, mut reach) = (centre, 0.0);
+            for &point in points {
+                let distance = point.dist(centre);
+                if distance > reach {
+                    (farthest, reach) = (point, distance);
+                }
+            }
+            if reach <= radius {
+                return Some((centre, reach));
+            }
+            group.push(farthest);
+            let (next, next_radius, carried_by) = Vec3::ball_around_few(&group);
+            // Only rounding puts the farthest point outside a ball that does not grow for it.
+            if next_radius <= radius {
+                return Some((centre, reach));
+            }
+            (centre, radius, group) = (next, next_radius, carried_by);
+        }
+    }
+
+    /// The smallest ball around `points` with those of them that carry it, at most four. It is the smallest one
+    /// through two, three or four of them that holds all: every centre counts with its farthest point, so that one
+    /// which rounding throws off is no nearer than another.
+    ///
+    /// # Preconditions
+    /// There are at least two points.
+    ///
+    /// # Cost
+    /// O(n⁵) distances for n points.
+    fn ball_around_few(points: &[Vec3]) -> (Vec3, f64, Vec<Vec3>) {
+        let mut best = (points[0], f64::INFINITY, Vec::new());
+        let mut consider = |centre: Option<Vec3>, through: &[Vec3]| {
+            let Some(centre) = centre.filter(|centre| centre.is_finite()) else {
+                return;
+            };
+            let radius = points.iter().map(|p| p.dist(centre)).fold(0.0, f64::max);
+            if radius < best.1 {
+                best = (centre, radius, through.to_vec());
+            }
+        };
+        for (i, &a) in points.iter().enumerate() {
+            for (j, &b) in points[..i].iter().enumerate() {
+                consider(Some((a + b) * 0.5), &[a, b]);
+                for (k, &c) in points[..j].iter().enumerate() {
+                    consider(Vec3::circumcentre(a, b, c), &[a, b, c]);
+                    for &d in &points[..k] {
+                        consider(Vec3::circumsphere_centre(a, b, c, d), &[a, b, c, d]);
+                    }
+                }
+            }
+        }
+        best
+    }
+
     /// The centroid of points, each of the same weight: their sum in the order given, divided by their number.
     ///
     /// # Parameters
@@ -1577,6 +1706,73 @@ mod tests {
             Some(Vec2::new(2.0, 1.0))
         );
         assert_eq!(Vec2::circumcentre(a, b, a + (b - a) * 2.0), None);
+    }
+
+    #[test]
+    fn the_circumcentres_in_space_lie_as_far_from_every_point() {
+        let points = [
+            Vec3::new(1.0, -2.0, 0.5),
+            Vec3::new(5.0, 1.0, -1.0),
+            Vec3::new(-1.0, 3.0, 2.0),
+            Vec3::new(0.0, 1.0, 6.0),
+        ];
+        let [a, b, c, d] = points;
+        let alike = |centre: Vec3, points: &[Vec3]| {
+            let first = points[0].dist(centre);
+            points.iter().all(|p| (p.dist(centre) - first).abs() < 1e-12)
+        };
+        let circle = Vec3::circumcentre(a, b, c).expect("not on a line");
+        assert!(alike(circle, &points[..3]));
+        let normal = (b - a).cross(c - a).normalized().expect("a triangle");
+        assert!((circle - a).dot(normal).abs() < 1e-12, "in the plane of the points");
+        let sphere = Vec3::circumsphere_centre(a, b, c, d).expect("not in a plane");
+        assert!(alike(sphere, &points));
+        assert_eq!(Vec3::circumcentre(Vec3::ZERO, Vec3::X, Vec3::X * 3.0), None);
+        let flat = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y];
+        assert_eq!(Vec3::circumsphere_centre(flat[0], flat[1], flat[2], flat[3]), None);
+    }
+
+    #[test]
+    fn the_smallest_ball_holds_every_point_and_no_smaller_one_does() {
+        assert_eq!(Vec3::smallest_ball(&[]), None);
+        assert_eq!(Vec3::smallest_ball(&[Vec3::Y]), Some((Vec3::Y, 0.0)));
+        assert_eq!(Vec3::smallest_ball(&[Vec3::Y; 3]), Some((Vec3::Y, 0.0)));
+        // On a line the two ends decide, whatever their order.
+        let line = [1.0, 4.0, -2.0, 0.0].map(|x| Vec3::X * x);
+        assert_eq!(Vec3::smallest_ball(&line), Some((Vec3::X, 3.0)));
+        // A regular triangle of side 1: its centre, 1/√3 from the corners, nearer than any middle of a side.
+        let height = crate::sqrt(0.75);
+        let triangle = [Vec3::ZERO, Vec3::X, Vec3::new(0.5, height, 0.0)];
+        let (centre, radius) = Vec3::smallest_ball(&triangle).expect("points");
+        assert!(centre.dist(Vec3::new(0.5, height / 3.0, 0.0)) < 1e-15);
+        assert!((radius - 1.0 / crate::sqrt(3.0)).abs() < 1e-15);
+        // Every second corner of a cube and points within: the centre of the cube.
+        let corners = [
+            (1.0, 1.0, 1.0),
+            (1.0, -1.0, -1.0),
+            (-1.0, 1.0, -1.0),
+            (-1.0, -1.0, 1.0),
+            (0.3, 0.1, 0.9),
+        ];
+        let corners = corners.map(|(x, y, z)| Vec3::new(x, y, z));
+        let (centre, radius) = Vec3::smallest_ball(&corners).expect("points");
+        assert!(centre.length() < 1e-15 && (radius - crate::sqrt(3.0)).abs() < 1e-15);
+        // From any other place the farthest of many points is farther.
+        let scattered: Vec<Vec3> = (0..500u32)
+            .map(|k| {
+                let part = |step: u32| f64::from(k * step % 1009) / 1009.0;
+                Vec3::new(part(389), part(577), part(733))
+            })
+            .collect();
+        let (centre, radius) = Vec3::smallest_ball(&scattered).expect("points");
+        assert!(scattered.iter().all(|p| p.dist(centre) <= radius));
+        for off in [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::X, -Vec3::Y, -Vec3::Z] {
+            let farthest = scattered
+                .iter()
+                .map(|p| p.dist(centre + off * 1e-3))
+                .fold(0.0, f64::max);
+            assert!(farthest > radius, "{off:?}: {farthest} against {radius}");
+        }
     }
 
     #[test]

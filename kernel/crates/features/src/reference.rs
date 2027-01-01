@@ -126,6 +126,12 @@ pub enum ReferenceError {
     WrongKind,
     /// No object corresponds to the reference (when making one: no object has this name).
     Lost,
+    /// The reference is to a region of a spatial sketch whose bounding entities are all there, but lie in no plane any
+    /// more, so that they bound no region.
+    NotFlat {
+        /// How far they leave the plane they come nearest to, in mm.
+        deviation: f64,
+    },
     /// At least one object cannot be assigned reliably. All hits and all unclear candidates, by name.
     Unclear(Vec<Name>),
     /// One object was needed, but the hits have different geometry. The hits, by name.
@@ -159,7 +165,8 @@ pub trait FeaturesReference {
     /// without matching, the object itself is the result without relating the other candidates.
     ///
     /// # Errors
-    /// [`ReferenceError::Unclear`] with all hits and unclear candidates; [`ReferenceError::Lost`] without a hit;
+    /// [`ReferenceError::Unclear`] with all hits and unclear candidates; [`ReferenceError::Lost`] without a hit,
+    /// [`ReferenceError::NotFlat`] where that is because the contour of a region left its plane;
     /// [`ReferenceError::NotSingle`] for [`Need::One`] with hits of different geometry.
     ///
     /// # Cost
@@ -186,16 +193,50 @@ impl FeaturesReference for Reference {
         if name.is_ambiguous() {
             return Err(ReferenceError::Ambiguous);
         }
-        Ok(Reference::restore(object.kind(), state.name_of(object)))
+        let stored = if name.subd_seed().is_some() {
+            name
+        } else {
+            state.name_of(object)
+        };
+        Ok(Reference::restore(object.kind(), stored))
     }
 
     fn resolve(&self, state: &State, need: Need) -> Result<Resolution, ReferenceError> {
+        if let Some(seed) = self.name().subd_seed() {
+            if self.kind() != EntityKind::Face || seed.subd_seed().is_some() {
+                return Err(ReferenceError::WrongKind);
+            }
+            let seed = Reference::restore(EntityKind::Face, seed.clone()).resolve(state, Need::Many)?;
+            let mut charts = std::collections::BTreeMap::new();
+            for object in seed.hits {
+                let Located::Face(id) = object else {
+                    unreachable!("only Faces resolve a Face reference");
+                };
+                let face = state.world().face(id);
+                if !matches!(face.surface(), pm_geometry::Surface::Subd(_)) {
+                    return Err(ReferenceError::Lost);
+                }
+                if !charts.contains_key(face.name()) {
+                    charts.extend(
+                        face.model_face()
+                            .charts()
+                            .map(|chart| (chart.name(), Located::Face(chart.id()))),
+                    );
+                }
+            }
+            if need == Need::One && charts.len() > 1 {
+                return Err(ReferenceError::NotSingle(charts.keys().copied().cloned().collect()));
+            }
+            return Ok(Resolution {
+                matched: seed.matched,
+                relations: vec![Relation::Inside; charts.len()],
+                hits: charts.into_values().collect(),
+            });
+        }
         // The object that carries exactly the name and is the same without matching is the object itself; every other
         // candidate would be dropped below. Found by one lookup, it spares relating the name to all of them (the
         // regions of a sketch with thousands of holes all share one root).
-        if let Some(object) = state.locate(self.name())
-            && object.kind() == self.kind()
-        {
+        if let Some(object) = state.locate_of_kind(self.name(), self.kind()) {
             let related = self.name().relate(&state.name_of(object), state);
             if related.relation == Relation::Same && !related.matched {
                 return Ok(Resolution {
@@ -208,7 +249,16 @@ impl FeaturesReference for Reference {
         let mut hits: Vec<(Name, Located, Relation)> = Vec::new();
         let mut unclear: Vec<Name> = Vec::new();
         let mut matched = false;
-        for candidate in state.candidates(self.name(), self.kind()) {
+        // A name says which features cut the piece it names; where others cut the curve as well by now, the pieces in
+        // the range of that piece are what is left of it, whatever their names have in common with its name.
+        let candidates = match state.pieces_within(self.name(), self.kind()) {
+            Some(pieces) => {
+                hits.extend(pieces.into_iter().map(|p| (state.name_of(p), p, Relation::Inside)));
+                Vec::new()
+            }
+            None => state.candidates(self.name(), self.kind()),
+        };
+        for candidate in candidates {
             let name = state.name_of(candidate);
             let related = self.name().relate(&name, state);
             match related.relation {
@@ -238,7 +288,10 @@ impl FeaturesReference for Reference {
             return Err(ReferenceError::Unclear(candidates));
         }
         if hits.is_empty() {
-            return Err(ReferenceError::Lost);
+            return Err(match state.off_plane(self.name()) {
+                Some(deviation) => ReferenceError::NotFlat { deviation },
+                None => ReferenceError::Lost,
+            });
         }
         hits.sort_by(|a, b| a.0.cmp(&b.0));
         let located: Vec<Located> = hits.iter().map(|(_, l, _)| *l).collect();

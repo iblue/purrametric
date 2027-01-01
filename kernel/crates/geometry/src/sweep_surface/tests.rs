@@ -147,13 +147,13 @@ fn the_speed_along_the_spine_and_the_normal_follow_the_formulas() {
         let m = s.motion().moving(v, 0);
         let d = s.derivatives(u, v, 1);
         let r = d.at(0, 0) - m.point[0];
-        let normal = Vec3::Z.cross(m.tangent);
+        let normal = Vec3::Z.cross(m.c3);
         let x = r.dot(normal);
         let kappa = 1.0 / 3.0;
         let speed = spine.derivative(v).length();
-        assert!((d.at(0, 1).dot(m.tangent) - speed * (1.0 - kappa * x)).abs() < 1e-12);
+        assert!((d.at(0, 1).dot(m.c3) - speed * (1.0 - kappa * x)).abs() < 1e-12);
         let c = d.at(1, 0);
-        let expected = c.cross(m.tangent) * (1.0 - kappa * x) + m.tangent * (rate * c.dot(r));
+        let expected = c.cross(m.c3) * (1.0 - kappa * x) + m.c3 * (rate * c.dot(r));
         assert!(expected.normalized().expect("regular").dist(s.normal(u, v)) < 1e-12);
     }
 }
@@ -967,7 +967,7 @@ fn a_space_sweep_keeps_its_parametrization_under_a_motion_and_a_mirror() {
 /// The angle of the rotation that carries the frame (c1, c2, T) of `a` onto that of `b`: arccos((tr R − 1) / 2) with
 /// R = Fb · Faᵀ, whose trace is the sum of the products of their axes.
 fn turn_between(a: &Moving, b: &Moving) -> f64 {
-    let trace = a.c1.dot(b.c1) + a.c2.dot(b.c2) + a.tangent.dot(b.tangent);
+    let trace = a.c1.dot(b.c1) + a.c2.dot(b.c2) + a.c3.dot(b.c3);
     pm_numerics::acos(((trace - 1.0) / 2.0).clamp(-1.0, 1.0))
 }
 
@@ -1044,8 +1044,8 @@ fn carried_velocity(m: &SweepMotion, local: Vec3, v: f64) -> Vec3 {
     let f = m.moving(v, 1);
     let r = f.fixed(local);
     let g = (f.point[1] + f.omega[0].cross(r)) * (1.0 / f.point[1].length());
-    let (normal, binormal) = m.axes(v, f.tangent);
-    Vec3::new(g.dot(normal), g.dot(binormal), g.dot(f.tangent))
+    let (normal, binormal) = m.axes(v, f.c3);
+    Vec3::new(g.dot(normal), g.dot(binormal), g.dot(f.c3))
 }
 
 #[test]
@@ -1071,8 +1071,8 @@ fn the_velocity_and_the_normal_speed_of_carried_points_lie_in_their_ranges() {
                 // The normal turns with the frame and the twist: in space c1·n_x + c2·n_y + T·n_z.
                 let f = m.moving(v, 0);
                 let n = f.fixed(normal);
-                let (normal_axis, binormal_axis) = m.axes(v, f.tangent);
-                let along = g.x * n.dot(normal_axis) + g.y * n.dot(binormal_axis) + g.z * n.dot(f.tangent);
+                let (normal_axis, binormal_axis) = m.axes(v, f.c3);
+                let along = g.x * n.dot(normal_axis) + g.y * n.dot(binormal_axis) + g.z * n.dot(f.c3);
                 assert!(
                     speed.lo() - 1e-12 <= along && along <= speed.hi() + 1e-12,
                     "{s}: {along} outside {speed:?}"
@@ -1104,7 +1104,7 @@ fn the_formulas_of_a_spine_across_its_direction_are_the_general_ones() {
                 fixed.moving(v, MAX_DERIVATIVE_ORDER),
                 general.moving(v, MAX_DERIVATIVE_ORDER),
             );
-            for (x, y) in [(a.c1, b.c1), (a.c2, b.c2), (a.tangent, b.tangent)] {
+            for (x, y) in [(a.c1, b.c1), (a.c2, b.c2), (a.c3, b.c3)] {
                 assert!(x.dist(y) < SAME_FORMULAS, "{s} at {v}: {x:?} against {y:?}");
             }
             for (x, y) in a.omega.iter().zip(&b.omega) {
@@ -1252,14 +1252,14 @@ fn along_a_helix_about_the_direction_the_frame_points_at_the_axis_and_turns_abou
     assert!(!m.lies_across());
     for t in [1.0, 2.3, 4.0, 7.5] {
         let f = m.moving(t, 1);
-        let (normal, binormal) = m.axes(t, f.tangent);
+        let (normal, binormal) = m.axes(t, f.c3);
         let (sin, cos) = sin_cos(t);
         let inward = Vec3::new(-cos, -sin, 0.0);
         assert!(
             normal.dist(inward) < HELIX_TOLERANCE,
             "N at {t}: {normal:?} against {inward:?}"
         );
-        assert!(binormal.cross(f.tangent).dist(normal) < 1e-12, "N = B × T");
+        assert!(binormal.cross(f.c3).dist(normal) < 1e-12, "N = B × T");
         assert!(f.omega[0].dist(Vec3::Z) < HELIX_TOLERANCE, "ω at {t}: {:?}", f.omega[0]);
     }
     // The screw motion: the profile keeps its place against the axis. A point on the radius through the spine at the
@@ -1526,7 +1526,7 @@ fn minimizing_frame_against_double_reflection(spine: &Curve, (t0, t1): (f64, f64
     assert!(!m.lies_across(), "a spine in space");
     for v in [0.2, 0.5, 0.9].map(|part| t0 + (t1 - t0) * part) {
         let f = m.moving(v, 1);
-        assert!(f.omega[0].dot(f.tangent).abs() < 1e-12, "no turn about T at {v}");
+        assert!(f.omega[0].dot(f.c3).abs() < 1e-12, "no turn about T at {v}");
         let p1 = spine.derivative(v);
         let expected = p1.cross(spine.derivatives(v, 2).at(2)) * (1.0 / p1.dot(p1));
         assert!(f.omega[0].dist(expected) < 1e-12, "ω = T × T′ at {v}");
@@ -1621,7 +1621,7 @@ fn a_minimizing_motion_ends_where_its_reference_would_lie_along_a_tangent() {
     // The motion is defined over all of the reach, continuous and without a turn about the tangent.
     for t in part_bounds(lo, hi, 20) {
         let f = motion.moving(t, 1);
-        assert!(f.omega[0].dot(f.tangent).abs() < 1e-9, "no turn about T at {t}");
+        assert!(f.omega[0].dot(f.c3).abs() < 1e-9, "no turn about T at {t}");
     }
     let p = Vec3::new(10.5, 0.0, 0.4);
     for t in part_bounds(lo, hi, 400).collect::<Vec<_>>().windows(2) {
@@ -2163,4 +2163,118 @@ fn the_higher_bounds_of_a_wall_go_by_its_distance_from_the_axis_the_frame_turns_
             check_higher_derivative_bounds(s, region);
         }
     }
+}
+
+/// Sweeps along every type of spine by the motion that does not turn the profile, with a ring in the normal plane of
+/// the spine and an oblique profile.
+fn translational_sweeps() -> Vec<(SweepSurface, f64)> {
+    [
+        (space_spine(), 0.4),
+        (circle_spine(), 0.7),
+        (ellipse_spine(), 1.2),
+        (line_spine(), 0.5),
+        (nurbs_spine(), 0.3),
+    ]
+    .into_iter()
+    .flat_map(|(spine, at)| {
+        [ring_about(&spine, Vec3::Z, at, 0.4), oblique_about(&spine, at)].map(|profile| {
+            (
+                SweepSurface::along(profile, SweepMotion::translating(spine.clone(), at)),
+                at,
+            )
+        })
+    })
+    .collect()
+}
+
+#[test]
+fn a_motion_that_does_not_turn_the_profile_adds_the_way_of_the_spine_to_it() {
+    for (s, at) in translational_sweeps() {
+        let m = s.motion();
+        assert!(!m.follows() && !m.lies_across() && m.screw().is_none(), "{s}");
+        for v in [at, at - 0.2, at + 0.25] {
+            let way = s.spine().eval(v) - s.spine().eval(at);
+            let moved = m.transform(v);
+            for u in [0.0, 1.0, 2.5, 4.0] {
+                let point = s.profile().eval(u) + way;
+                assert!(s.eval(u, v).dist(point) < 1e-14, "{s} at ({u}, {v})");
+                assert!(moved.apply_point(s.profile().eval(u)).dist(point) < 1e-14, "{s}");
+            }
+            assert!(moved.apply_vector(Vec3::X).dist(Vec3::X) < 1e-15, "{s}");
+        }
+        for (u, dv) in [(0.3, 0.0), (2.0, 0.25), (5.0, -0.2)] {
+            check_surface_derivatives(&s, u, at + dv);
+            check_fourth_derivatives(&s, u, at + dv);
+        }
+        assert!(s.to_string().ends_with(", not turned"), "{s}");
+    }
+}
+
+#[test]
+fn the_bounds_of_a_translational_sweep_hold_and_its_mixed_derivatives_vanish() {
+    for (s, at) in translational_sweeps() {
+        for region in space_regions(at) {
+            check_surface_bounds(&s, region);
+        }
+        let short = Box2::new(Vec2::new(0.2, at - 0.05), Vec2::new(1.3, at + 0.05));
+        check_surface_derivative_bounds(&s, short, Vec2::new(3.0, 3.0));
+        let region = Box2::new(Vec2::new(1.0, at - 0.1), Vec2::new(1.6, at + 0.1));
+        check_higher_derivative_bounds(&s, region);
+        let bounds = s.higher_derivative_bounds(region).expect("bounds");
+        for mixed in [&bounds.third[1..3], &bounds.fourth[1..4]].concat() {
+            assert_eq!(mixed.value(), 0.0, "{s}");
+        }
+        let (u0, u1) = PROFILE_RANGE;
+        let near = Box2::new(Vec2::new(u0, at - ABOUT_THE_PLACE), Vec2::new(u1, at + ABOUT_THE_PLACE));
+        check_enclosures_shrink(&s, near, 3);
+    }
+}
+
+#[test]
+fn the_velocity_of_a_profile_that_is_not_turned_is_the_tangent_of_its_spine() {
+    let normal = Vec3::new(0.3, -0.4, 0.8).normalized().expect("not zero");
+    for (s, at) in translational_sweeps() {
+        let m = s.motion();
+        let point = Box3::new(Vec3::new(0.3, -0.2, 0.1), Vec3::new(0.3, -0.2, 0.1));
+        let (v0, v1) = (at - 0.15, at + 0.1);
+        let velocity = m.velocity(&point, v0, v1).expect("ranges");
+        let speed = m.normal_speed(&point, normal, v0, v1).expect("a range");
+        for k in 0..=8 {
+            let v = v0 + (v1 - v0) * f64::from(k) / 8.0;
+            let tangent = s.spine().derivative(v).normalized().expect("a tangent");
+            for (c, range) in [tangent.x, tangent.y, tangent.z].into_iter().zip(velocity) {
+                assert!(
+                    range.lo() - 1e-12 <= c && c <= range.hi() + 1e-12,
+                    "{s}: {c} outside {range:?}"
+                );
+            }
+            let along = tangent.dot(normal);
+            assert!(
+                speed.lo() - 1e-12 <= along && along <= speed.hi() + 1e-12,
+                "{s}: {along} outside {speed:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_translational_sweep_keeps_its_parametrization_under_a_motion_and_a_mirror_and_its_lines_are_the_two_curves() {
+    for (s, at) in translational_sweeps() {
+        for (t, u, v) in [(motion(), 0.4, at - 0.2), (reflection(), 2.0, at + 0.3)] {
+            check_surface_transform(&s, &t, u, v);
+            let Some(Surface::Sweep(image)) = s.similar(&t) else {
+                panic!("the image of a sweep is a sweep")
+            };
+            assert!(!image.motion().follows(), "{s}: the image is not turned either");
+        }
+        let line = s.parameter_line(ParameterAxis::V, 2.0).expect("a point moves");
+        let same_kind = std::mem::discriminant(&line) == std::mem::discriminant(s.spine());
+        assert!(same_kind, "{s}: the line of v is the spine, moved");
+        for v in [at - 0.2, at + 0.25] {
+            assert!(line.eval(v).dist(s.eval(2.0, v)) < 1e-13, "{s}");
+        }
+    }
+    // Along a whole circle the surface closes.
+    let ring = SweepSurface::along(line_spine(), SweepMotion::translating(circle_spine(), 0.0));
+    assert_eq!(ring.periods().1, Some(TAU));
 }

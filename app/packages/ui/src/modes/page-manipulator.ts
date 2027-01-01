@@ -1,33 +1,25 @@
 // The manipulator of a feature's page in the 3D view: arrows and squares that shift, arcs that turn and a box that
 // scales, for a feature whose parameters hold a motion (see `FeatureModule.manipulator`). Where it stands the kernel
 // tells with the preview, as a frame; which handles it has and what a drag of one makes of the parameters, the module
-// of the feature says. A drag is read on the screen alone (see the manipulator): how far the pointer went along the
-// projected axes, by which angle about the projected centre, by which ratio of distances from it. What the motion does
-// to the model the kernel decides with the next preview.
+// of the feature says. A drag is read on the screen alone (see `draggedMotion`); what the motion does to the model the
+// kernel decides with the next preview.
 import type { FrameView, Revived } from '@purrametric/protocol';
 import { type AppState, expressionOf, shownAnswer, type Spec } from '@purrametric/store';
-import type { ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import { changeDraft } from '../features/pages';
 import { withFeature } from '../features/registry';
 import { PRIMARY_BUTTON } from './controller';
+import { type DraggedMotion, draggedMotion, type HandleDrag } from './handle-drag';
 import type { HandlesController, HandlesDependencies } from './handles';
 import {
-  type AxisIndex,
   type Handle,
   handleAt,
   handles,
   type ManipulatorFrame,
-  type Projection,
   sameHandle,
-  scaleAbout,
-  shiftOf,
   type ShownHandle,
   shownHandles,
-  towardViewer,
-  turnAbout,
-  type Vec,
-  WORLD_FRAME_AXES,
 } from './manipulator';
 import { paintHandles } from './manipulator-paint';
 
@@ -37,31 +29,11 @@ export interface PageManipulator {
   readonly handles: readonly Handle[];
 }
 
-/** What a drag of a handle stands for, in the frame of the manipulator. */
-export type DraggedMotion =
-  /** A shift, in mm along each axis of the frame. */
-  | { readonly kind: 'shift'; readonly shift: Vec }
-  /** A turn about an axis of the frame through its origin, in radians, counter-clockwise looking against the axis. */
-  | { readonly kind: 'turn'; readonly axis: AxisIndex; readonly angle: number }
-  /** A scaling about the origin of the frame. */
-  | { readonly kind: 'scale'; readonly factor: number };
-
 /** A drag of a handle in progress. */
-export interface ManipulatorDrag {
-  readonly handle: Handle;
-  /** The frame at the start, which the drag is read in while it lasts, also once the kernel reports the next. */
-  readonly frame: ManipulatorFrame;
+export interface ManipulatorDrag extends HandleDrag {
   /** The parameters at the start, which every step of the drag changes anew. */
   readonly spec: Spec;
-  /** Where the pointer grabbed the handle. */
-  readonly grab: ScreenPoint;
-  /** Where the pointer was at the last step, and the turn up to there, in radians. */
-  readonly last: ScreenPoint;
-  readonly turn: number;
 }
-
-/** What a drag needs of the 3D view: where a point is seen, and from where. */
-export type ManipulatorView = Pick<Viewer, 'project' | 'viewDirection'>;
 
 /** The frame of a manipulator for the frame the kernel reports. */
 export function manipulatorFrame(view: Revived<FrameView>): ManipulatorFrame {
@@ -111,51 +83,11 @@ export function allowedHandles(shown: readonly ShownHandle[], allowed: readonly 
 }
 
 /**
- * The drag with the pointer at `at`: what it stands for from its start, and the drag as it goes on from there (a turn
- * adds up step by step, so that it can go round more than once). No motion for a square whose plane is seen edge on,
- * where the centre lies behind the camera, for a box grabbed at the centre, and for a handle that moves nothing.
- *
- * # Preconditions
- * The handle of the drag is one `shownHandles` shows for its frame under `view`.
- */
-export function draggedMotion(
-  view: ManipulatorView,
-  drag: ManipulatorDrag,
-  at: ScreenPoint,
-): { readonly motion: DraggedMotion | null; readonly drag: ManipulatorDrag } {
-  const { handle, frame } = drag;
-  const project: Projection = (point) => view.project(point);
-  switch (handle.kind) {
-    case 'move':
-    case 'plane': {
-      // Carried by the unit axes, the travel along each axis of the frame is the shift in the frame's coordinates.
-      const shift = shiftOf(project, frame, handle, WORLD_FRAME_AXES, drag.grab, at);
-      return { motion: shift === null ? null : { kind: 'shift', shift }, drag };
-    }
-    case 'turn': {
-      const centre = project(frame.origin);
-      if (centre === null) {
-        return { motion: null, drag };
-      }
-      const facing = towardViewer(frame.axes[handle.axis], view.viewDirection());
-      const turn = drag.turn + turnAbout(centre, drag.last, at, facing);
-      return { motion: { kind: 'turn', axis: handle.axis, angle: turn }, drag: { ...drag, last: at, turn } };
-    }
-    case 'scaleAll': {
-      const centre = project(frame.origin);
-      const factor = centre === null ? null : scaleAbout(centre, drag.grab, at);
-      return { motion: factor === null ? null : { kind: 'scale', factor }, drag };
-    }
-    case 'scale':
-      return { motion: null, drag };
-  }
-}
-
-/**
  * The parameters `spec` after the motion of a drag, through the module of their kind.
  *
  * # Preconditions
- * The module of the kind has a manipulator with the handle that was dragged (see `pageManipulator`).
+ * The module of the kind has a manipulator with the handle that was dragged (see `pageManipulator`); none has a box that
+ * scales along one axis.
  */
 export function withDraggedMotion(spec: Spec, motion: DraggedMotion): Spec {
   return withFeature(spec, (module, typed): Spec => {

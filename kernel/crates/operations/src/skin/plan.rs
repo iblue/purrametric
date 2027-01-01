@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::SkinError;
+use super::free_end::FreeEnd;
 use super::gap::Gaps;
 use super::image::Carry;
 use super::mitre::Mitre;
@@ -191,6 +192,13 @@ impl EdgePlan {
         }
     }
 
+    /// One turn of the new curve from the parameter `from`, ascending, for a branch that closes while the edge does not
+    /// ([`EdgePlan::around`]); none for any other curve.
+    pub(super) fn once_around(&self, from: f64) -> Option<(f64, f64)> {
+        let ((lo, hi), _) = self.span.zip(self.around)?;
+        Some((from, from + (hi - lo)))
+    }
+
     /// The tolerance of the intersection between its final ends. The error of a fitted branch is
     /// measured against its guide. On a trimmed span the distance between its Curve and a PCurve
     /// lifted onto the Face can exceed that estimate. In that case bound the distance over the
@@ -292,6 +300,9 @@ pub(super) struct VertexPlan {
     /// The mitres over the edges between faces that part there, in the order of the fan of its corners
     /// ([`super::mitre`]).
     pub(super) mitres: Vec<Mitre>,
+    /// What stands free at a vertex of the boundary where the wall over one face of an edge ends before the other
+    /// ([`super::free_end`]); none anywhere else.
+    pub(super) free_end: Option<FreeEnd>,
 }
 
 impl VertexPlan {
@@ -324,12 +335,12 @@ impl VertexPlan {
 
 /// A new edge between two points of a vertex: the end of a step face, shared with a face whose corner it splits, with
 /// another step face or with a mitre; the edge between two faces that become neighbours; an edge of a face beside a
-/// mitre; or a free edge of a face at the boundary.
+/// mitre; or a free edge of a face or of a step face at the boundary.
 ///
 /// Invariant: `ends` are two different points of the vertex; the curve runs from the first to the second over `range`.
 /// It has two faces in `faces` and `steps` together, or one, with a mitre beside it or as a free edge. Established by
-/// [`step_vertex_plan`](super::step::step_vertex_plan), [`split_vertex_plan`](super::split::split_vertex_plan) and
-/// [`mitred_plan`](super::mitre::mitred_plan).
+/// [`step_vertex_plan`](super::step::step_vertex_plan), [`split_vertex_plan`](super::split::split_vertex_plan),
+/// [`mitred_plan`](super::mitre::mitred_plan) and [`free_end_plan`](super::free_end::free_end_plan).
 pub(super) struct CornerPlan {
     pub(super) ends: [usize; 2],
     pub(super) curve: Curve,
@@ -440,6 +451,23 @@ impl Plan {
         &self.vertex_plan(vertex).mitres
     }
 
+    /// What stands free at the vertex `vertex` of the boundary of the faces, where the wall over one face of an edge
+    /// ends before that over the other ([`FreeEnd`]); none anywhere else.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for.
+    pub(crate) fn free_end(&self, vertex: VertexId) -> Option<&FreeEnd> {
+        self.vertex_plan(vertex).free_end.as_ref()
+    }
+
+    /// The first vertex of the plan at which the wall of the skin has a flap ([`super::free_end::Flap`]): a part of the
+    /// offset of a face beyond the skin the plan builds, which only a wall holds. None where the skin is the whole
+    /// offset.
+    pub(crate) fn flap(&self) -> Option<VertexId> {
+        let has_flap = |plan: &VertexPlan| plan.free_end.as_ref().is_some_and(|free| free.flap.is_some());
+        self.vertices.iter().find(|(_, plan)| has_flap(plan)).map(|&(id, _)| id)
+    }
+
     /// The new edge `corner` between two points of the vertex `vertex`: its two points, by their indices, in the
     /// direction of its curve, the curve and its range.
     ///
@@ -456,6 +484,14 @@ impl Plan {
     /// The vertex is one of the faces the plan was made for, and the point one of its points.
     pub(crate) fn point(&self, vertex: VertexId, point: usize) -> Vec3 {
         self.vertex_plan(vertex).points[point].0
+    }
+
+    /// The tolerance of the point `point` of the vertex `vertex`: the new edges that end there end within it.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for, and the point one of its points.
+    pub(crate) fn point_tolerance(&self, vertex: VertexId, point: usize) -> f64 {
+        self.vertex_plan(vertex).points[point].1
     }
 
     /// The plan of the vertex `vertex`.
@@ -510,6 +546,13 @@ mod tests {
     use std::f64::consts::TAU;
 
     use super::*;
+
+    #[test]
+    fn a_branch_that_closes_while_its_edge_does_not_goes_once_around_from_any_parameter() {
+        assert_eq!(on_a_circle(Some(1.0), false).once_around(0.5), Some((0.5, 0.5 + TAU)));
+        assert_eq!(on_a_circle(Some(1.0), true).once_around(-0.5), Some((-0.5, TAU - 0.5)));
+        assert_eq!(on_a_circle(None, false).once_around(0.5), None);
+    }
 
     /// The plan of an edge on the unit circle about z, a branch over one period from 0, followed from `around` where
     /// the branch closes while the edge does not.

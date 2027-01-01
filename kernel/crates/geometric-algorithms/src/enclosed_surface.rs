@@ -42,6 +42,36 @@ pub struct EnclosedSurface<'s> {
     distance: Option<f64>,
 }
 
+/// The part of a Surface that one search asks about, by a query that proves a parameter rectangle outside it, with the
+/// answers by node: a node can meet many nodes of the opposite tree. For one traversal; the tree persists across calls,
+/// but the trim and the tolerance may change.
+struct Trim<F> {
+    outside: F,
+    answers: Vec<Option<bool>>,
+}
+
+impl<F: FnMut(Box2) -> bool> Trim<F> {
+    fn new(outside: F) -> Self {
+        Self {
+            outside,
+            answers: Vec::new(),
+        }
+    }
+
+    /// Whether the node `i` is already known to lie outside. Asks nothing.
+    fn discarded(&self, i: usize) -> bool {
+        self.answers.get(i).copied().flatten().unwrap_or(false)
+    }
+
+    /// Whether the node `i` with the rectangle `piece` lies outside. Asks once per node.
+    fn discards(&mut self, i: usize, piece: Box2) -> bool {
+        if i >= self.answers.len() {
+            self.answers.resize(i + 1, None);
+        }
+        *self.answers[i].get_or_insert_with(|| (self.outside)(piece))
+    }
+}
+
 impl<'s> EnclosedSurface<'s> {
     /// `surface` over the part of `range` in its domain. Nothing is enclosed yet.
     ///
@@ -162,10 +192,10 @@ impl<'s> EnclosedSurface<'s> {
 
     /// Whether the parts of two Surfaces inside their trims lie more than `tol` apart, for a caller that knows the
     /// whole surfaces meet outside the trims (a blend band along the support it touches): the search of
-    /// [`Self::is_apart_from`], which discards the node about to split instead where its whole parameter rectangle lies
-    /// outside its trim, and the normal reach on a common base. A trim only discards a node the search would split:
-    /// its pairs are a subset of those of the search without trims, and a trim is asked only where the boxes leave
-    /// contact open.
+    /// [`Self::is_apart_from`], which discards a pair instead where the whole parameter rectangle of one of its nodes
+    /// lies outside its trim, and the normal reach on a common base. The pairs are a subset of those of the search
+    /// without trims. A trim is asked only where the boxes leave contact open: about the node to split, and about the
+    /// smaller one where neither is split any more.
     ///
     /// # Parameters
     /// As for [`Self::is_apart_on`].
@@ -178,8 +208,8 @@ impl<'s> EnclosedSurface<'s> {
     /// As for [`Self::is_apart_on`].
     ///
     /// # Cost
-    /// As for [`Self::is_apart_from`], and at most one trim query per node that would split, and one byte per node up
-    /// to the last queried index on each side.
+    /// As for [`Self::is_apart_from`], and at most one trim query per node, and one byte per node up to the last
+    /// queried index on each side.
     ///
     /// # Examples
     /// ```
@@ -320,8 +350,8 @@ impl<'s> EnclosedSurface<'s> {
             (a, self.distance),
             (b, other.distance),
             tol,
-            Self::cached(outside),
-            Self::cached(outside_other),
+            Trim::new(outside),
+            Trim::new(outside_other),
         )
     }
 
@@ -350,25 +380,13 @@ impl<'s> EnclosedSurface<'s> {
             )
     }
 
-    /// Memoizes a trim query by node for one traversal. A node can meet many nodes of the opposite tree.
-    /// The tree persists across calls but the trim and the tolerance may change.
-    fn cached(mut outside: impl FnMut(Box2) -> bool) -> impl FnMut(usize, Box2) -> bool {
-        let mut answers = Vec::new();
-        move |i, piece| {
-            if i >= answers.len() {
-                answers.resize(i + 1, None);
-            }
-            *answers[i].get_or_insert_with(|| outside(piece))
-        }
-    }
-
     /// The spatial lower bound for two independently subdivided patches, including unrelated Surfaces.
     fn boxes_apart(
         (a, da): (&mut Tree<'_>, Option<f64>),
         (b, db): (&mut Tree<'_>, Option<f64>),
         tol: f64,
-        mut outside_a: impl FnMut(usize, Box2) -> bool,
-        mut outside_b: impl FnMut(usize, Box2) -> bool,
+        mut trim_a: Trim<impl FnMut(Box2) -> bool>,
+        mut trim_b: Trim<impl FnMut(Box2) -> bool>,
     ) -> bool {
         let min_size = MIN_FEATURE_FACTOR * tol;
         let mut pairs = vec![[Tree::ROOT, Tree::ROOT]];
@@ -391,29 +409,30 @@ impl<'s> EnclosedSurface<'s> {
                 "the sizes of the nodes of a pair, the larger of which is split; on a tie that of a",
             ) == Ordering::Less;
             let larger = if splits_b { of_b } else { of_a };
-            if compare_exact(
+            let stops = compare_exact(
                 larger.size(),
                 min_size,
                 "the size of a node against the bound at which the subdivision stops, a bound of the search",
-            ) == Ordering::Less
-            {
-                return false;
-            }
+            ) == Ordering::Less;
             // Both restrictions still carry the deviations of their parents. Bound the same pieces with
             // their own patches before subdividing either piece.
-            if a.refresh(i) | b.refresh(j) {
+            if !stops && (a.refresh(i) | b.refresh(j)) {
                 pairs.push([i, j]);
                 continue;
             }
-            // Only the node about to split needs a trim query. Keeping a node of the other tree
-            // unnecessarily can cost more pairs but cannot prove a false separation.
-            let outside = if splits_b {
-                outside_b(j, b.piece(j))
-            } else {
-                outside_a(i, a.piece(i))
-            };
-            if outside {
+            if trim_a.discarded(i) || trim_b.discarded(j) {
                 continue;
+            }
+            // The node about to split is asked. The smaller one is asked only where the search would end without a
+            // proof: a sliver of one surface never splits, and the pieces of the other beside it stay as near to it
+            // however small they get.
+            if (stops || !splits_b) && trim_a.discards(i, a.piece(i))
+                || (stops || splits_b) && trim_b.discards(j, b.piece(j))
+            {
+                continue;
+            }
+            if stops {
+                return false;
             }
             let before = pairs.len();
             if splits_b {
@@ -435,7 +454,10 @@ mod tests {
     use std::f64::consts::TAU;
     use std::sync::Arc;
 
-    use pm_geometry::{Circle, Curve, Cylinder, Frame, Line, OffsetSurface, Plane, SweepSurface, Twist};
+    use pm_geometry::{
+        Circle, Curve, Cylinder, Frame, KnotVector, Line, NurbsSurface, OffsetSurface, Plane, SweepSurface, Twist,
+        greville_abscissae,
+    };
     use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
     use super::*;
@@ -487,8 +509,8 @@ mod tests {
                 (a.tree.as_mut().unwrap(), a.distance),
                 (b.tree.as_mut().unwrap(), b.distance),
                 LINEAR_RESOLUTION,
-                |_, _| false,
-                |_, _| false,
+                Trim::new(|_| false),
+                Trim::new(|_| false),
             ));
             assert!(a.is_apart_from(&mut b, LINEAR_RESOLUTION));
             assert!(b.is_apart_from(&mut a, LINEAR_RESOLUTION));
@@ -560,6 +582,32 @@ mod tests {
             let (mut a, mut b) = fresh();
             assert_eq!(a.is_apart_on(&mut b, tol, trim, whole), apart);
         }
+    }
+
+    #[test]
+    fn a_trim_excludes_a_sliver_of_a_surface_that_never_splits() {
+        // A wavy net of two spans in either direction, cut at the lines between them. Of the last spans the range takes
+        // 1e-8, so the corner is a node of that size in both. The part of the same net around that corner meets it.
+        // The trim holds all of the net that this part reaches.
+        let knots = Arc::new(KnotVector::clamped_uniform(3, 2).unwrap());
+        let along: Vec<(f64, f64)> = greville_abscissae(3, knots.knots(), false)
+            .into_iter()
+            .zip([0.0, 0.3, 0.0, 0.3, 0.0])
+            .collect();
+        let points = along
+            .iter()
+            .flat_map(|&(x, a)| along.iter().map(move |&(y, b)| Vec3::new(x, y, a + b)))
+            .collect();
+        let net = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(knots.clone(), knots, points, vec![]).unwrap(),
+        ));
+        let diagonal = |a: f64, b: f64| Box2::new(Vec2::new(a, a), Vec2::new(b, b));
+        let mut wall = EnclosedSurface::new(&net, diagonal(0.0, 0.5 + 1e-8));
+        let mut part = EnclosedSurface::new(&net, diagonal(0.45, 0.55));
+        let trim = |least: f64| move |p: Box2| p.min.x > least && p.min.y > least;
+        assert!(wall.is_apart_inside(&mut part, LINEAR_RESOLUTION, trim(0.2), |_| false));
+        assert!(part.is_apart_inside(&mut wall, LINEAR_RESOLUTION, |_| false, trim(0.2)));
+        assert!(!wall.is_apart_inside(&mut part, LINEAR_RESOLUTION, trim(0.47), |_| false));
     }
 
     #[test]

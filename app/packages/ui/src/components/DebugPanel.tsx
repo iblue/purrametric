@@ -319,7 +319,7 @@ export function DebugPanel() {
           <Drawn state={state} />
         </div>
       )}
-      <Inspector title="debug.inspector" hint="debug.inspectHint" />
+      <Inspector />
     </div>
   );
 }

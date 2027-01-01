@@ -21,6 +21,8 @@ export interface PointerInput {
   readonly suppressSnap: boolean;
   /** Whether the pointer reaches for what lies behind the nearest object under it (Alt held), where that means something. */
   readonly behind: boolean;
+  /** Whether a drag of a handle follows the pointer a tenth of its way (Shift held), see `followFine`. */
+  readonly fine: boolean;
 }
 
 /** A turn of the wheel over the 3D view. */
@@ -46,6 +48,11 @@ export interface ModeController {
   wheel(input: WheelInput): boolean;
   /** Handles a key; returns whether it did. */
   keyDown(input: KeyInput): boolean;
+  /**
+   * A key that `keyDown` handled was released, or the page lost the keyboard while it was held; left out by a mode in
+   * which no key means something while it is held.
+   */
+  keyUp?(input: KeyInput): void;
   /** Draws the mode's overlay, or nothing. */
   paint(overlay: OverlayContext): void;
   /**

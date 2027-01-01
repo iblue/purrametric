@@ -2,17 +2,15 @@
 //! objects of the model. Construction planes pass through it as through a vertex or a point of a sketch; it puts the
 //! point into the state and leaves the world unchanged.
 
-use std::cmp::Ordering;
-
 use pm_expression::NumberKind;
 use pm_geometry::{ChainPiece, CurveChain, MeasuredChain};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Vec3, compare_exact};
+use pm_numerics::Vec3;
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::held_references::{feature_accessors, holds_references};
-use crate::parameter::{FeatureParameter, NumberSlot};
+use crate::parameter::{FeatureParameter, NumberSlot, check_share};
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
 use crate::state::PointEntry;
@@ -94,19 +92,7 @@ impl PointFeature {
     fn position(&self, ctx: &mut Regeneration<'_>) -> Result<Vec3, FeatureError> {
         match &self.definition {
             PointDefinition::OnCurve { share, .. } => {
-                let outside = share.is_nan()
-                    || compare_exact(
-                        *share,
-                        0.0,
-                        "a share as the user gave it, against the start of the curve",
-                    ) == Ordering::Less
-                    || compare_exact(*share, 1.0, "a share as the user gave it, against the end of the curve")
-                        == Ordering::Greater;
-                if outside {
-                    return Err(FeatureError::Parameter(ParameterError::ShareOutOfRange {
-                        share: *share,
-                    }));
-                }
+                check_share(*share)?;
                 let hit = ctx.resolve_among(0, &PointDefinition::CURVE_KINDS, Need::One)?.hits[0];
                 let input = ctx.input();
                 let object = || input.name_of(hit);

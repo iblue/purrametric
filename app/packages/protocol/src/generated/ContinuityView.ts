@@ -6,6 +6,6 @@ import type { EdgeContinuityView } from "./EdgeContinuityView";
  */
 export type ContinuityView = { 
 /**
- * The edges, in the order of the state.
+ * The edges of two faces, in the order of the state, then the open ones.
  */
 edges: Array<EdgeContinuityView>, };

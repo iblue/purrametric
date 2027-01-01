@@ -1,0 +1,78 @@
+{
+  "test": "mutual-trim/a-corner-of-two-walls",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 7,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 350.0,
+      "centroid": [
+        -7.5,
+        10.0,
+        5.0
+      ],
+      "min": [
+        -15.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        0.0,
+        20.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "MutualTrim 1",
+      "counters": {
+        "CandidatePairs": 7,
+        "Classifications": 8,
+        "CurveEvaluations": 170,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 1,
+        "LeafCopies": 25,
+        "Projections": 26,
+        "SurfaceEvaluations": 104,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

@@ -11,8 +11,8 @@
 // - A standard view shows the cube with the face it looks at in the middle tone of the accent, whatever its lighting.
 // - A preview mode shows the cube as it is shown then: grey without the change, in the accent with it, as a ghost dashed
 //   in the teal of the ghosts in the 3D view.
-// - Analyses that colour or mark the model (zebra stripes, curvature, comb) are flat, what the analysis shows in the
-//   accent.
+// - Analyses that colour or mark the model (zebra stripes, contour lines, the sides of the faces, curvature, comb) are
+//   flat, what the analysis shows in the accent.
 // - States have the colours of states in the whole application (confirm, cancel or error, warning).
 // The coordinates in the bodies are the artwork; the colours and widths the set shares are the constants below. The
 // bodies are constant markup of this module, never user data.
@@ -453,6 +453,13 @@ const BODIES = {
     `<path d="M8.87 4.92L9.16 5.62L9.42 6.33L9.65 7.04L9.85 7.75L10.02 8.46L10.16 9.17L10.26 9.88L10.34 10.58L10.38 11.29L10.40 12.00L10.38 12.71L10.34 13.42L10.26 14.12L10.16 14.83L10.02 15.54L9.85 16.25L9.65 16.96L9.42 17.67L9.16 18.38L8.87 19.08L10.75 19.79L11.07 19.08L11.36 18.38L11.62 17.67L11.85 16.96L12.05 16.25L12.22 15.54L12.36 14.83L12.46 14.12L12.54 13.42L12.58 12.71L12.60 12.00L12.58 11.29L12.54 10.58L12.46 9.88L12.36 9.17L12.22 8.46L12.05 7.75L11.85 7.04L11.62 6.33L11.36 5.62L11.07 4.92L10.75 4.21Z" fill="${A}" stroke="none"/>` +
     `<path d="M12.95 4.21L13.27 4.92L13.56 5.62L13.82 6.33L14.05 7.04L14.25 7.75L14.42 8.46L14.56 9.17L14.66 9.88L14.74 10.58L14.78 11.29L14.80 12.00L14.78 12.71L14.74 13.42L14.66 14.12L14.56 14.83L14.42 15.54L14.25 16.25L14.05 16.96L13.82 17.67L13.56 18.38L13.27 19.08L12.95 19.79L15.15 19.79L15.47 19.08L15.76 18.38L16.02 17.67L16.25 16.96L16.45 16.25L16.62 15.54L16.76 14.83L16.86 14.12L16.94 13.42L16.98 12.71L17.00 12.00L16.98 11.29L16.94 10.58L16.86 9.88L16.76 9.17L16.62 8.46L16.45 7.75L16.25 7.04L16.02 6.33L15.76 5.62L15.47 4.92L15.15 4.21Z" fill="${A}" stroke="none"/>` +
     `<circle cx="12" cy="12" r="8.5" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  contours:
+    `<path d="M3.20 13.40C3.20 8.60 7.40 5.40 12.20 5.00C17.20 4.60 20.80 7.60 20.80 11.80C20.80 16.60 16.80 19.40 11.80 19.40C6.80 19.40 3.20 17.60 3.20 13.40Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.00 13.20C6.00 9.80 9.00 7.60 12.60 7.40C16.20 7.20 18.40 9.20 18.40 11.80C18.40 15.00 15.60 16.90 12.00 16.90C8.40 16.90 6.00 16.00 6.00 13.20Z" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.00 12.80C9.00 10.80 10.80 9.80 13.00 9.70C15.00 9.60 16.00 10.60 16.00 11.80C16.00 13.50 14.40 14.40 12.40 14.40C10.40 14.40 9.00 14.20 9.00 12.80Z" fill="none" stroke="${A}" stroke-width="${LINE_WIDTH}"/>`,
+  sides:
+    `<path d="M4.00 7.00L13.00 7.00L20.00 14.00L20.00 19.00L4.00 19.00Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.00 7.00L20.00 14.00L11.40 15.60Z" fill="${ACCENT_DARK}" stroke="${A}" stroke-width="${OUTLINE}" stroke-linejoin="round"/>`,
   draftAnalysis:
     `<path d="M12.00 7.65L16.07 10.00L12.00 12.35L7.93 10.00Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M7.93 10.00L12.00 12.35L12.00 22.60L4.73 18.40Z" fill="${ACCENT_MID}" stroke="none"/>` +
@@ -1001,6 +1008,11 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M11.21 12L16.46 15.03L22.5 11.55M16.46 15.03L16.46 21.09" stroke="${INK}"` +
     ` stroke-width="${OUTLINE}"/>`,
+  optimizeTopology:
+    `<path fill="${ACCENT_MID}" stroke="${INK}" stroke-width="${OUTLINE}" fill-rule="evenodd"` +
+    ` d="M2 5a3 3 0 0 1 5.7-1.3C10 8 15 8.5 19 9a3 3 0 0 1 0 6c-4 .5-9 1-11.3 5.3A3 3 0 0 1 2 19` +
+    `C2 15 4 14 4 12S2 9 2 5ZM6 10c.6-2 2-1.4 4-.6l4.3 1.8c1 .4 1 1.2 0 1.6L10 14.6C8 15.4 6.6 16 6 14Z` +
+    `M4 5a1 1 0 1 0 2 0 1 1 0 1 0-2 0M4 19a1 1 0 1 0 2 0 1 1 0 1 0-2 0M18 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0"/>`,
   deleteBody:
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6"` +
     ` stroke="${A}" stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
@@ -1012,6 +1024,22 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M17.2 10L20.66 12L12 17L8.54 15Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
     ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>`,
+  // Two sheets that cross in the vertical line of the middle, as `trimSurface` draws them: the two arms that stay form a
+  // corner in grey, the two that go are dashed outlines in the accent.
+  mutualTrim:
+    `<path d="M12 6L20.66 11L20.66 18L12 13Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
+    `<path d="M12 6L20.66 1L20.66 8L12 13Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
+    `<path d="M12 6L3.34 1L3.34 8L12 13Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 6L3.34 11L3.34 18L12 13Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  // The cube of `part` in the accent, the region, between two sheets in grey that hang over it: below and above.
+  enclose:
+    `<path d="M12 23.4L1 17L12 10.6L23 17Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.5 8.5L12 12.2L12 20.2L5.5 16.5Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.5 8.5L12 12.2L12 20.2L18.5 16.5Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 13.4L1 7L12 0.6L23 7Z" fill="${GREY_LIGHT}" fill-opacity="0.75" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
   // The cube of `part` cut by a sheet across its middle: the lower part stays grey, the sheet in the accent reaches
   // beyond it, and the upper part that goes is a dashed outline in the accent.
   cutWithSurface:
@@ -1045,6 +1073,12 @@ const BODIES = {
     `<path d="M3.34 12.5L3.34 16.5L12 21.5L20.66 16.5L20.66 12.5L12 17.5Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 17.5L12 21.5" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<circle cx="12" cy="4.5" r="2" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A sheet in the accent whose near edge reaches over to the edge of a grey one, the joint drawn heavily.
+  alignSurface:
+    `<path d="M2.5 13L10 9L14 14L6.5 18.5Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M10 9C13 7.4 15.5 5.5 18 3.5L21.5 8.5C19.5 10.6 17 12.4 14 14Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M10 9L14 14" stroke="${A}" stroke-width="2.4"/>`,
   offsetSurface:
     `<path d="M3.5 17L12 12L20.5 17L12 22Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.5 9L12 4L20.5 9L12 14Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +

@@ -1,7 +1,9 @@
 // GLSL shared by the shaders: the version header, the fixed attribute locations, the microfacet model, sampling of the
 // hemisphere, the slot states, the tables of float records, the relief of cosmetic threads, the section and its caps,
 // tone mapping and the sRGB encoding of the output.
+import type { Vec3 } from '../../api';
 import { SLOT_BODY_SHIFT, SLOT_FLAG_SHEET } from '../../scene/view-geometry';
+import { LUMINANCE_WEIGHTS } from '../materials';
 
 /** The attribute locations, fixed in every vertex shader, so that one vertex array serves all programs. */
 export const ATTRIBUTE_POSITION = 0;
@@ -44,6 +46,37 @@ precision highp int;
 precision highp usampler2D;
 precision highp sampler2D;
 precision highp sampler2DShadow;
+`;
+
+/** A colour as a GLSL constant. */
+export function glslColor([r, g, b]: Vec3): string {
+  return `vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)})`;
+}
+
+/**
+ * A GLSL function `name(t)` that gives the colour at `t` on a ramp of colours in equal steps, from the first at 0 to
+ * the last at 1, those beyond it at its ends.
+ *
+ * # Preconditions
+ * The ramp has at least two colours.
+ */
+export function glslRamp(name: string, colors: readonly Vec3[]): string {
+  return `vec3 ${name}(float t) {
+  const vec3 STOPS[${colors.length}] = vec3[${colors.length}](${colors.map(glslColor).join(', ')});
+  float s = clamp(t, 0.0, 1.0) * ${(colors.length - 1).toFixed(1)};
+  int i = min(int(s), ${colors.length - 2});
+  return mix(STOPS[i], STOPS[i + 1], s - float(i));
+}`;
+}
+
+/** The light by which the simple shadings show form, in view coordinates (any length): upper left in front. */
+export const VIEW_LIGHT = `
+const vec3 VIEW_LIGHT = vec3(-0.35, 0.55, 0.75);
+`;
+
+/** The weights of the linear components in the luminance of a colour (ITU-R BT.709). */
+export const LUMINANCE = `
+const vec3 LUMINANCE = vec3(${LUMINANCE_WEIGHTS.join(', ')});
 `;
 
 /**

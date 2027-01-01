@@ -1,46 +1,50 @@
-//! Pieces of edges: an edge of a body cut at the points that the sketches of a state put on it, so that a field that
-//! takes pieces (the boundary of a fill) can take the edge between two such points. The edge stays one edge of its
-//! body: no feature changes the world for it, and every reference to the edge gets the whole edge.
+//! Pieces of edges: an edge of a Body cut at what lies on it, so that a field that takes pieces (the boundary of a
+//! fill) can take the edge between two such places. The edge stays one edge of its Body: no feature changes the world
+//! for it, and every reference to the edge gets the whole edge.
 //!
-//! **Rule.** An edge is cut at every point that a sketch of the state puts on it ([`Sketch::points_on_sources`]: a
-//! point yielded from the edge alone, as where it pierces the plane of a sketch, or held on a curve converted from
-//! it) where the point lies on the edge within the sum of their tolerances, that of the edge and the linear
-//! resolution within which a solved sketch lies.
+//! **Rule.** An edge is cut ([`CutCurve`]) at
 //!
-//! | Point of a sketch | Cuts |
+//! 1. every point that a sketch of the state puts on it ([`pm_sketch::Sketch::points_on_sources`]: a point yielded from
+//!    the edge alone, as where it pierces the plane of a sketch, or held on a curve converted from it), which lies in
+//!    space within the linear resolution to which a sketch is solved,
+//! 2. every Vertex of another Body, which lies in space within its own tolerance.
+//!
+//! | On the edge | Cuts |
 //! |---|---|
-//! | put on the edge, and on it in space | the edge, at the point |
-//! | put on the edge, but off it in space (on the projection of the edge into a plane the edge does not lie in) | nothing |
-//! | at a vertex of the edge, within the sum of their tolerances | nothing: the edge already ends there |
-//! | at the place of a cut of the same sketch or of an earlier one, within the tolerance | nothing more |
-//! | only near the edge, not put on it by its sketch | nothing |
+//! | a point its sketch put on the edge, and on it in space | the edge, at the point |
+//! | a point its sketch put on the edge, but off it in space (on the projection of the edge into a plane the edge does not lie in) | nothing |
+//! | a point of a sketch that only lies near the edge, not put on it by its sketch | nothing |
+//! | a Vertex of another Body that lies on the edge in space | the edge, at the Vertex |
+//! | a Vertex of the Body of the edge that is no end of it | nothing |
+//! | any of these at a Vertex of the edge, within the sum of their tolerances | nothing: the edge already ends there |
+//! | any of these where something cuts that cuts before it, within the tolerance | nothing more |
 //!
 //! A piece is the edge over the range between two neighbouring cuts, or between a cut and a place where the curve of
 //! the edge does not continue: an end of an open edge, or of a ring edge whose curve has no period. A ring edge on a
 //! periodic curve cut at k ≥ 1 places has k pieces, one of them across the start of its range. An edge without a cut
 //! has no pieces: it is its own only piece.
 //!
-//! **Names.** Each sketch that cuts the edge cuts the pieces the sketches before it left, in the order of the
-//! sketches in the state, as features split faces one after the other: a piece is named after the piece it was cut
-//! from (at first the edge) with a link `Piece` in that sketch whose key is `Evidence::Around` of what bounds it at
-//! its two ends: the points of the sketches at a cut, the vertex at an end of the edge. The pieces cut from one piece
-//! share one split group and are ranked by their boxes where their evidence is equal. A reference to a piece that a
-//! later sketch cut relates to the pieces cut from it as their whole.
+//! **Names.** Those of [`crate::cutting`]: a link `Piece` in every feature that cuts, in the order of the features,
+//! with the evidence of what bounds the piece at its two ends: the points of sketches and the Vertices of other Bodies
+//! at a cut, the Vertex at an end of the edge. A point of a sketch cuts in the name of the sketch, a Vertex in that of
+//! the last feature that occurs in its name.
 //!
-//! **Cost** for an edge, with s sketches and p points put on sources: the resolution of every source of those points as
-//! an edge, a projection onto the edge per point put on it, and per sketch that cuts it a box per new piece and a split
-//! group. The pieces are formed when they are asked for and not kept, as the state changes in place while a feature
-//! runs.
+//! **Cost.** The pieces of all edges of a state are formed together when the first is asked for, and kept until the
+//! state changes. With s sketches and p points put on sources: the resolution of every source of those points as an
+//! edge. A state of one Body adds nothing to it. With several Bodies, v Vertices and e edges: a pass over the Vertices
+//! for the box of those of each Body, a query of these boxes per edge, and only for the Bodies whose Vertices come
+//! near an edge of another a [`BoxTree`] of their Vertices and a query of it per such edge; for 40 Bodies of 500 Faces
+//! each some ten milliseconds. Per edge that something comes near the cost of [`CutCurve::cut`], some 30 µs per cut,
+//! most of it for the names.
 
-use std::cmp::Ordering;
-use std::sync::Arc;
+use std::collections::BTreeMap;
 
-use pm_face_algorithms::prelude::*;
 use pm_geometry::CurveEval;
-use pm_naming::{EntityKind, Evidence, Link, LinkKind, Name, NameBody, Reference, SplitGroup};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3, compare_exact};
-use pm_topology::EdgeId;
+use pm_naming::{EntityKind, Name, Reference};
+use pm_numerics::{Box3, BoxTree, LINEAR_RESOLUTION};
+use pm_topology::{BodyId, EdgeId, EdgeRef, VertexId, VertexRef};
 
+use crate::cutting::{CutCurve, Cutter, Stage, cut_from, lies_within};
 use crate::reference::{FeaturesReference, Located, Need};
 use crate::state::{State, sketch_index};
 
@@ -49,7 +53,7 @@ use crate::state::{State, sketch_index};
 ///
 /// Invariant: t0 < t1; the range lies in that of the edge, for a ring edge on a periodic curve possibly across the start
 /// of its range (t1 beyond the end of the range by less than a period); `name` is the name of the edge with one link
-/// `Piece` per sketch that cut it. Established by [`State::edge_pieces`].
+/// `Piece` per feature that cut it. Established by [`State::edge_pieces`].
 ///
 /// # Cost
 /// A name, an ID and two numbers, about 32 bytes.
@@ -65,35 +69,28 @@ pub struct EdgePiece {
     pub t1: f64,
 }
 
-/// A point of a sketch on an edge before it is decided whether it lies on it in space: the index of the sketch in the
-/// state, the edge, the name of the point and where it lies in the world.
-type PutOn = (usize, EdgeId, Name, Vec3);
-
-/// A place where a sketch cuts an edge: the parameter on the edge, the point of the edge there and the names of the
-/// points of the sketch there.
-struct Cut {
-    t: f64,
-    at: Vec3,
-    names: Vec<Name>,
+/// An edge that something cuts.
+///
+/// Invariant: `pieces` are the pieces of the edge along it, at least one, as `cutters`, in the order in which they cut,
+/// cut them. Established by [`State::formed_edge_pieces`].
+#[derive(Clone, Debug)]
+pub(crate) struct CutEdge {
+    pieces: Vec<EdgePiece>,
+    /// What may cut the edge.
+    cutters: Vec<Cutter>,
+    /// The period of the curve of a ring edge that ends nowhere.
+    period: Option<f64>,
 }
 
-/// What bounds a piece at one end while the sketches cut it: the names of the points of the sketches or the vertex
-/// there (none where a ring edge on a curve without a period ends), the point of the edge there and the tolerance
-/// within which a cut lies at that end.
-#[derive(Clone)]
-struct Bound {
-    names: Vec<Name>,
-    at: Vec3,
-    tol: f64,
-}
+/// Every edge of a state that something cuts.
+pub(crate) type CutEdges = BTreeMap<EdgeId, CutEdge>;
 
-/// A piece while the sketches cut it: its name, its range and what bounds it at its start and its end; none for the
-/// whole of a ring edge on a periodic curve, which no place bounds.
-struct Stage {
-    name: Name,
-    t0: f64,
-    t1: f64,
-    ends: Option<[Bound; 2]>,
+/// The Vertices of one Body, to find those near an edge of another.
+struct BodyVertices {
+    body: BodyId,
+    vertices: Vec<VertexId>,
+    /// The boxes of the Vertices, each grown by the tolerance of its Vertex.
+    boxes: Vec<Box3>,
 }
 
 impl State {
@@ -101,124 +98,170 @@ impl State {
     /// piece.
     ///
     /// # Preconditions
-    /// The edge lives in this state and has its name.
+    /// The edge lives in this state.
     ///
     /// # Cost
-    /// See the module.
-    pub fn edge_pieces(&self, edge: EdgeId) -> Vec<EdgePiece> {
-        let cuts = self.cuts_of(edge, &self.points_put_on_edges());
-        if cuts.is_empty() {
-            return Vec::new();
-        }
-        let e = self.world().edge(edge);
-        let curve = e.curve();
-        let name = self.name_of(Located::Edge(edge));
-        let frame = self.frame_of(&name);
-        let place = |vertex: Option<pm_topology::VertexRef<'_>>, t: f64| match vertex {
-            Some(v) => Bound {
-                names: vec![self.name_of(Located::Vertex(v.id()))],
-                at: v.point(),
-                tol: v.tolerance() + LINEAR_RESOLUTION,
-            },
-            None => Bound {
-                names: Vec::new(),
-                at: curve.eval(t),
-                tol: e.tolerance() + LINEAR_RESOLUTION,
-            },
-        };
-        // A ring edge on a periodic curve has no place where it ends; every other edge ends where its range does.
-        let period = match (e.start(), e.end()) {
-            (None, None) => curve.period(),
-            _ => None,
-        };
-        let ends = period
-            .is_none()
-            .then(|| [place(e.start(), e.t0()), place(e.end(), e.t1())]);
-        let mut stages = vec![Stage {
-            name,
-            t0: e.t0(),
-            t1: e.t1(),
-            ends,
-        }];
-        let tol = e.tolerance() + LINEAR_RESOLUTION;
-        for (s, places) in cuts {
-            let sketch = &self.sketch_at(sketch_index(s)).name;
-            let mut next = Vec::with_capacity(stages.len() + places.len());
-            for stage in stages {
-                next.extend(cut_stage(stage, &places, period, sketch, &frame, curve, tol));
-            }
-            stages = next;
-        }
-        stages
-            .into_iter()
-            .map(|s| EdgePiece {
-                name: s.name,
-                edge,
-                t0: s.t0,
-                t1: s.t1,
-            })
-            .collect()
+    /// On the first call for a state that of all its pieces (see the module), afterwards a lookup.
+    pub fn edge_pieces(&self, edge: EdgeId) -> &[EdgePiece] {
+        self.cuts_of_edges().get(&edge).map_or(&[], |cut| cut.pieces.as_slice())
     }
 
-    /// Every edge of the state that a sketch cuts (see the module), each once, in the order of their IDs.
+    /// Every edge of the state that something cuts (see the module), each once, in the order of their IDs.
     ///
     /// # Cost
-    /// That of [`State::edge_pieces`] for the edges sketches put points on.
+    /// As [`State::edge_pieces`], and a list of the edges.
     pub fn cut_edges(&self) -> Vec<EdgeId> {
-        let put = self.points_put_on_edges();
-        let mut edges: Vec<EdgeId> = put.iter().map(|&(_, e, _, _)| e).collect();
-        edges.sort();
-        edges.dedup();
-        edges.retain(|&e| !self.cuts_of(e, &put).is_empty());
-        edges
+        self.cuts_of_edges().keys().copied().collect()
     }
 
     /// The piece `index` of [`State::edge_pieces`] of `edge`.
     ///
     /// # Preconditions
     /// The edge has more than `index` pieces: the index comes from this state (a [`Located::EdgePiece`] of it).
-    pub(crate) fn edge_piece(&self, edge: EdgeId, index: u32) -> EdgePiece {
+    pub(crate) fn edge_piece(&self, edge: EdgeId, index: u32) -> &EdgePiece {
         self.edge_pieces(edge)
-            .into_iter()
-            .nth(index as usize)
+            .get(index as usize)
             .expect("a located piece of an edge is one of the pieces of its edge in its state")
     }
 
-    /// The piece of an edge named `name`, if the name has the form of one: links `Piece` of sketches of the state with
-    /// the evidence `Around` on the name of an edge of the state.
+    /// The piece of an edge named `name`, if the name has the form of one: links `Piece` with the evidence `Around` on
+    /// the name of an edge of the state. An edge that a feature split has such links of its own; the edge is the one
+    /// with the longest name that has a piece `name`.
     ///
     /// # Cost
-    /// O(links of the name), a lookup of the edge and [`State::edge_pieces`] of it.
+    /// A lookup in the index per link of the name, and [`State::edge_pieces`] where one finds an edge.
     pub(crate) fn locate_edge_piece(&self, name: &Name) -> Option<Located> {
         let mut base = name;
-        while let NameBody::Linked { base: inner, link } = base.body()
-            && link.kind() == LinkKind::Piece
-            && matches!(link.key().evidence, Evidence::Around(_))
-            && self.sketch(link.feature()).is_some()
-        {
-            base = inner;
+        while let Some((whole, _)) = cut_from(base) {
+            base = whole;
+            if let Some(Located::Edge(edge)) = self.locate_indexed(base)
+                && let Some(index) = self.edge_pieces(edge).iter().position(|p| p.name == *name)
+            {
+                return Some(Located::EdgePiece(edge, sketch_index(index)));
+            }
         }
-        if base == name {
-            return None;
-        }
-        let Some(Located::Edge(edge)) = self.locate(base) else {
-            return None;
-        };
-        let index = self.edge_pieces(edge).iter().position(|p| p.name == *name)?;
-        Some(Located::EdgePiece(edge, sketch_index(index)))
+        None
     }
 
-    /// The points the sketches of the state put on edges ([`Sketch::points_on_sources`]), each source resolved as an edge
-    /// in this state, before it is decided whether they lie on them in space: in the order of the sketches and of their
-    /// points, each where it lies in space ([`crate::SketchPlace::point_in_space`]); a point on a source that resolves
-    /// to several edges once per edge, and none on a source that resolves to no edge or not reliably, nor a point of a
-    /// Surface Sketch beyond its Faces.
+    /// The pieces of an edge that lie in the piece named `name` ([`State::pieces_within`]).
+    ///
+    /// # Cost
+    /// A lookup in the index per link of the name, [`State::edge_pieces`] and [`CutCurve::cut`] where one finds an
+    /// edge.
+    pub(crate) fn edge_pieces_within(&self, name: &Name) -> Option<Vec<Located>> {
+        let mut base = name;
+        let mut by = Vec::new();
+        while let Some((whole, feature)) = cut_from(base) {
+            base = whole;
+            by.push(feature);
+            if let Some(Located::Edge(edge)) = self.locate_indexed(base)
+                && let Some(cut) = self.cuts_of_edges().get(&edge)
+            {
+                let of_name = |_: &CutCurve<'_>| cut.cutters.iter().filter(|c| by.contains(&&c.by)).cloned().collect();
+                let then = self.cut_edge(self.world().edge(edge), of_name)?;
+                if let Some(whole) = then.pieces.iter().find(|p| p.name == *name) {
+                    return Some(
+                        (0..)
+                            .zip(&cut.pieces)
+                            .filter(|(_, p)| lies_within((p.t0, p.t1), (whole.t0, whole.t1), cut.period))
+                            .map(|(index, _)| Located::EdgePiece(edge, index))
+                            .collect(),
+                    );
+                }
+            }
+        }
+        None
+    }
+
+    /// The pieces of all edges of this state (see the module).
+    ///
+    /// # Cost
+    /// See the module.
+    pub(crate) fn formed_edge_pieces(&self) -> CutEdges {
+        let mut near: BTreeMap<EdgeId, (Vec<Cutter>, Vec<VertexId>)> = BTreeMap::new();
+        for (edge, cutter) in self.points_put_on_edges() {
+            near.entry(edge).or_default().0.push(cutter);
+        }
+        for (edge, vertices) in self.vertices_near_edges() {
+            near.entry(edge).or_default().1.extend(vertices);
+        }
+        near.into_iter()
+            .filter_map(|(edge, (points, vertices))| {
+                let cutters = |cut: &CutCurve<'_>| self.in_cutting_order(cut, points, &vertices);
+                Some((edge, self.cut_edge(self.world().edge(edge), cutters)?))
+            })
+            .collect()
+    }
+
+    /// The edge `e` cut by those of `cutters` that lie on it, given for its curve in the order in which they cut; none
+    /// if nothing cuts it, or while a running feature has not named it.
+    ///
+    /// # Cost
+    /// That of `cutters` and of [`CutCurve::cut`].
+    fn cut_edge(&self, e: EdgeRef<'_>, cutters: impl FnOnce(&CutCurve<'_>) -> Vec<Cutter>) -> Option<CutEdge> {
+        let name = e.name()?;
+        let curve = e.curve();
+        // A ring edge on a periodic curve has no place where it ends; every other edge ends where its range does.
+        let period = match (e.start(), e.end()) {
+            (None, None) => curve.period(),
+            _ => None,
+        };
+        let end = |vertex: Option<VertexRef<'_>>, t: f64| match vertex {
+            Some(v) => (v.point(), v.tolerance()),
+            None => (curve.eval(t), e.tolerance()),
+        };
+        let named = |vertex: Option<VertexRef<'_>>| vertex.and_then(|v| v.name().cloned()).into_iter().collect();
+        let (ends, names) = match period {
+            Some(_) => (Vec::new(), None),
+            None => (
+                vec![end(e.start(), e.t0()), end(e.end(), e.t1())],
+                Some([named(e.start()), named(e.end())]),
+            ),
+        };
+        let whole = Stage {
+            name: name.clone(),
+            t0: e.t0(),
+            t1: e.t1(),
+            ends: names,
+        };
+        let cut = CutCurve {
+            curve,
+            range: (e.t0(), e.t1()),
+            tol: e.tolerance(),
+            ends,
+            period,
+            frame: self.frame_of(name),
+        };
+        let cutters = cutters(&cut);
+        let pieces: Vec<EdgePiece> = cut
+            .cut(vec![whole], &cutters)
+            .into_iter()
+            .filter(|stage| stage.name != *name)
+            .map(|stage| EdgePiece {
+                name: stage.name,
+                edge: e.id(),
+                t0: stage.t0,
+                t1: stage.t1,
+            })
+            .collect();
+        (!pieces.is_empty()).then_some(CutEdge {
+            pieces,
+            cutters,
+            period,
+        })
+    }
+
+    /// The points the sketches of the state put on edges ([`pm_sketch::Sketch::points_on_sources`]), each source
+    /// resolved as an edge in this state, before it is decided whether they lie on them in space: in the order of the
+    /// sketches and of their points, each where it lies in space ([`crate::SketchPlace::point_in_space`]); a point on a
+    /// source that resolves to several edges once per edge, and none on a source that resolves to no edge or not
+    /// reliably, nor a point of a Surface Sketch beyond its Faces.
     ///
     /// # Cost
     /// A resolution per source of a point put on one, per sketch.
-    fn points_put_on_edges(&self) -> Vec<PutOn> {
+    fn points_put_on_edges(&self) -> Vec<(EdgeId, Cutter)> {
         let mut put = Vec::new();
-        for (s, entry) in self.sketches().enumerate() {
+        for entry in self.sketches() {
             let sketch = &entry.sketch;
             let mut resolved: Vec<(Name, Vec<EdgeId>)> = Vec::new();
             for on in sketch.points_on_sources() {
@@ -236,7 +279,13 @@ impl State {
                     continue;
                 };
                 for edge in edges {
-                    put.push((s, edge, point.name.clone(), at));
+                    let cutter = Cutter {
+                        by: entry.name.clone(),
+                        name: point.name.clone(),
+                        at,
+                        tol: LINEAR_RESOLUTION,
+                    };
+                    put.push((edge, cutter));
                 }
             }
         }
@@ -265,176 +314,81 @@ impl State {
         )
     }
 
-    /// The places where the sketches cut `edge`, of the points `put` on edges: per sketch that cuts it, in the order of
-    /// the sketches, its places along the edge, points at one place within the tolerance of the edge merged into one.
-    /// On a ring edge on a periodic curve the parameter of a place lies in [t0, t1): the end of its range is its
-    /// start.
+    /// The Vertices of other Bodies whose box touches that of an edge, each grown by its tolerance, in the order of the
+    /// Bodies and of the IDs of their Vertices: before it is decided whether they lie on the edge. None in a state of
+    /// fewer than two Bodies.
     ///
     /// # Cost
-    /// O(points put on edges), and a projection onto the edge per point put on it.
-    fn cuts_of(&self, edge: EdgeId, put: &[PutOn]) -> Vec<(usize, Vec<Cut>)> {
-        let e = self.world().edge(edge);
-        let tol = e.tolerance() + LINEAR_RESOLUTION;
-        let at_vertex = |p: Vec3| {
-            e.vertices()
-                .any(|v| p.coincides(v.point(), v.tolerance() + LINEAR_RESOLUTION))
-        };
-        let periodic = e.start().is_none() && e.curve().period().is_some();
-        let mut cuts: Vec<(usize, Vec<Cut>)> = Vec::new();
-        for (s, _, name, p) in put.iter().filter(|&&(_, on, _, _)| on == edge) {
-            if at_vertex(*p) {
-                continue;
-            }
-            let (t, _) = e.project(*p);
-            let at = e.curve().eval(t);
-            // The projection holds its parameter in the closed range of the edge; on a periodic ring its end is its
-            // start, at the same point.
-            let t = if periodic
-                && compare_exact(
-                    t,
-                    e.t1(),
-                    "a parameter held in a range, at its end exactly where it was held there",
-                ) == Ordering::Equal
-            {
-                e.t0()
-            } else {
-                t
-            };
-            if !p.coincides(at, tol) {
-                continue;
-            }
-            let cut = Cut {
-                t,
-                at,
-                names: vec![name.clone()],
-            };
-            match cuts.last_mut() {
-                Some((last, places)) if last == s => places.push(cut),
-                _ => cuts.push((*s, vec![cut])),
-            }
+    /// See the module.
+    fn vertices_near_edges(&self) -> Vec<(EdgeId, Vec<VertexId>)> {
+        let mut near = Vec::new();
+        let of_bodies = self.vertices_of_bodies();
+        // One Body with Vertices is enough: the edges of another may be rings without any.
+        if of_bodies.is_empty() {
+            return near;
         }
-        for (_, places) in &mut cuts {
-            places.sort_by(|a, b| {
-                compare_exact(
-                    a.t,
-                    b.t,
-                    "parameters of projections onto one curve, sorted; places within the tolerance are merged after",
-                )
-            });
-            let mut merged: Vec<Cut> = Vec::with_capacity(places.len());
-            for cut in places.drain(..) {
-                match merged.last_mut() {
-                    Some(last) if last.at.coincides(cut.at, tol) => last.names.extend(cut.names),
-                    _ => merged.push(cut),
+        let world = self.world();
+        let hulls = of_bodies
+            .iter()
+            .map(|b| b.boxes.iter().fold(Box3::empty(), |hull, b| hull.union(b)))
+            .collect();
+        let hulls = BoxTree::new(hulls);
+        // The Vertices of a Body that no edge of another comes near need no tree.
+        let mut trees: Vec<Option<BoxTree>> = vec![None; of_bodies.len()];
+        let (mut bodies, mut vertices) = (Vec::new(), Vec::new());
+        for (edge, _) in world.edges().iter() {
+            let e = world.edge(edge);
+            let own = body_of(e);
+            let region = e.space_box().expanded(e.tolerance());
+            hulls.query_into(&region, &mut bodies);
+            for &b in &bodies {
+                let other = &of_bodies[b];
+                if own == Some(other.body) {
+                    continue;
+                }
+                trees[b]
+                    .get_or_insert_with(|| BoxTree::new(other.boxes.clone()))
+                    .query_into(&region, &mut vertices);
+                if !vertices.is_empty() {
+                    near.push((edge, vertices.iter().map(|&v| other.vertices[v]).collect()));
                 }
             }
-            // A ring edge: the first and the last place may be one across the start of its range.
-            if merged.len() > 1 && e.start().is_none() && merged[0].at.coincides(merged[merged.len() - 1].at, tol) {
-                let last = merged.pop().expect("more than one place");
-                merged[0].names.extend(last.names);
-            }
-            *places = merged;
         }
-        cuts
+        near
+    }
+
+    /// The Vertices of every Body of the state that has some, in the order of the IDs of the Bodies; none in a state of
+    /// fewer than two Bodies, where no Vertex is one of another Body.
+    ///
+    /// # Cost
+    /// O(Vertices of the world).
+    fn vertices_of_bodies(&self) -> Vec<BodyVertices> {
+        if self.bodies().len() < 2 {
+            return Vec::new();
+        }
+        let world = self.world();
+        let mut of_bodies: BTreeMap<BodyId, BodyVertices> = BTreeMap::new();
+        for (id, _) in world.vertices().iter() {
+            let v = world.vertex(id);
+            let Some(body) = v.edges().next().and_then(body_of) else {
+                continue;
+            };
+            let of_body = of_bodies.entry(body).or_insert_with(|| BodyVertices {
+                body,
+                vertices: Vec::new(),
+                boxes: Vec::new(),
+            });
+            of_body.vertices.push(id);
+            of_body.boxes.push(Box3::from_point(v.point()).expanded(v.tolerance()));
+        }
+        of_bodies.into_values().collect()
     }
 }
 
-/// The pieces `stage` is cut into at the places `places` of the sketch `sketch` that lie inside it, along it; `stage`
-/// itself if none does. `period` is that of the curve of a ring edge on a periodic curve, whose whole has no ends;
-/// `frame` the frame of the boxes that rank pieces of equal evidence; `tol` the tolerance within which a place lies at
-/// an end of the stage or at another place.
+/// The Body of the edge; none for an edge that bounds no Face, e.g. while a feature builds.
 ///
 /// # Cost
-/// O(places), a box per new piece and a split group.
-fn cut_stage(
-    stage: Stage,
-    places: &[Cut],
-    period: Option<f64>,
-    sketch: &Name,
-    frame: &pm_numerics::Transform,
-    curve: &pm_geometry::Curve,
-    tol: f64,
-) -> Vec<Stage> {
-    // The places inside the stage, with their parameters in its range: beyond the start of the range of a ring edge one
-    // period on.
-    let inside: Vec<(f64, &Cut)> = places
-        .iter()
-        .filter_map(|cut| match &stage.ends {
-            None => Some((cut.t, cut)),
-            Some([start, end]) => {
-                if cut.at.coincides(start.at, start.tol) || cut.at.coincides(end.at, end.tol) {
-                    return None;
-                }
-                let t = [Some(cut.t), period.map(|p| cut.t + p)]
-                    .into_iter()
-                    .flatten()
-                    .find(|&t| {
-                        compare_exact(
-                            t,
-                            stage.t0,
-                            "a parameter against the end of a range, off it by the tolerance",
-                        ) == Ordering::Greater
-                            && compare_exact(
-                                t,
-                                stage.t1,
-                                "a parameter against the end of a range, off it by the tolerance",
-                            ) == Ordering::Less
-                    })?;
-                Some((t, cut))
-            }
-        })
-        .collect();
-    if inside.is_empty() {
-        return vec![stage];
-    }
-    let bound = |cut: &Cut| Bound {
-        names: cut.names.clone(),
-        at: cut.at,
-        tol,
-    };
-    // The ranges and bounds of the new pieces along the stage.
-    let mut pieces: Vec<(f64, f64, Bound, Bound)> = Vec::with_capacity(inside.len() + 1);
-    match &stage.ends {
-        Some([start, end]) => {
-            let mut from = (stage.t0, start.clone());
-            for &(t, cut) in &inside {
-                pieces.push((from.0, t, from.1, bound(cut)));
-                from = (t, bound(cut));
-            }
-            pieces.push((from.0, stage.t1, from.1, end.clone()));
-        }
-        None => {
-            let period = period.expect("only the whole of a ring edge on a periodic curve has no ends");
-            for (k, &(t, cut)) in inside.iter().enumerate() {
-                let (next, after) = match inside.get(k + 1) {
-                    Some(&(t, c)) => (t, c),
-                    None => (inside[0].0 + period, inside[0].1),
-                };
-                pieces.push((t, next, bound(cut), bound(after)));
-            }
-        }
-    }
-    let evidence = pieces
-        .iter()
-        .map(|(_, _, a, b)| Evidence::around(a.names.iter().chain(&b.names).cloned().collect()))
-        .collect();
-    let in_frame = curve.transformed(frame);
-    let boxes: Vec<Box3> = pieces
-        .iter()
-        .map(|&(t0, t1, _, _)| in_frame.bounding_box(t0, t1))
-        .collect();
-    let group = Arc::new(SplitGroup::ranked(evidence, boxes));
-    pieces
-        .into_iter()
-        .zip(group.keys())
-        .map(|((t0, t1, a, b), key)| Stage {
-            name: Name::linked(
-                stage.name.clone(),
-                Link::new(LinkKind::Piece, sketch.clone(), key.clone(), Some(Arc::clone(&group))),
-            ),
-            t0,
-            t1,
-            ends: Some([a, b]),
-        })
-        .collect()
+/// O(1).
+fn body_of(e: EdgeRef<'_>) -> Option<BodyId> {
+    e.faces().next().map(|f| f.body().id())
 }

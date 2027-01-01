@@ -75,7 +75,8 @@ use pm_cache::Cache;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Range, Transform, UpperBound,
     Vec2, Vec3, bernstein_product, binomial, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    equal_exact, larger_exact, part_bound, same_parameter, smaller_exact, smallest_exact, total_order_key,
+    equal_exact, gauss_legendre, larger_exact, part_bound, same_parameter, smaller_exact, smallest_exact,
+    total_order_key,
 };
 
 use crate::approximation::HigherDerivativeBounds;
@@ -85,7 +86,6 @@ use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATI
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{SurfaceEval, derivatives_point_by_point};
 use crate::knots::{Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, check_weights};
-use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, fade};
 use crate::nurbs_axis::{Axis, End, Kind, Piece, Place};
@@ -309,9 +309,12 @@ pub struct NurbsSurface {
     points: Vec<Vec3>,
     weights: Vec<f64>,
     core: Domain,
-    /// Sides where the first two control rows each reduce to a point with one weight. The normal
+    /// Sides where the first two control rows each reduce to a point, with weights of the same ratios. The normal
     /// numerator has a second factor of the distance from that side, verified at construction.
     second_order_poles: [bool; 4],
+    /// Whether the surface is rational with the same weights in every row of its control points, to the bit: they change
+    /// only along v. Established at construction, and handed to its patches ([`Patch`]).
+    weights_only_across: bool,
     transitions: [[Option<f64>; 2]; 2],
     regular: Cache<RegularRange>,
     /// Per pair of knot intervals what the bounds over a region take from it, its piece in Bernstein form, the values
@@ -559,24 +562,21 @@ impl NurbsSurface {
             poles[SurfaceSide::VMax.index()] = one_point(&points, (0..nu).map(|i| i * nv + nv - 1));
         }
         // A constant inner row makes the transverse derivative constant along a collapsed side. With weights the
-        // quotient still varies along that side, unless those of both rows are constant as well.
+        // quotient still varies along that side, unless they have the same ratios in both rows.
         let mut second_order_poles = [false; 4];
         let row = |i: usize| (0..nv).map(move |j| i * nv + j);
         let column = |j: usize| (0..nu).map(move |i| i * nv + j);
         if u_knots.degree() >= 2 {
             for (side, [outer, inner]) in [(0, [0, 1]), (1, [nu - 1, nu - 2])] {
-                second_order_poles[side] = poles[side]
-                    && one_point(&points, row(inner))
-                    && one_weight(&weights, row(outer))
-                    && one_weight(&weights, row(inner));
+                second_order_poles[side] =
+                    poles[side] && one_point(&points, row(inner)) && same_shares(&weights, row(outer), row(inner));
             }
         }
         if v_knots.degree() >= 2 {
             for (side, [outer, inner]) in [(2, [0, 1]), (3, [nv - 1, nv - 2])] {
                 second_order_poles[side] = poles[side]
                     && one_point(&points, column(inner))
-                    && one_weight(&weights, column(outer))
-                    && one_weight(&weights, column(inner));
+                    && same_shares(&weights, column(outer), column(inner));
             }
         }
         let transitions = [
@@ -587,6 +587,14 @@ impl NurbsSurface {
             range: Self::knot_box(&u_knots, &v_knots),
             limits: poles.map(|pole| pole.then_some(DomainLimit::Pole)),
         };
+        let weights_only_across = !weights.is_empty()
+            && weights.chunks_exact(nv).all(|row| {
+                equal_exact(
+                    row,
+                    &weights[..nv],
+                    "weights as given: the denominator is a function of v alone where all rows have the same",
+                )
+            });
         let surface = NurbsSurface {
             u_knots,
             v_knots,
@@ -594,6 +602,7 @@ impl NurbsSurface {
             weights,
             core,
             second_order_poles,
+            weights_only_across,
             transitions,
             regular: Cache::new(),
             spans: Cache::new(),
@@ -674,6 +683,43 @@ impl NurbsSurface {
     /// True if the surface has weights.
     pub fn is_rational(&self) -> bool {
         !self.weights.is_empty()
+    }
+
+    /// Whether the surface comes back to itself along `axis`: a periodic direction, or an open one whose first and last
+    /// row of control points are the same points within the linear resolution, with the same weights within the
+    /// parameter resolution, so that both ends are one curve. How it goes on across that curve is not asked.
+    ///
+    /// # Cost
+    /// O(control points of a row), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{KnotVector, NurbsSurface, ParameterAxis};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A band 1 high along a closed cubic.
+    /// let around = KnotVector::clamped_uniform(3, 1).expect("valid");
+    /// let up = KnotVector::clamped_uniform(1, 1).expect("valid");
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ZERO];
+    /// let points = corners.iter().flat_map(|&p| [p, p + Vec3::Z]).collect();
+    /// let band = NurbsSurface::new(around.into(), up.into(), points, Vec::new()).expect("a surface");
+    /// assert!(band.closes(ParameterAxis::U));
+    /// assert!(!band.closes(ParameterAxis::V));
+    /// ```
+    pub fn closes(&self, axis: ParameterAxis) -> bool {
+        let (count_u, count_v) = (self.u_knots.count(), self.v_knots.count());
+        let same = |a: usize, b: usize| {
+            self.points[a].coincides(self.points[b], LINEAR_RESOLUTION)
+                && (self.weights.is_empty() || same_parameter(self.weights[a], self.weights[b]))
+        };
+        match axis {
+            ParameterAxis::U => {
+                self.u_knots.is_periodic() || (0..count_v).all(|j| same(j, (count_u - 1) * count_v + j))
+            }
+            ParameterAxis::V => {
+                self.v_knots.is_periodic() || (0..count_u).all(|i| same(i * count_v, i * count_v + count_v - 1))
+            }
+        }
     }
 
     /// The surface over [lo, hi] of the direction `axis` and the whole range of the other as a surface of its own,
@@ -789,11 +835,133 @@ impl NurbsSurface {
         NurbsSurface::new(u_knots, v_knots, points, weights)
     }
 
+    /// The translational surface S(u, v) = C(u) + P(v) − P(`at`) of the curves `profile` (C) and `path` (P) over the
+    /// part `region` of their ranges, exact: over the knots of the profile in u and those of the path in v, with the
+    /// control points Cᵢ + Pⱼ − P(`at`) and the weights aᵢ · bⱼ, none where neither curve is rational. For then the sum
+    /// Σ aᵢ·bⱼ·(Cᵢ + Pⱼ)·Nᵢ·Nⱼ over Σ aᵢ·bⱼ·Nᵢ·Nⱼ parts into the two curves. So its control points are as few as those
+    /// of its curves, and its curves of u and of v are the two curves moved.
+    ///
+    /// # Parameters
+    /// - `profile`: the curve C along u.
+    /// - `path`: the curve P along v.
+    /// - `at`: the parameter of the path where the profile lies as given.
+    /// - `region`: the part of the parameter plane the surface is of use over.
+    ///
+    /// # Returns
+    /// The surface; none where a curve winds, i.e. repeats moved, or where the surface is not proven regular over the
+    /// region: a tangent of the profile is parallel to one of the path there, or nearly.
+    ///
+    /// # Preconditions
+    /// Those of [`NurbsSurface::new_over`] on `region`; `at` lies in the domain of the path.
+    ///
+    /// # Cost
+    /// One control point per pair of control points of the curves, and that of [`NurbsSurface::new_over`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, NurbsCurve, NurbsSurface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // Two parabolas, one in y = 0 and one in x = 0: nine control points.
+    /// let profile = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X, Vec3::new(2.0, 0.0, 1.0)]).expect("regular");
+    /// let path = NurbsCurve::bezier(vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 2.0,
+    /// 1.0)]).expect("regular"); let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)); let s =
+    /// NurbsSurface::translational(&profile, &path, 0.0, region).expect("the tangents cross");
+    /// assert_eq!(s.points().len(), 9); let moved = profile.eval(0.3) + path.eval(0.8) - path.eval(0.0);
+    /// assert!(s.eval(0.3, 0.8).dist(moved) < 1e-14);
+    /// ```
+    pub fn translational(profile: &NurbsCurve, path: &NurbsCurve, at: f64, region: Box2) -> Option<NurbsSurface> {
+        let winds = |curve: &NurbsCurve| {
+            compare_exact(
+                curve.winding().length(),
+                0.0,
+                "the winding of a curve as stored: zero where it does not wind",
+            ) != Ordering::Equal
+        };
+        if winds(profile) || winds(path) {
+            return None;
+        }
+        let start = path.eval(at);
+        let (rows, columns) = (profile.points().len() as isize, path.points().len() as isize);
+        let cells = (0..rows).flat_map(|i| (0..columns).map(move |j| (i, j)));
+        let points = cells
+            .clone()
+            .map(|(i, j)| profile.point(i) + (path.point(j) - start))
+            .collect();
+        let weights = if profile.is_rational() || path.is_rational() {
+            cells.map(|(i, j)| profile.weight(i) * path.weight(j)).collect()
+        } else {
+            Vec::new()
+        };
+        NurbsSurface::new_over(
+            Arc::clone(profile.knots()),
+            Arc::clone(path.knots()),
+            points,
+            weights,
+            region,
+        )
+        .ok()
+    }
+
     /// The range of the knots in u and in v: the part of the surface its control points define, without the
     /// extension; one period in a periodic direction. Finite, e.g. for searching the whole surface as a file defines
     /// it.
     pub fn knot_range(&self) -> Box2 {
         Self::knot_box(&self.u_knots, &self.v_knots)
+    }
+
+    /// ∫ |∇h|² dA over the whole range of the knots, in 1/mm²: how much the curvature of the surface changes over its own
+    /// area ([`SurfaceDerivatives::squared_curvature_change`]), whatever its parameters. It is 0 for planes, spheres and
+    /// cylinders of revolution, and a surface twice as large has a quarter of it.
+    ///
+    /// # Parameters
+    /// - `nodes`: the nodes of Gauss per knot interval and direction. The integrand is no polynomial: the more a surface
+    ///   turns within an interval, the more it takes.
+    ///
+    /// # Returns
+    /// None where a place has no curvature.
+    ///
+    /// # Preconditions
+    /// `nodes` ≥ 1.
+    ///
+    /// # Cost
+    /// `nodes`² evaluations of the third derivatives per pair of knot intervals.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NurbsSurface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let span = Arc::new(KnotVector::clamped_uniform(1, 1).expect("one span"));
+    /// let corners = [(0.0, 0.0), (0.0, 5.0), (9.0, 0.0), (9.0, 5.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    /// let plane = NurbsSurface::new(span.clone(), span, corners.to_vec(), Vec::new()).expect("a patch");
+    /// assert!(plane.curvature_variation(4).expect("regular") < 1e-20);
+    /// ```
+    pub fn curvature_variation(&self, nodes: usize) -> Option<f64> {
+        let (us, vs) = self.spans(self.knot_range());
+        let (x, w) = gauss_legendre(nodes);
+        let places = |breaks: &[f64]| -> Vec<(f64, f64)> {
+            let within = |ends: &[f64]| {
+                let (middle, half) = ((ends[0] + ends[1]) / 2.0, (ends[1] - ends[0]) / 2.0);
+                x.iter()
+                    .zip(&w)
+                    .map(|(x, w)| (middle + half * x, half * w))
+                    .collect::<Vec<_>>()
+            };
+            breaks.windows(2).flat_map(within).collect()
+        };
+        let (us, vs) = (places(&us), places(&vs));
+        let mut sum = 0.0;
+        for &(u, along_u) in &us {
+            for &(v, along_v) in &vs {
+                let d = self.derivatives(u, v, MAX_DERIVATIVE_ORDER);
+                let area = d.at(1, 0).cross(d.at(0, 1)).length();
+                sum += d.squared_curvature_change()? * area * along_u * along_v;
+            }
+        }
+        Some(sum)
     }
 
     fn knot_box(u: &KnotVector, v: &KnotVector) -> Box2 {
@@ -802,7 +970,7 @@ impl NurbsSurface {
     }
 
     /// Keep a verified rectangle of data without recomputing the control
-    /// points. Its open sides are [`DomainLimit::EndOfData`]. Periodic
+    /// points. Its open sides are [`DomainLimit::EndOfData`], a pole aside. Periodic
     /// directions repeat over their full original period.
     ///
     /// # Parameters
@@ -814,9 +982,10 @@ impl NurbsSurface {
     /// still describe the full polynomials for extraction.
     ///
     /// # Preconditions
-    /// The Surface has no poles. The finite rectangle has resolved
-    /// widths, lies within the defined region and spans the original
-    /// knot interval in every periodic direction.
+    /// The finite rectangle has resolved widths, lies within the
+    /// defined region, reaches every pole of the Surface and spans the
+    /// original knot interval in every periodic direction. A side that
+    /// is a pole stays one: the Surface ends there in a point.
     ///
     /// # Cost
     /// Constant time and storage. No knot insertion.
@@ -836,10 +1005,6 @@ impl NurbsSurface {
     /// assert_eq!(domain.limit(SurfaceSide::VMax),Some(DomainLimit::EndOfData));
     /// ```
     pub fn limited_to_data(mut self, region: Box2) -> Self {
-        assert!(
-            !self.core.limits.contains(&Some(DomainLimit::Pole)),
-            "data for a regular patch have no collapsed sides"
-        );
         assert!(
             region.is_finite()
                 && !region.is_empty()
@@ -864,7 +1029,22 @@ impl NurbsSurface {
                     "data on a periodic Surface must cover the whole period"
                 );
             } else {
-                core.limits[2 * i..2 * i + 2].fill(Some(DomainLimit::EndOfData));
+                for (side, (end, knot)) in [(ends.0, knots.range().0), (ends.1, knots.range().1)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let side = 2 * i + side;
+                    let limit = if self.pole(side) {
+                        assert!(
+                            equal_exact(&end, &knot, "a side that is one point is the end of the knots itself"),
+                            "data of a Surface with a pole reach it"
+                        );
+                        DomainLimit::Pole
+                    } else {
+                        DomainLimit::EndOfData
+                    };
+                    core.limits[side] = Some(limit);
+                }
             }
         }
         self.core = core;
@@ -891,7 +1071,8 @@ impl NurbsSurface {
         b.intersection(&self.core.bounds())
     }
 
-    fn pole(&self, side: usize) -> bool {
+    /// Whether the side of the index `side` ([`SurfaceSide::index`]) is one point.
+    pub(crate) fn pole(&self, side: usize) -> bool {
         self.core.limits[side] == Some(DomainLimit::Pole)
     }
 
@@ -1366,6 +1547,7 @@ impl NurbsSurface {
                 .collect()
         });
         let mut patch = Patch::new(p, q, region, rational);
+        patch.weights_only_across = self.weights_only_across;
         for (at, &(point, weight)) in kept.iter().enumerate() {
             patch.points[at] = point;
             patch.weights[at] = weight;
@@ -1398,6 +1580,7 @@ impl NurbsSurface {
     fn extract_into(&self, su: usize, sv: usize, patch: &mut Patch) {
         let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
         let rational = self.is_rational();
+        patch.weights_only_across = self.weights_only_across;
         let first = su as isize - p as isize;
         // The p + 1 rows of control points the piece reads, each extracted along v; the others are not built.
         let mut rows: [Option<Segment<Vec3>>; MAX_NURBS_DEGREE + 1] = [const { None }; MAX_NURBS_DEGREE + 1];
@@ -1637,6 +1820,34 @@ impl NurbsSurface {
         };
         let (su, sv) = (whole(&au, pu)?, whole(&av, pv)?);
         Some(self.kept_interval(su, sv))
+    }
+
+    /// The hulls of the pieces over `region`, united; unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// The points of the patches of the pieces, for whole pieces only at the first ask ([`NurbsSurface::kept_hull`]).
+    fn hull_box(&self, region: Box2) -> Box3 {
+        let [au, av] = self.axes();
+        let mut b = Box3::empty();
+        let mut unbounded = false;
+        au.pieces(region.min.x, region.max.x, |pu| {
+            av.pieces(region.min.y, region.max.y, |pv| {
+                if !pu.is_bounded() || !pv.is_bounded() {
+                    unbounded = true;
+                    return;
+                }
+                let hull = || Box3::from_points(self.patch(&pu, &pv).hull());
+                b = b.union(&match self.kept_hull(&pu, &pv) {
+                    Some(kept) => *kept.get_or_build(hull),
+                    None => hull(),
+                });
+            });
+        });
+        if unbounded {
+            let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+            return Box3::new(inf * -1.0, inf);
+        }
+        b
     }
 
     /// Where the box of the Bézier points of the pieces `pu` × `pv` is kept: for a pair of whole knot intervals with
@@ -2411,18 +2622,19 @@ fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool 
     })
 }
 
-/// True if the control points at `indices` have one weight, as those of a surface that is not rational (`weights`
-/// empty) do.
-fn one_weight(weights: &[f64], mut indices: impl Iterator<Item = usize>) -> bool {
+/// True if the weights of two neighbouring control rows have the same ratios to one another, as those of a surface that
+/// is not rational (`weights` empty) do: the shares of the controls at a place along the rows are then the same in both.
+fn same_shares(weights: &[f64], outer: impl Iterator<Item = usize>, inner: impl Iterator<Item = usize>) -> bool {
     if weights.is_empty() {
         return true;
     }
-    let first = weights[indices.next().expect("a row has control points")];
-    indices.all(|i| {
+    let mut pairs = outer.zip(inner).map(|(o, i)| (weights[o], weights[i]));
+    let (first_outer, first_inner) = pairs.next().expect("a row has control points");
+    pairs.all(|(o, i)| {
         equal_exact(
-            &weights[i],
-            &first,
-            "weights as given: the derivative across a pole is constant along it only where they are one exactly",
+            &(o * first_inner),
+            &(i * first_outer),
+            "weights as given: the derivative across a pole is constant along it only where their ratios are the same",
         )
     })
 }
@@ -2658,27 +2870,12 @@ impl SurfaceEval for NurbsSurface {
     /// The hulls of the pieces over `region`, united and grown by the linear resolution for the rounding of the
     /// extraction; unbounded where a ray reaches to infinity.
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let [au, av] = self.axes();
-        let mut b = Box3::empty();
-        let mut unbounded = false;
-        au.pieces(region.min.x, region.max.x, |pu| {
-            av.pieces(region.min.y, region.max.y, |pv| {
-                if !pu.is_bounded() || !pv.is_bounded() {
-                    unbounded = true;
-                    return;
-                }
-                let hull = || Box3::from_points(self.patch(&pu, &pv).hull());
-                b = b.union(&match self.kept_hull(&pu, &pv) {
-                    Some(kept) => *kept.get_or_build(hull),
-                    None => hull(),
-                });
-            });
-        });
-        if unbounded {
-            let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
-            return Box3::new(inf * -1.0, inf);
-        }
-        b.expanded(LINEAR_RESOLUTION)
+        self.hull_box(region).expanded(LINEAR_RESOLUTION)
+    }
+
+    /// The hulls of the pieces over `region`, united and grown by the resolution of their largest coordinate.
+    fn tight_box(&self, region: Box2) -> Box3 {
+        self.hull_box(region).grown_by_rounding()
     }
 
     /// The range of the hulls of the pieces over `region` along d, grown like the bounding box; unbounded where a ray
@@ -2976,9 +3173,7 @@ impl SurfaceEval for NurbsSurface {
             return None;
         }
         let surface_line = || {
-            let origin = Vec2::ZERO.with_component(axis.other().index(), at);
-            let direction = Vec2::ZERO.with_component(axis.index(), 1.0);
-            let line = PCurve::Line2(Line2::new(origin, direction));
+            let line = PCurve::Line2(axis.line_at(at));
             Curve::Surface(Arc::new(SurfaceCurve::new(
                 Surface::Nurbs(Arc::new(self.clone())),
                 line,
@@ -3036,6 +3231,7 @@ impl SurfaceEval for NurbsSurface {
             weights: self.weights.clone(),
             core: self.core,
             second_order_poles: self.second_order_poles,
+            weights_only_across: self.weights_only_across,
             transitions: self.transitions,
             regular: match self.regular.get() {
                 Some(&r) => Cache::with_value(r),

@@ -7,8 +7,10 @@ import { appUrl, choose, expect, snapshot, test, settled } from './fixtures';
 import {
   addCircle,
   addLine,
+  addSpline,
   clickAt,
   constraintTypes,
+  drawnKinds,
   measureView,
   openSketch,
   openSketchView,
@@ -21,6 +23,12 @@ import {
  * other relations may move it a little.
  */
 const PLACED = 0.5;
+
+/**
+ * How far from the place the pointer let it go a point may lie that was dropped on a spline, in mm: the pointer is
+ * within reach of the curve, a few pixels of the view of a new sketch.
+ */
+const ON_SPLINE = 3;
 
 /** The spacings the grid can have at the zoom of a new view, in mm. */
 const GRID_SPACINGS: readonly number[] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100];
@@ -87,6 +95,70 @@ test('a chain of lines ends where it reaches a curve', async ({ page, kernel }) 
   // The next click starts a new line instead of going on from the curve.
   await clickAt(page, toPage, [-30, -30]);
   expect((await openSketchView(page)).entities.length).toBe(lines);
+});
+
+// With the kinds the kernel shows while the pointer moves on: the line tool draws its segment itself.
+for (const { tool, drawn, shown } of [
+  { tool: 'tool.spline', drawn: 'interpolatingSpline', shown: ['interpolatingSpline', 'interpolatingSpline'] },
+  { tool: 'tool.line', drawn: 'line', shown: ['interpolatingSpline'] },
+  { tool: 'tool.circle', drawn: 'circle', shown: ['interpolatingSpline', 'circle'] },
+]) {
+  test(`what ${tool} draws from a click on a spline is drawn, without a refusal`, async ({ page, kernel }) => {
+    await openSketch(page, appUrl(kernel));
+    const toPage = await measureView(page);
+    await addSpline(page, [
+      [-40, 30],
+      [-20, 0],
+      [20, -10],
+    ]);
+    await choose(page, tool);
+    // Between the second and the third fit point, near enough to the curve to snap to it.
+    await clickAt(page, toPage, [0, -8.5]);
+    const { x, y } = toPage([25, 25]);
+    await page.mouse.move(x, y, { steps: 3 });
+    await settled(page);
+    expect((await openSketchView(page)).entities.map(({ geometry }) => geometry.type)).toEqual(shown);
+    await clickAt(page, toPage, [25, 25]);
+    await page.keyboard.press('Escape');
+    await settled(page);
+    expect(await drawnKinds(page)).toEqual(['interpolatingSpline', drawn]);
+    expect(await constraintTypes(page)).toContain('pointOnCurve');
+    expect((await snapshot(page)).notices).toEqual([]);
+  });
+}
+
+test('a point dragged onto a spline is held there and follows it', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addSpline(page, [
+    [-40, 30],
+    [-20, 0],
+    [20, -10],
+  ]);
+  await addLine(page, [25, 25], [0, 25]);
+  await choose(page, 'tool.select');
+  const from = toPage([0, 25]);
+  const to = toPage([0, -8.5]);
+  await page.mouse.move(from.x, from.y, { steps: 3 });
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 5 });
+  await settled(page);
+  await page.mouse.up();
+  await settled(page);
+  const { end } = await lastLine(page);
+  expect(Math.hypot(end[0], end[1] + 8.5)).toBeLessThan(ON_SPLINE);
+  expect(await constraintTypes(page)).toContain('pointOnCurve');
+  // The last fit point pulled down takes the spline and the end of the line on it along.
+  const [grab, goal] = [toPage([20, -10]), toPage([20, -40])];
+  await page.mouse.move(grab.x, grab.y, { steps: 3 });
+  await page.mouse.down();
+  await page.mouse.move(goal.x, goal.y, { steps: 5 });
+  await settled(page);
+  await page.mouse.up();
+  await settled(page);
+  const { end: followed } = await lastLine(page);
+  expect(followed[1]).toBeLessThan(end[1] - ON_SPLINE);
+  expect((await snapshot(page)).notices).toEqual([]);
 });
 
 test('a line ends on the intersection of two curves, on both of them', async ({ page, kernel }) => {

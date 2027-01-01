@@ -238,7 +238,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "pm-analysis"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-arena",
  "pm-errors",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "pm-api"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-analysis",
  "pm-arena",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "pm-arena"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-errors",
  "pm-numerics",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "pm-assembly"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-analysis",
  "pm-errors",
@@ -309,14 +309,14 @@ dependencies = [
 
 [[package]]
 name = "pm-cache"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-trace",
 ]
 
 [[package]]
 name = "pm-errors"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-naming",
  "pm-trace",
@@ -324,9 +324,10 @@ dependencies = [
 
 [[package]]
 name = "pm-exchange"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-analysis",
+ "pm-face-algorithms",
  "pm-geometric-algorithms",
  "pm-geometry",
  "pm-naming",
@@ -339,14 +340,14 @@ dependencies = [
 
 [[package]]
 name = "pm-expression"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-numerics",
 ]
 
 [[package]]
 name = "pm-face-algorithms"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-errors",
  "pm-geometric-algorithms",
@@ -360,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "pm-features"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-analysis",
  "pm-arena",
@@ -374,6 +375,7 @@ dependencies = [
  "pm-naming",
  "pm-numerics",
  "pm-operations",
+ "pm-optimization",
  "pm-oriented-geometry",
  "pm-sketch",
  "pm-subd",
@@ -383,14 +385,14 @@ dependencies = [
 
 [[package]]
 name = "pm-font"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-numerics",
 ]
 
 [[package]]
 name = "pm-fwpart"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-analysis",
  "pm-assembly",
@@ -411,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "pm-geometric-algorithms"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-cache",
  "pm-geometry",
@@ -421,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "pm-geometry"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-cache",
  "pm-numerics",
@@ -430,14 +432,14 @@ dependencies = [
 
 [[package]]
 name = "pm-layers"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "toml",
 ]
 
 [[package]]
 name = "pm-naming"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-cache",
  "pm-numerics",
@@ -445,14 +447,14 @@ dependencies = [
 
 [[package]]
 name = "pm-numerics"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-trace",
 ]
 
 [[package]]
 name = "pm-operations"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-analysis",
  "pm-cache",
@@ -469,8 +471,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-optimization"
+version = "1.18.0-alpha.2"
+dependencies = [
+ "pm-analysis",
+ "pm-face-algorithms",
+ "pm-geometric-algorithms",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-operations",
+ "pm-oriented-geometry",
+ "pm-subd",
+ "pm-topology",
+ "pm-trace",
+]
+
+[[package]]
 name = "pm-oriented-geometry"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-geometry",
  "pm-naming",
@@ -481,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "pm-protocol"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -490,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "pm-server"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-api",
  "tiny_http",
@@ -498,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "pm-sketch"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-arena",
  "pm-expression",
@@ -512,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "pm-subd"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-arena",
  "pm-cache",
@@ -526,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "pm-testing"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "mimalloc",
  "pm-analysis",
@@ -559,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "pm-topology"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-arena",
  "pm-cache",
@@ -572,11 +591,11 @@ dependencies = [
 
 [[package]]
 name = "pm-trace"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 
 [[package]]
 name = "pm-wasm"
-version = "1.17.12-alpha.1"
+version = "1.18.0-alpha.2"
 dependencies = [
  "pm-api",
  "pm-protocol",

@@ -465,9 +465,15 @@ impl Build<'_> {
     /// neighbouring cross sections on one sheet, so that a fit through them carries contact points next to each other;
     /// its deviation measures only the circles, not the parameters. Whoever creates a periodic parameter picks the
     /// representative next to the one before.
+    ///
+    /// At a run-out it is the limit, and beside one whose cross sections the blend models the modelled one
+    /// ([`Self::beside_run_out`]).
     pub(crate) fn solve(&self, u: f64, x0: [f64; 4]) -> Result<SectionSolution, SolveError> {
         if let Some(limit) = self.run_out_at(u) {
             return Ok(limit.solution);
+        }
+        if let Some(model) = self.beside_run_out(u) {
+            return Ok(self.modelled(model, u, x0)?.0);
         }
         if let Some(chord) = self.definition.section().edge_chord() {
             return self.solve_edge_chord(u, x0, chord);
@@ -1216,16 +1222,33 @@ impl Build<'_> {
         values
     }
 
-    /// The second derivatives by u along the solution `s`: of its unknowns x″ and of the centre of the ball B″, from
-    /// the second derivative of the system, F_x · x″ = −(F_xx[x′, x′] + 2 F_xu · x′ + F_uu), with the Jacobian F_x of
-    /// [`Self::system`]. For the centre from support A, C_A = S_A + σ_A·r·n_A, its second derivative along the path is
-    /// K_A · x_A″ + Q_A with K_A the columns S_u + σr·n_u, S_v + σr·n_v of the Jacobian and Q_A = S″[w, w] +
-    /// σr·n″[w, w] + 2σr′·n′[w] + σr″·n ([`SupportBend::along`], w = x_A′); the equations C_A = C_B take the
+    /// The second derivative by u of the centre of the ball along the solution `s`, B″: what the derivatives of the
+    /// frame of the cross section need, which tilts with B′ / |B′| ([`Self::section_rate`]). That of the system
+    /// ([`Self::accelerations`]), and that of the model where the cross section comes from it
+    /// ([`Self::beside_run_out`]).
+    ///
+    /// # Errors
+    /// Those of [`Self::accelerations`] or of the model.
+    ///
+    /// # Cost
+    /// That of [`Self::accelerations`] or of the model.
+    pub(crate) fn ball_acceleration(&self, s: &SectionSolution) -> Result<Vec3, SolveError> {
+        match self.beside_run_out(s.u) {
+            Some(model) => Ok(self.modelled(model, s.u, s.x)?.1),
+            None => Ok(self.accelerations(s)?.1),
+        }
+    }
+
+    /// The second derivatives by u along the solution `s` of the system: of its unknowns x″ and of the centre of the
+    /// ball B″, from the second derivative of the system, F_x · x″ = −(F_xx[x′, x′] + 2 F_xu · x′ + F_uu), with the
+    /// Jacobian F_x of [`Self::system`]. For the centre from support A, C_A = S_A + σ_A·r·n_A, its second derivative
+    /// along the path is K_A · x_A″ + Q_A with K_A the columns S_u + σr·n_u, S_v + σr·n_v of the Jacobian and Q_A =
+    /// S″[w, w] + σr·n″[w, w] + 2σr′·n′[w] + σr″·n ([`SupportBend::along`], w = x_A′); the equations C_A = C_B take the
     /// difference. The plane of the cross section, f = (C_A − E)·T, has f″ = (C_A″ − E″)·T + 2(C_A′ − E′)·T′ + (C_A −
     /// E)·T″, with T′ and T″ of the unit tangent from the edge up to its third derivative. B″ = C_A″.
     ///
-    /// What the derivatives of the frame of the cross section need, which tilts with B′ / |B′|
-    /// ([`Self::section_rate`]).
+    /// # Preconditions
+    /// `s` solves the system: a modelled cross section beside a run-out ([`Self::beside_run_out`]) does not.
     ///
     /// # Errors
     /// [`SolveError::Singular`] at a pole of a support or where the Jacobian is singular.

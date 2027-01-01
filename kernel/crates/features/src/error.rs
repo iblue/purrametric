@@ -15,12 +15,13 @@ use std::f64::consts::FRAC_PI_2;
 use pm_errors::{BugId, BugKind, BugPayload};
 use pm_expression::VariableTable;
 use pm_face_algorithms::LineCrossingError;
+use pm_geometry::Continuity;
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
-    BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MAX_KNIT_TOLERANCE,
-    MeowError, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError,
-    SweepError, ThickenError,
+    BandError, BlendError, BooleanError, ClosedGap, ExtendError, FreeformError, KnitError, LoftError,
+    MAX_KNIT_TOLERANCE, MeowError, OffsetFacesError, ParameterCutError, PatchError, PipeCutError, PlanarError,
+    ProfileError, RebuildError, SkinError, SkinFace, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -62,6 +63,8 @@ pub enum FeatureError {
     Internal(BugReport),
     /// The cage of a Subd feature does not convert into bodies.
     Subd(SubdFailure),
+    /// The optimization has invalid data or cannot produce a feasible solid.
+    Optimization(pm_optimization::Failure),
     /// An import feature creates no bodies from its file.
     Import(ImportFailure),
     /// A curve feature cannot make its curve.
@@ -308,9 +311,10 @@ pub enum ParameterError {
         /// The radius at the end, r + h·tan α.
         radius: f64,
     },
-    /// Construction point on a curve: the share of its length is below 0, above 1 or not a number.
+    /// Construction point on a curve, Split Line along a line of the Surface: the share of the length of the curve or of
+    /// the range of the Face is below 0, above 1 or not a number.
     ShareOutOfRange {
-        /// The share, 0 at the start of the curve and 1 at its end.
+        /// The share, 0 at the start and 1 at the end.
         share: f64,
     },
     /// meowNURBS: the strength of the guides is below 0, above 1 or not a number.
@@ -379,6 +383,12 @@ pub enum ParameterError {
         /// The sketch.
         sketch: Name,
     },
+    /// Split Line along a line of the Surface: no stretch of the line lies inside the Face, as where it runs along Edges
+    /// of the Face or beyond it.
+    LineCutsNothing {
+        /// The Face.
+        face: Name,
+    },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
     /// Lip, Pipe Cut: no edge of a chain is chosen, or no Edge is chosen or lies on a chosen Face.
@@ -404,7 +414,8 @@ pub enum ParameterError {
     },
     /// Move Face, Draft: nothing of the solid is left where its faces moved, the result of the local operation is
     /// empty (the boolean of the pieces of a decomposed solid leaves nothing). Pipe Cut: nothing of any Body is left
-    /// outside the zone; the first Body.
+    /// outside the zone; the first Body. Mutual trim, enclose: no piece stays; the first
+    /// sheet.
     NothingLeft {
         /// The solid.
         body: Name,
@@ -434,13 +445,23 @@ pub enum ParameterError {
         /// The face.
         face: Name,
     },
-    /// Trim surface, knit: a resolved body to trim or to knit is a solid, and only sheets are trimmed and knit.
+    /// Trim surface, mutual trim, knit: a resolved body to trim or to knit is a solid, and only sheets are trimmed and
+    /// knit.
     NotSheet {
         /// The body.
         body: Name,
     },
     /// Trim surface: no tool cuts these sheets, which would stay whole or go as a whole. The sheets, sorted.
     NothingTrimmed(Vec<Name>),
+    /// Mutual trim: no cut runs through one of the sheets from boundary to boundary or closes in it, so that each is
+    /// one piece. The sheets, sorted.
+    NothingDivided(Vec<Name>),
+    /// Mutual trim: more than two of the pieces that stay meet along a cut, which no sheet does. The faces that meet
+    /// there, sorted.
+    PiecesCrowded(Vec<Name>),
+    /// Enclose: the sheets, with the faces of the solids, enclose no region: they leave gaps, or lie apart. The sheets,
+    /// sorted.
+    NothingEnclosed(Vec<Name>),
     /// Unknit: every Face and Body chosen is a sheet of its own already, a sheet of a single Face or all Faces of a sheet
     /// that are to stay together. The Faces and the Bodies, in the order chosen.
     NothingToUnknit(Vec<Name>),
@@ -461,7 +482,7 @@ pub enum ParameterError {
     /// with `Intersect`: the bodies share no volume, all would be removed; the bodies.
     NoOverlap(Vec<Name>),
     /// Boolean: a union or an intersection with fewer than two bodies, a subtraction without a target or a tool.
-    /// Mirror, pattern, transform: no body.
+    /// Mirror, pattern, transform, enclose: no body. Mutual trim: no sheet, or a single one and no solid.
     TooFewBodies {
         /// The bodies the short list resolved to.
         count: usize,
@@ -724,7 +745,37 @@ pub enum ParameterError {
         /// The falloff, in control points.
         value: f64,
     },
-    /// Freeform: entries name control points of one net, and the Faces resolve to another number than one.
+    /// Freeform: how far the net may leave the Face, or the tolerance of the lightest net, negative or not a number.
+    SoftnessOutOfRange {
+        /// The value as given, in mm.
+        value: f64,
+    },
+    /// Freeform: another number of corners than four.
+    CornersNotFour {
+        /// Their number.
+        count: usize,
+    },
+    /// Freeform: the tension of a condition not above 0, or its fullness not a number.
+    JointOutOfRange {
+        /// The index of the condition.
+        condition: usize,
+        /// The number that is out of range, as given.
+        value: f64,
+    },
+    /// Freeform: a layer names no Face, has another number of displacements than its net has control points or one that is
+    /// not finite, or is the second one of its Face. Only a program makes one.
+    InvalidLayer {
+        /// The index of the layer.
+        layer: usize,
+    },
+    /// Freeform: a stroke names no Face, control points its net does not have, another net than the one of the feature or
+    /// numbers out of range. Only a program makes one.
+    InvalidStroke {
+        /// The index of the stroke.
+        stroke: usize,
+    },
+    /// Freeform: entries name control points of one net, or corners those of one Face, and the reference resolves to
+    /// another number of Faces than one.
     EditsNeedOneFace {
         /// The Faces resolved.
         count: usize,
@@ -984,6 +1035,12 @@ pub enum OperationKind {
     Projection,
     /// Removing what lies within a radius of Edges from the Faces of their Bodies.
     PipeCut,
+    /// Cutting a Face along a line of its Surface.
+    ParameterCut,
+    /// Dividing sheets by each other and by solids, and joining the pieces that stay.
+    MutualTrim,
+    /// Finding the regions sheets enclose, and making solids of them.
+    Enclose,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -1020,6 +1077,9 @@ pub enum OperationError {
     OffsetFaces(OffsetFacesError),
     /// The skin of a solid in a local operation.
     Skin(SkinError),
+    /// The offset of a solid would leave a wall that has not the thickness everywhere, over this face of the solid or
+    /// beside this edge of it.
+    UnevenWall(SkinFace),
     /// A blend that a local operation takes out is not built again.
     Rebuild(RebuildError),
     /// Thickening a sheet.
@@ -1032,6 +1092,8 @@ pub enum OperationError {
     /// Removing what lies within a radius of Edges; boxed, as the error of knitting, whose failures of the arrangement
     /// it shares.
     PipeCut(Box<PipeCutError>),
+    /// Cutting a Face along a line of its Surface; boxed for the reason of the boolean.
+    ParameterCut(Box<ParameterCutError>),
 }
 
 /// The result of a feature does not keep the minimum size.
@@ -1136,10 +1198,53 @@ pub enum FeatureWarning {
         /// The entities of the chain, sorted.
         entities: Vec<Name>,
     },
+    /// Loft: a blend has taken an edge of a guide whole, so it no longer exists; the guide runs along the edges of the
+    /// blend chosen beside it.
+    GuideEdgeTaken {
+        /// The edge.
+        edge: Name,
+    },
+    /// Fill: the pieces of the boundary leave a gap, which the fill closed by itself; the fill climbs whatever step it
+    /// makes there.
+    BoundaryGapClosed(ClosedGap),
     /// Freeform: a condition is asked for an Edge that no chosen Face has; it is not used.
     ConditionUnused {
         /// The Edge.
         edge: Name,
+    },
+    /// Freeform: the net of a Face does not reach an Edge that the Face shares with another one, by more than the Edges
+    /// there may bridge; the Face came off its Body as a sheet of its own.
+    TakenOff {
+        /// The Face.
+        face: Name,
+        /// The Edge the net leaves the farthest.
+        edge: Name,
+        /// By how much, in mm, before the net was shaped by hand.
+        gap: f64,
+        /// The most it may be, in mm: [`pm_numerics::MAX_LOCAL_TOL`], or what the length of a short Edge there allows.
+        most: f64,
+        /// Whether the Face was to be cut where its sides jump and could not be, because they jump in both directions.
+        jumps_both_ways: bool,
+    },
+    /// Freeform: the Faces at an Edge do not continue each other as its condition asks; the net is the nearest to it, and
+    /// more control points across the Edge bring it nearer.
+    ContinuityMissed {
+        /// The Edge.
+        edge: Name,
+        /// The order missed first, G0 for an Edge that does not reach its target and an open one that the net leaves.
+        order: Continuity,
+        /// Its largest value: a gap in mm, the angle between the normals in rad, or the relative difference of the
+        /// curvatures or of their rates.
+        measured: f64,
+    },
+    /// Freeform: at an end of an Edge that is asked to be tangent or more, the held sides of the net that meet there span
+    /// another tangent plane than the one the Edge asks for. The net follows its sides, so it misses the tangency there
+    /// with any number of spans; the Edge can be held in position.
+    CornerOffTangent {
+        /// The Edge.
+        edge: Name,
+        /// The angle between the two planes, in radians.
+        angle: f64,
     },
     /// Freeform: an entry was made on a net of another space that the current one does not contain; it is applied as
     /// the nearest field in the current net.

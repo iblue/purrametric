@@ -23,6 +23,7 @@ import {
 import { check } from '../bug';
 import { INSTANCE_FLOATS, INSTANCE_ROWS, INSTANCE_STATE } from '../scene/assembly-scene';
 import { CORNER_VALUES } from '../scene/corner-values';
+import { LATTICE_RECORD, type LatticeLayout } from '../scene/value-lattices';
 import { createVertexArray, type VertexBinding } from './gl/resources';
 import {
   ATTRIBUTE_INSTANCE,
@@ -423,7 +424,7 @@ export class SegmentBuffer extends RecordBuffer implements SegmentSource {
 }
 
 /**
- * Values of a face analysis per corner record of a view's faces (see `expandCornerValues`), drawn with the corner
+ * Values of the strain tint per corner record of a view's faces (see `expandCornerValues`), drawn with the corner
  * records through a vertex array of both buffers. Invariant: `count` corners lie in the buffer; they are those of the corner
  * buffer they were expanded for.
  */
@@ -499,11 +500,7 @@ export class SlotStateTexture {
   private dirty: { first: number; last: number } | null = null;
 
   constructor(private readonly gl: WebGL2RenderingContext) {
-    this.texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.texture = texelTexture(gl);
     this.write(0, () => undefined);
   }
 
@@ -515,7 +512,7 @@ export class SlotStateTexture {
    * O(n) for n slots, an allocation only when the number of rows changes; one upload.
    */
   write(count: number, fill: (target: Uint16Array) => void): void {
-    const rows = Math.max(1, Math.ceil(count / SLOT_TEXTURE_WIDTH));
+    const rows = tableRows(count);
     const size = rows * SLOT_TEXTURE_WIDTH * SLOT_STATE_COMPONENTS;
     if (this.data.length === size) {
       this.data.fill(0);
@@ -619,6 +616,81 @@ export class SlotStateTexture {
   }
 }
 
+/** Makes a texture that shaders read texel by texel. */
+function texelTexture(gl: WebGL2RenderingContext): WebGLTexture {
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return texture;
+}
+
+/**
+ * The most texels a table of the shaders holds on this device: as many rows of [`SLOT_TEXTURE_WIDTH`] texels as its
+ * textures may have.
+ */
+export function tableRoom(gl: WebGL2RenderingContext): number {
+  return SLOT_TEXTURE_WIDTH * Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
+}
+
+/** The rows of a table of `texels` texels: at least one, as a texture has. */
+function tableRows(texels: number): number {
+  return Math.max(1, Math.ceil(texels / SLOT_TEXTURE_WIDTH));
+}
+
+/**
+ * The values of a face analysis over the triangles of a view's faces (see `layOutLattices`) as two textures of
+ * [`SLOT_TEXTURE_WIDTH`] texels per row: per triangle its first node and level (`uLatticeTriangles`), and the numbers of
+ * the nodes (`uLatticeNodes`). Invariant: each holds at least one row; a triangle beyond those uploaded has no values.
+ */
+export class LatticeTextures {
+  /** The table of the triangles, read with `texelFetch` from an unsigned integer sampler. */
+  readonly triangles: WebGLTexture;
+  /** The table of the nodes. */
+  readonly nodes: WebGLTexture;
+
+  constructor(private readonly gl: WebGL2RenderingContext) {
+    this.triangles = texelTexture(gl);
+    this.nodes = texelTexture(gl);
+    const none = { triangles: new Uint32Array(0), nodes: new Float32Array(0) };
+    this.upload({ ...none, triangleCount: 0, nodeCount: 0, components: 2 });
+  }
+
+  /**
+   * Replaces the values.
+   *
+   * # Preconditions
+   * The triangles and the nodes fit into the tables of the device ([`tableRoom`]).
+   *
+   * # Cost
+   * Two uploads and two allocations of whole rows: 8 bytes per triangle and 4 per number of a node.
+   */
+  upload(layout: LatticeLayout): void {
+    const gl = this.gl;
+    const triangleRows = tableRows(layout.triangleCount);
+    const triangles = new Uint32Array(triangleRows * SLOT_TEXTURE_WIDTH * LATTICE_RECORD);
+    triangles.set(layout.triangles);
+    const nodeRows = tableRows(layout.nodeCount);
+    const nodes = new Float32Array(nodeRows * SLOT_TEXTURE_WIDTH * layout.components);
+    nodes.set(layout.nodes);
+    const [inner, format] = layout.components === 2 ? [gl.RG32F, gl.RG] : [gl.RGB32F, gl.RGB];
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    const w = SLOT_TEXTURE_WIDTH;
+    gl.bindTexture(gl.TEXTURE_2D, this.triangles);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32UI, w, triangleRows, 0, gl.RG_INTEGER, gl.UNSIGNED_INT, triangles);
+    gl.bindTexture(gl.TEXTURE_2D, this.nodes);
+    gl.texImage2D(gl.TEXTURE_2D, 0, inner, w, nodeRows, 0, format, gl.FLOAT, nodes);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /** Releases the textures. */
+  dispose(): void {
+    this.gl.deleteTexture(this.triangles);
+    this.gl.deleteTexture(this.nodes);
+  }
+}
+
 /** The floats of a texel of a float table: red, green, blue and alpha. */
 const TEXEL_FLOATS = 4;
 
@@ -635,11 +707,7 @@ export class FloatTableTexture {
     /** The texels of a record. */
     private readonly recordTexels: number,
   ) {
-    this.texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.texture = texelTexture(gl);
     this.upload(new Float32Array(0), 0);
   }
 
@@ -654,7 +722,7 @@ export class FloatTableTexture {
    */
   upload(records: Float32Array, count: number): void {
     check(records.length === count * this.recordTexels * TEXEL_FLOATS, 'float table of the wrong length');
-    const rows = Math.max(1, Math.ceil((count * this.recordTexels) / SLOT_TEXTURE_WIDTH));
+    const rows = tableRows(count * this.recordTexels);
     const data = new Float32Array(rows * SLOT_TEXTURE_WIDTH * TEXEL_FLOATS);
     data.set(records);
     const gl = this.gl;

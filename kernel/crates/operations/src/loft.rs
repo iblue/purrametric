@@ -1175,7 +1175,8 @@ fn plane_of(origin: Vec3, normal: Vec3) -> Plane {
 /// decides ([`SectionPlane`]).
 ///
 /// 1. The direction at a section is from the centroid of the section before to that of the section after it, a point
-///    at an end standing for a section there, at the ends to the only neighbour.
+///    at an end standing for a section there, at the ends to the only neighbour. Two that are one point within the sum
+///    of their tolerances give no direction.
 /// 2. A section whose plane faces along the course ([`SectionPlane::AlongCourse`]) turns its normal to the side of the
 ///    direction; a straight one ([`SectionPlane::Straight`]) takes the direction without its part along its line as
 ///    its normal, the plane through the line that the course leaves most steeply. A straight section whose line runs
@@ -1203,19 +1204,24 @@ fn plane_of(origin: Vec3, normal: Vec3) -> Plane {
 /// O(sections).
 fn courses(sections: &mut [Section], ends: LoftEnds) -> Result<Vec<Course>, LoftError> {
     let n = sections.len();
-    // The centroids along the loft, the points at its ends standing for sections there.
-    let before = |sections: &[Section], k: usize| match (k, ends.start) {
-        (0, Some(point)) => point.point,
-        (0, None) => sections[0].centroid,
-        _ => sections[k - 1].centroid,
+    // The centroids along the loft with their tolerances, the points at its ends standing for sections there.
+    let of = |k: usize| (sections[k].centroid, sections[k].tol);
+    let before = |k: usize| match (k, ends.start) {
+        (0, Some(point)) => (point.point, point.tolerance()),
+        (0, None) => of(0),
+        _ => of(k - 1),
     };
-    let after = |sections: &[Section], k: usize| match (k + 1 == n, ends.end) {
-        (true, Some(point)) => point.point,
-        (true, None) => sections[n - 1].centroid,
-        (false, _) => sections[k + 1].centroid,
+    let after = |k: usize| match (k + 1 == n, ends.end) {
+        (true, Some(point)) => (point.point, point.tolerance()),
+        (true, None) => of(n - 1),
+        (false, _) => of(k + 1),
     };
     let directions: Vec<Option<Vec3>> = (0..n)
-        .map(|k| (after(sections, k) - before(sections, k)).normalized())
+        .map(|k| {
+            let ((from, tol_from), (to, tol_to)) = (before(k), after(k));
+            let is_apart = !from.coincides(to, tol_from + tol_to);
+            is_apart.then(|| (to - from).normalized()).flatten()
+        })
         .collect();
     for (k, s) in sections.iter_mut().enumerate() {
         let Some(direction) = directions[k] else {

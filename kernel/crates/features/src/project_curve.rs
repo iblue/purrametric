@@ -2,15 +2,16 @@
 //! the part. Its curve is the part of the Faces that projects onto the source: every point of the Faces whose image
 //! along the direction lies on the image of the source in the plane of the projection, and whose height over that
 //! plane lies on the side of the sense ([`ProjectionSense`]). The operation of the projection
-//! ([`OperationsWorld::projection`]) finds that set with the arrangement and orders it; this feature resolves the
-//! source, the plane and the Faces, lays the source into the plane, names what the operation returns and puts the
-//! curve into the state. On request it rebuilds the curve per run between its corners as B-splines within a tolerance
-//! ([`GeometricAlgorithmsChain::rebuilt`]), a run that is one line, circle or ellipse staying that curve. The world
-//! does not change.
+//! ([`OperationsWorld::projection`]) finds that set with the arrangement and orders its connected parts; where it has
+//! several, as on the near and on the far side of a tube, the one that faces the source is the curve ([`facing`]). This
+//! feature resolves the source, the plane and the Faces, lays the source into the plane, names the pieces of the curve
+//! and puts it into the state. On request it rebuilds the curve per run between its corners as B-splines within a
+//! tolerance ([`GeometricAlgorithmsChain::rebuilt`]), a run that is one line, circle or ellipse staying that curve. The
+//! world does not change.
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{Rebuild, RebuildMethod};
+use pm_geometric_algorithms::{CurveImage, Rebuild, RebuildMethod};
 use pm_geometry::{ChainPiece, Coincidence, Curve, CurveChain, CurveEval, JointKind, MeasuredChain, Plane};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{
@@ -26,6 +27,7 @@ use pm_topology::{Direction, FaceId};
 
 use crate::curves::{CurveEntry, CurveFailure, CurveFit, PieceOnFace, curve_piece_names};
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind};
+use crate::facing::{ProjectedSource, facing};
 use crate::feature::FeatureHeader;
 use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot};
@@ -394,8 +396,10 @@ impl ProjectCurveFeature {
     /// 4. **Heights:** the extent of the boxes of the Faces along d over the plane, grown by
     ///    [`THROUGH_ALL_MARGIN`] on both sides; with [`ProjectionSense::Along`] cut to the heights from 0 on, with
     ///    [`ProjectionSense::Against`] to those up to 0; none left is [`CurveFailure::ProjectionMisses`].
-    /// 5. **Projection** ([`OperationsWorld::projection`]): the chain of pieces on the Faces, in the order of the
-    ///    source and the height; its errors as the [`CurveFailure`] of the same name.
+    /// 5. **Projection** ([`OperationsWorld::projection`]): the chains of pieces on the Faces, each in the order of the
+    ///    source and the height; its errors as the [`CurveFailure`] of the same name. Of several chains the one that
+    ///    faces the source: a chain that lies behind another one as seen from the source, on the same side of it, falls
+    ///    out; several left are [`CurveFailure::ProjectionSeveral`].
     /// 6. **Curve:** the pieces as a chain ([`CurveEntry::new`]), each named after the curve and the evidence around it
     ///    ([`curve_piece_names`]): its Face, its piece of the source, and at each end the Edges and Vertices of the
     ///    Faces there and the pieces of the source over a corner; each point with the tolerance of its group; each
@@ -423,15 +427,26 @@ impl ProjectCurveFeature {
         }
         let (plane, source) = self.plane_and_source(ctx)?;
         let faces = self.chosen_faces(ctx)?;
-        let contour = image(&plane, &source)?;
+        let (contour, images) = image(&plane, &source)?;
         let input = ctx.input();
         let heights = self.heights(input, &plane, &faces)?;
         let names = &source.sources;
-        let projection = ctx
+        let projections = ctx
             .operation(OperationKind::Projection, |world| {
                 world.projection(&plane, &contour, heights, &faces)
             })
             .map_err(|error| projection_failure(ctx.input(), names, error))?;
+        let over = ProjectedSource {
+            source: &source,
+            contour: &contour,
+            images: &images,
+            direction: plane.frame().z(),
+        };
+        let mut curves = facing(projections, &over);
+        if curves.len() > 1 {
+            return Err(FeatureError::Curve(several(ctx.input(), &curves)));
+        }
+        let projection = curves.pop().expect("a projection that does not miss has a curve");
         let name = self.header.name().clone();
         let evidence = evidence(ctx.input(), &projection, names, source.chain.is_closed());
         let exact = entry(ctx.input(), &name, &projection, &evidence)?;
@@ -501,12 +516,13 @@ impl ProjectCurveFeature {
 }
 
 /// The image of the source in `plane` along its normal, as a contour: one segment per piece in the direction of the
-/// source, named after its piece (step 3 of [`ProjectCurveFeature::regenerate`]).
+/// source, named after its piece, with the map of the parameter of each piece (step 3 of
+/// [`ProjectCurveFeature::regenerate`]).
 ///
 /// # Errors
 /// [`CurveFailure::SourceAlongDirection`] for a piece whose tangent lies along the normal, or whose image is not
 /// provably regular.
-fn image(plane: &Plane, source: &BoundaryChain) -> Result<ProfileContour, FeatureError> {
+pub(crate) fn image(plane: &Plane, source: &BoundaryChain) -> Result<(ProfileContour, Vec<CurveImage>), FeatureError> {
     let d = plane.frame().z();
     let along = |name: &Name, at: Vec3| {
         FeatureError::Curve(CurveFailure::SourceAlongDirection {
@@ -517,6 +533,7 @@ fn image(plane: &Plane, source: &BoundaryChain) -> Result<ProfileContour, Featur
     let onto = |p: Vec3| p + d * plane.distance_along(p, d);
     let chain = &source.chain;
     let mut segments = Vec::with_capacity(chain.pieces().len());
+    let mut images = Vec::with_capacity(chain.pieces().len());
     for (piece, name) in chain.pieces().iter().zip(&source.sources) {
         if let Some(t) = piece.curve.tangent_along(d, piece.t0, piece.t1) {
             return Err(along(name, piece.curve.eval(t)));
@@ -531,7 +548,7 @@ fn image(plane: &Plane, source: &BoundaryChain) -> Result<ProfileContour, Featur
         segments.push(ProfileSegment {
             t0: image.at(piece.t0),
             t1: image.at(piece.t1),
-            curve: image.curve,
+            curve: image.curve.clone(),
             direction: if piece.reversed {
                 Direction::Against
             } else {
@@ -539,6 +556,7 @@ fn image(plane: &Plane, source: &BoundaryChain) -> Result<ProfileContour, Featur
             },
             name: name.clone(),
         });
+        images.push(image);
     }
     let pieces = chain.pieces();
     let closed = chain.is_closed();
@@ -550,11 +568,29 @@ fn image(plane: &Plane, source: &BoundaryChain) -> Result<ProfileContour, Featur
         corners.push(onto(pieces[pieces.len() - 1].end()));
     }
     let names = &source.sources;
-    Ok(ProfileContour {
+    let contour = ProfileContour {
         segments,
         corners,
         ends: (!closed).then(|| [names[0].clone(), names[names.len() - 1].clone()]),
-    })
+    };
+    Ok((contour, images))
+}
+
+/// The failure for several curves that face the source: the first Face of each, their number, and the first loose end
+/// in the order of the source, the start of the first open one, or of the first one where every one is closed.
+///
+/// # Preconditions
+/// At least one curve, in the order of their starts.
+fn several(input: &State, curves: &[Projection]) -> CurveFailure {
+    let first = curves.iter().find(|curve| !curve.closed).unwrap_or(&curves[0]);
+    CurveFailure::ProjectionSeveral {
+        faces: curves
+            .iter()
+            .map(|curve| input.world().face(curve.pieces[0].face).name().clone())
+            .collect(),
+        count: curves.len(),
+        at: first.pieces[0].ends[0].at,
+    }
 }
 
 /// The failure of the feature for the error of the projection: the Faces by their names, the segments by the names of
@@ -572,11 +608,6 @@ fn projection_failure(input: &State, sources: &[Name], error: ProjectionError) -
             });
         }
         ProjectionError::Misses => CurveFailure::ProjectionMisses,
-        ProjectionError::Several { faces: fs, count, at } => CurveFailure::ProjectionSeveral {
-            faces: faces(fs),
-            count,
-            at,
-        },
         ProjectionError::Branches { faces: fs, at } => CurveFailure::ProjectionBranches { faces: faces(fs), at },
         ProjectionError::FaceOnSheet { face: f, source } => CurveFailure::FaceOnProjection {
             face: face(f),

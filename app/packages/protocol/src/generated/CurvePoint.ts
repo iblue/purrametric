@@ -3,4 +3,4 @@
 /**
  * A point a curve is built on, for [`SketchRef::PointOf`].
  */
-export type CurvePoint = "center" | "mid";
+export type CurvePoint = "center" | "mid" | "start" | "end";

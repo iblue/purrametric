@@ -216,17 +216,13 @@ describe('the codes of a meowNURBS fill', () => {
     const codes = [
       'Parameter.StrengthOutOfRange',
       'Parameter.GuideNotCurve',
-      ...[
-        'NotClosed',
-        'NotAChain',
-        'TooManyChains',
-        'NoDomain',
-        'Singular',
-        'ContinuityNotMet',
-        'Folds',
-        'Surface',
-        'Invalid',
-      ].map((code) => `Operation.Meow.${code}`),
+      ...['NotClosed', 'NotClosed.Apart', 'NotClosed.OnClosed', 'NotClosed.OnPiece'].flatMap((code) => [
+        `Operation.Meow.${code}`,
+        `Operation.Planar.${code}`,
+      ]),
+      ...['NotAChain', 'TooManyChains', 'NoDomain', 'Singular', 'ContinuityNotMet', 'Folds', 'Surface', 'Invalid'].map(
+        (code) => `Operation.Meow.${code}`,
+      ),
     ];
     for (const locale of LOCALES) {
       for (const code of codes) {
@@ -324,6 +320,7 @@ describe('the codes of a chamfer', () => {
       'Operation.Blend.AngleMisses',
       'Operation.Blend.Overflow',
       'Operation.Blend.NoCap',
+      'Operation.Blend.SheetOpen',
       'Operation.Blend.WallBeyondEnd',
       'Operation.Blend.TakesAnotherEdge',
       'Operation.Blend.Unsupported.Strip',
@@ -351,6 +348,8 @@ describe('the codes of a Move Face', () => {
       'Operation.Offset.SurfaceEnds',
       'Operation.Offset.Collapses',
       'Operation.Offset.VertexSplits',
+      'Operation.Offset.VertexEnds',
+      'Operation.Thicken.VertexEnds',
       'Operation.Offset.OverlapsAtRim',
       'Operation.Offset.EdgeLost',
       'Operation.Offset.Steps',
@@ -368,11 +367,29 @@ describe('the codes of a Move Face', () => {
   });
 });
 
+describe('the codes of a Thicken', () => {
+  it('have a text in both languages that tells the edge and the angle where the faces part', () => {
+    for (const locale of LOCALES) {
+      const text = DICTIONARIES[locale]['error.Operation.Thicken.FacesPart'];
+      expect([locale, text.includes('{o0}'), text.includes('{a0}°')]).toEqual([locale, true, true]);
+    }
+  });
+});
+
 describe('the codes of an Offset Surface', () => {
   it('have a text in both languages that tells the face and the distance where nothing is left', () => {
     for (const locale of LOCALES) {
       const text = DICTIONARIES[locale]['error.Operation.Offset.NothingLeft'];
       expect([locale, text.includes('{o0}'), text.includes('{n0}')]).toEqual([locale, true, true]);
+    }
+  });
+});
+
+describe('the codes of a Hollow', () => {
+  it('have a text in both languages that names where the walls are uneven', () => {
+    for (const locale of LOCALES) {
+      const text = DICTIONARIES[locale]['error.Operation.Offset.UnevenWall'];
+      expect([locale, text.includes('{o0}')]).toEqual([locale, true]);
     }
   });
 });
@@ -387,6 +404,28 @@ describe('the codes of a draft', () => {
       'Operation.Sweep.DraftCollapses',
       'Operation.Sweep.DraftCrosses',
       'Operation.Sweep.Unsupported',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+    }
+  });
+});
+
+describe('the codes of a mutual trim', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Parameter.NotSheet',
+      'Parameter.NotSolid',
+      'Parameter.TooFewBodies',
+      'Parameter.NothingDivided',
+      'Parameter.NothingLeft',
+      'Parameter.PiecesCrowded',
+      'Operation.Knit.NotOrientable',
+      'Operation.Knit.Unresolved',
+      'Operation.Knit.IntersectionFailed.Coincident',
+      'Operation.Knit.IntersectionFailed.Tangential',
     ];
     for (const locale of LOCALES) {
       for (const code of codes) {
@@ -432,6 +471,8 @@ describe('the codes of an extrusion of curves in space', () => {
       'Parameter.ProfileWithoutSide',
       'Parameter.EndTrimsSurface',
       'Operation.Sweep.CrossesItself',
+      'Operation.Sweep.AlongProfile',
+      'Operation.Sweep.ClosedPath',
       'Operation.Sweep.TooShort',
     ];
     for (const locale of LOCALES) {
@@ -835,6 +876,15 @@ describe('warningMessage', () => {
     expect(messageText(warningMessage('en', warning, nameOf))).toContain('#4');
   });
 
+  it('says of a face that came off its body which edge its net misses, by how much and what is allowed', () => {
+    const warning = { code: 'Freeform.TakenOff', objects: [4, 9], numbers: [0.25, 0.001], position: null };
+    const english = messageText(warningMessage('en', warning, nameOf));
+    expect(english).toContain('#4 came off its body');
+    expect(english).toMatch(/does not reach #9\. A gap of up to 0\.25 mm .* at most 0\.001 mm/);
+    const german = messageText(warningMessage('de', warning, nameOf));
+    expect(german).toMatch(/^#4 .* erreicht #9 nicht\. .* 0,25 mm, .* 0,001 mm/);
+  });
+
   it('shows the code of a warning without a text', () => {
     const warning = { code: 'Sweep.Future', objects: [], numbers: [], position: null };
     expect(messageText(warningMessage('en', warning, nameOf))).toContain('Sweep.Future');
@@ -948,6 +998,13 @@ describe('errorMessage', () => {
     const text = messageText(errorMessage('en', error, nameOf));
     expect(text).toContain('#3');
     expect(text).toContain(listText('en', ['#4', '#5']));
+  });
+
+  it('names the gap a fill closed itself, its length and the two pieces, then why the fill fails', () => {
+    const error = { code: 'Operation.Meow.OverGap.Operation.Meow.OffEdges', objects: [3, 4], numbers: [0.005] };
+    const text = messageText(errorMessage('en', { ...error, position: null }, nameOf));
+    expect(text).toContain('0.005 mm, from an end of #3 to an end of #4');
+    expect(text).toContain(DICTIONARIES.en['error.Operation.Meow.OffEdges']);
   });
 
   it('shows a code without a text', () => {

@@ -5,6 +5,7 @@ import {
   type Fetch,
   httpChannel,
   KERNEL_ENDPOINT,
+  RELEASE_ENDPOINT,
   SESSION_HEADER,
   STOP_ENDPOINT,
 } from './http-transport';
@@ -51,12 +52,13 @@ describe('SessionTransport over HTTP', () => {
     expect(new Headers(calls[0]?.init.headers).get(SESSION_HEADER)).toBe('session-1');
   });
 
-  it('names a new session after a renewal', async () => {
-    const sessions: (string | null)[] = [];
+  it('retires old sessions on renewal and disposal even if the release does not reach the server', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
     let next = 0;
     const transport = httpTransport(
-      (_url, init) => {
-        sessions.push(new Headers(init.headers).get(SESSION_HEADER));
+      (url, init) => {
+        calls.push({ url, init });
+        if (url === RELEASE_ENDPOINT) return Promise.reject(new TypeError('offline'));
         return Promise.resolve(new Response(new Uint8Array(0)));
       },
       () => `session-${next++}`,
@@ -64,7 +66,19 @@ describe('SessionTransport over HTTP', () => {
     await transport.exchange(REQUEST);
     transport.renewSession();
     await transport.exchange(REQUEST);
-    expect(sessions).toEqual(['session-0', 'session-1']);
+    transport.dispose();
+    transport.dispose();
+    expect(
+      calls.map(({ url, init }) => {
+        const headers = new Headers(init.headers);
+        return [url, headers.get(SESSION_HEADER), headers.get(EXCHANGE_HEADER), init.keepalive];
+      }),
+    ).toEqual([
+      [KERNEL_ENDPOINT, 'session-0', '1', undefined],
+      [RELEASE_ENDPOINT, 'session-0', '1', true],
+      [KERNEL_ENDPOINT, 'session-1', '2', undefined],
+      [RELEASE_ENDPOINT, 'session-1', '2', true],
+    ]);
   });
 
   it('numbers its exchanges and stops the pending one', async () => {

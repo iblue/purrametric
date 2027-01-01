@@ -137,26 +137,37 @@ pub struct SubdMatch {
 
 holds_references!(SubdMatch { target });
 
+/// A checked cage and the ordered matches recorded by its editor. The session keeps the
+/// original vertex numbers of each match even when a later operation removes that vertex.
+/// A part file checks the cage before restoring this definition.
+#[derive(Clone, Debug)]
+pub struct SubdDefinition {
+    /// The unexpanded cage before reevaluating matches.
+    pub cage: Arc<Cage>,
+    /// Matches applied in order before symmetry expansion.
+    pub matches: Vec<SubdMatch>,
+}
+
+holds_references!(SubdDefinition { matches });
+
 /// A control cage converted into bodies.
 ///
 /// Invariant: `cage` meets its invariants ([`Cage::check`]): the application checks a cage it reads from a file and
 /// every cage an operation returns is checked. Established by whoever builds the feature.
 ///
 /// # Cost
-/// The header, a pointer to the cage and the option: 40 bytes; the cage is shared (a clone is a pointer copy, and a
-/// cage clones in O(1)), so a list of features stays compact and the history of the open cage shares what an edit does
-/// not change.
+/// A header, the face option and a definition. Clones share the cage in O(1) and copy the match list
+/// in time and space linear in its references and chain lengths.
 #[derive(Clone, Debug)]
 pub struct SubdFeature {
     header: FeatureHeader,
-    cage: Arc<Cage>,
+    definition: SubdDefinition,
     faces: SubdFaces,
-    matches: Vec<SubdMatch>,
 }
 
 feature_accessors!(
     /// The references of the feature: the targets of its matches, those of the first match first.
-    SubdFeature { matches }
+    SubdFeature { definition }
 );
 
 impl SubdFeature {
@@ -186,28 +197,34 @@ impl SubdFeature {
     pub fn new(name: Name, cage: Arc<Cage>, faces: SubdFaces) -> SubdFeature {
         SubdFeature {
             header: FeatureHeader::new(name),
-            cage,
+            definition: SubdDefinition {
+                cage,
+                matches: Vec::new(),
+            },
             faces,
-            matches: Vec::new(),
         }
     }
 
     /// The matches the feature applies to its cage when it regenerates, in the order they are applied.
     pub fn matches(&self) -> &[SubdMatch] {
-        &self.matches
+        &self.definition.matches
     }
 
     /// The same feature with other matches.
     pub fn with_matches(&self, matches: Vec<SubdMatch>) -> SubdFeature {
-        SubdFeature {
-            matches,
-            ..self.clone()
+        Self {
+            header: self.header.clone(),
+            definition: SubdDefinition {
+                cage: self.cage().clone(),
+                matches,
+            },
+            faces: self.faces,
         }
     }
 
     /// The cage.
     pub fn cage(&self) -> &Arc<Cage> {
-        &self.cage
+        &self.definition.cage
     }
 
     /// Whether the rectangles of cells may reach across the edges of the cage.
@@ -225,7 +242,9 @@ impl SubdFeature {
     /// # Preconditions
     /// `cage` meets its invariants ([`Cage::check`]).
     pub fn with_cage(&self, cage: Arc<Cage>) -> SubdFeature {
-        SubdFeature { cage, ..self.clone() }
+        let mut feature = self.clone();
+        feature.definition.cage = cage;
+        feature
     }
 
     /// The feature with its cage moved by `motion`, a rigid motion or a reflection ([`Cage::moved`]): the position of
@@ -264,7 +283,7 @@ impl SubdFeature {
     /// assert!((subd.cage().signed_volume() - 1.0).abs() < 1e-12);
     /// ```
     pub fn moved(&mut self, motion: &Transform) {
-        self.cage = Arc::new(self.cage.moved(motion));
+        self.definition.cage = Arc::new(self.cage().moved(motion));
     }
 
     /// Regenerates the feature:
@@ -291,12 +310,12 @@ impl SubdFeature {
     /// The layout when the connectivity or the tags of the cage changed since the last regeneration, the surface and
     /// the bodies: O(faces of the complex).
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        if self.cage.is_empty() {
+        if self.cage().is_empty() {
             return Ok(());
         }
         let feature = ctx.feature().clone();
-        let matched = self.matched(ctx)?;
-        let expansion = Self::expansion(&matched);
+        let matched = self.definition.matched(ctx, &mut 0)?;
+        let expansion = SubdDefinition::expansion(&matched);
         // The surface is that of the expanded cage; a cage without symmetry is its own and keeps its layout.
         let cage: &Cage = expansion.as_ref().map_or(&matched, |expansion| expansion.cage());
         let element_name = |element: Element| Self::element_name(&matched, &feature, expansion.as_ref(), element);
@@ -336,6 +355,26 @@ impl SubdFeature {
         ctx.operation(OperationKind::SubdBodies, |world| world.subd_bodies(&complex, name));
         Ok(())
     }
+}
+
+impl SubdDefinition {
+    /// The evaluated cage for geometry consumers that do not need to name symmetry images.
+    /// The reference cursor advances by the number of matched targets.
+    ///
+    /// # Errors
+    /// The failures of [`Self::matched`].
+    pub(crate) fn evaluated(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        next_reference: &mut usize,
+    ) -> Result<Arc<Cage>, FeatureError> {
+        if self.matches.is_empty() && self.cage.symmetries().is_empty() {
+            return Ok(self.cage.clone());
+        }
+        let matched = self.matched(ctx, next_reference)?;
+        let expanded = Self::expansion(&matched);
+        Ok(Arc::new(expanded.map_or(matched, |e| e.cage().clone())))
+    }
 
     /// The cage with the stored matches applied, in the order stored (step 1 of [`SubdFeature::regenerate`]).
     ///
@@ -346,18 +385,17 @@ impl SubdFeature {
     ///
     /// # Cost
     /// The resolution of the targets and the tool of every match; none for a feature without matches.
-    fn matched(&self, ctx: &mut Regeneration<'_>) -> Result<Cage, FeatureError> {
+    fn matched(&self, ctx: &mut Regeneration<'_>, next_reference: &mut usize) -> Result<Cage, FeatureError> {
         let mut cage = Cage::clone(&self.cage);
-        let mut next_reference = 0;
         for (index, stored) in self.matches.iter().enumerate() {
             let mut hits: Vec<Located> = Vec::new();
             for _ in &stored.target {
-                for hit in ctx.resolve_among(next_reference, &SUBD_CURVE_KINDS, Need::Many)?.hits {
+                for hit in ctx.resolve_among(*next_reference, &SUBD_CURVE_KINDS, Need::Many)?.hits {
                     if !hits.contains(&hit) {
                         hits.push(hit);
                     }
                 }
-                next_reference += 1;
+                *next_reference += 1;
             }
             let missing: Vec<Name> = stored
                 .chain
@@ -422,7 +460,9 @@ impl SubdFeature {
             ),
         }
     }
+}
 
+impl SubdFeature {
     /// The name of an element of the cage the surface is made of (the expanded cage), in the feature `feature`: the name
     /// of its source in the cage, and for an image of it under the element `g` of the symmetry group other than the
     /// first the copy of that name with the instance `g`, as the copies of a pattern are named.

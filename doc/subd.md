@@ -123,8 +123,8 @@ Outside the mode each of these inserts a new feature `Subd` with the result as i
 
 | Tool | What it does | Parameters |
 |---|---|---|
-| Transform | selected vertices, edges and faces moved, turned and scaled with a manipulator; with Alt the drag extrudes | motion; space World, View, Selection or Normal; pivot |
-| Soft Selection | a setting of Transform: vertices near the selection follow by a falloff | radius or number of rings, falloff Smooth, Linear or Bulge |
+| Transform | selected vertices, edges and faces moved, turned and scaled: directly with the handle that stands on every selection or by dragging an element (section 9.4), or by values on the page of the tool; with Alt the drag of a handle extrudes | motion; space Normal, World, View or Selection; pivot |
+| Soft Selection | a setting of the handle and of Transform: vertices near the selection follow by a falloff, their share shown on the cage by colour | radius or number of rings, falloff Smooth, Linear or Bulge |
 | Slide | selected vertices or edges moved along the edges beside them | ratio |
 | Smooth | selected vertices moved toward the average of their neighbours | strength, steps |
 | Flatten | selected vertices projected onto a plane | best fit, a chosen plane or a plane through three of them |
@@ -195,7 +195,7 @@ Outside the mode each of these inserts a new feature `Subd` with the result as i
 
 | Need | Exists | Where |
 |---|---|---|
-| the Surfaces of the Body | `NurbsSurface`: rational tensor-product B-spline up to degree 11, each direction open or periodic, continued beyond its knots, with boxes, normal cones and derivative bounds per piece; inner knots of multiplicity at most degree − 2 (C2 inside) | `pm-geometry`, `nurbs_surface.rs`, `knots.rs` |
+| the Surfaces of the Body | `Surface::Subd`, a shared cage and its charts. Each chart uses the exact evaluator of `NurbsSurface` for its rational tensor-product B-spline up to degree 11, each direction open or periodic, continued beyond its knots, with boxes, normal cones and derivative bounds per piece; inner knots of multiplicity at most degree − 2 (C2 inside) | `pm-geometry`, `nurbs_surface.rs`, `knots.rs` |
 | the Curves of the Edges | `NurbsCurve`; `clamp_ends`, `insert_knot`, `KnotVector::elevated` | `pm-geometry`, `nurbs.rs`, `knots.rs` |
 | Bernstein form and products | `Patch`, `Segment`, `bernstein_product`, `binomial` | `pm-geometry` `bernstein.rs`, `pm-numerics` `bernstein.rs` |
 | dense linear algebra for the cap tables | `Matrix`, `QR` with `rank`, `solve` and `null_space`, `Cholesky` | `pm-numerics`, `linalg.rs` |
@@ -840,7 +840,7 @@ Matching costs at most O(n²) for n columns. Sampling and storing the grid takes
 |---|---|
 | vertex | Vertex at its point, without a tolerance |
 | edge | Edge on its `NurbsCurve` over its range between its two Vertices; a ring edge without Vertices |
-| Face | Face on its `NurbsSurface`, facing by `reversed`; one Loop whose Lanes follow the four sides, each Lane a straight line in the parameter plane; a tube has two Loops of one ring Lane each (on the same ring Edge for a torus cut at its shift), a torus none |
+| chart | A local domain of `Surface::Subd` with its facing given by `reversed` and one Loop whose Lanes follow the four sides, each Lane a straight line in the parameter plane; a tube has two Loops of one ring Lane each (on the same ring Edge for a torus cut at its shift), a torus none |
 | component, closed | a solid with one Shell |
 | component, open | a sheet |
 
@@ -853,9 +853,10 @@ No tolerance is needed anywhere: the Curve of an Edge is an iso-curve of both it
 | Object | Name |
 |---|---|
 | Body | `Body(F)`, F the cage face with the smallest number in the component |
-| Face on a rectangle | `Patch(F, V)`, the cage face and cage vertex of its key |
-| Face on a cap cell or a corner frame at a cage vertex | `VertexCap(F, V)` |
-| Face on a cap cell or a corner frame at the face point of a cage face that is not a quad | `FaceCap(F, V)` |
+| Subdivision Face | `SubdFace` of its least chart name, including any disambiguating links |
+| Chart on a rectangle | `Patch(F, V)`, the cage face and cage vertex of its key |
+| Chart on a cap cell or a corner frame at a cage vertex | `VertexCap(F, V)` |
+| Chart on a cap cell or a corner frame at the face point of a cage face that is not a quad | `FaceCap(F, V)` |
 | Edges, Vertices | by the Faces around them, as for every feature |
 
 F and V are the names of cage elements (section 4.4), so the creator is the feature and the sources are names, never positions in a list. Rectangles of one level-1 cell that fall into different Faces (the rest of a cell beside a cap of level 2, the bands beside a semi-sharp crease) share a name and are told apart by the links the `Namer` gives same-named objects, by neighbourhood and location.
@@ -864,7 +865,19 @@ What this gives: moving vertices, changing tags of far edges and every operation
 
 ### 7.3 What the rest of the kernel sees
 
-Bicubic and biquintic NURBS Faces without trims, cubic and quintic NURBS Edges (iso-curves of those Surfaces), exact straight Lanes, smooth Edges between Faces that continue each other (C2 between rectangles, C1 at the sides of caps, G1 along spokes) and sharp Edges along creases. All of these exist in the kernel already; no algorithm below the feature layer learns a new kind of Surface or Curve.
+A subdivision Surface owns its control vertices, polygon connectivity, persistent element numbers, corner and crease tags and the charts evaluated by the layout. Editing changes the control cage and evaluates the affected charts. The live Body and the evaluator share their polynomial data. Each `Surface::Subd` carries a reference to the common definition and the chart index. A point has a chart index and two local knot coordinates. A similarity transform changes the placement and the local coefficients, keeping the shared definition. Boolean trims change the chart domains.
+
+The existing single-domain algorithms continue to use `BodyRef::faces` and local `FaceId` values for intersection, certification, quadrature and tessellation. `BodyRef::model_faces` yields each connected trimmed Face once. A walk through the current Shell decides connectivity and follows the boundary across charts. Its cost for C chart domains with L Lanes is O((C + L) log C) time and O(C) temporary storage. A closed smooth cage has one model Face with no boundary Loops. A nonseparating crease retains both boundary Lanes even when there is a path around its end.
+
+| Condition in order | Effect on the Face |
+|---|---|
+| An Edge is open or sharp | Keep a boundary |
+| The Lanes lie in different Shells, definitions or placements, or in one chart | Keep a boundary |
+| Per cage face was requested and the two charts belong to distinct polygons | Keep a boundary |
+| The two charts share a smooth joint in the subdivision layout | Cross the joint |
+| Otherwise | Keep a boundary |
+
+A reference to a model Face names its seed chart persistently. Resolution follows the seed through the naming index and finds all connected chart domains on the current Body. References to individual charts in existing files keep their original meaning. Operations requiring one parameter plane refuse a pick spanning several charts. During display the mesh and field values follow the same chart order. The boundary contains only model Edges and their Vertices. The analysis sums chart areas and searches the trimmed domains for nearest points. STEP writes the polynomial chart maps as B-spline surfaces with the original trims.
 
 ### 7.4 Errors of the conversion
 
@@ -885,9 +898,10 @@ The surface cutting through itself is not detected by the conversion: it costs a
 ### 8.1 The feature
 
 ```rust
-pub struct SubdFeature { header: FeatureHeader, cage: Arc<Cage>, faces: SubdFaces, matches: Vec<SubdMatch> }
+pub struct SubdFeature { header: FeatureHeader, definition: SubdDefinition, faces: SubdFaces }
+pub struct SubdDefinition { cage: Arc<Cage>, matches: Vec<SubdMatch> }
 pub enum SubdFaces { Merged, PerCageFace }
-pub struct SubdMatch { chain: Vec<u32> /* vertex numbers in order */, target: Reference, continuity: MatchContinuity }
+pub struct SubdMatch { chain: Vec<u32>, target: Vec<Reference>, continuity: MatchContinuity }
 ```
 
 `Feature::Subd` regenerates in these steps:
@@ -901,18 +915,35 @@ The feature has no references besides its match targets, consumes nothing and cr
 
 As built: a match stores the numbers of the vertices of its chain, the references to the curves of its target (curves of sketches, Edges and pieces of either, resolved with `Need::Many` and joined into one chain) and its continuity; they are applied in the order stored, each to the result of the one before. A target that does not resolve fails the feature with the error of the reference; a chain with vertices the cage no longer has fails with `Subd.MatchChainGone` (the position of the match and the names the vertices had); a tool that fails fails with `Subd.Match.<code of the error of the cage>` (the position of the match first among the numbers, the elements of the error as names); a G1 match whose target has no single Face beside it fails with `Subd.NoFaceBeside`. The file lists the matches after the cage; a file whose match has fewer than two vertices or no target is refused. It is mirrored, patterned and transformed as a Body; "regenerate anew in the mirror image" (pattern of features) reflects the positions of its cage and reverses its faces.
 
+The optimization feature also uses `SubdDefinition`. Its tree entry opens the same editor on the generated result. A result with varying thickness can have two control cages. The profile and thickness open separately, and the feature intersects their solids when it regenerates. During editing, the app hides the source and masking Bodies. These visibility changes last until the editor closes.
+
+| State of the optimization feature | Editable geometry | Regeneration |
+|---|---|---|
+| Saved setup | None | No solve |
+| Successful optimization | One generated cage, or a profile and a thickness cage | Solve or reuse a validated checkpoint |
+| Committed SubD edits | Both definitions if present, with their matches | Apply matches in profile then thickness order, expand symmetries, rebuild the solid, measure its mass and solve for displacement and stress |
+| Failed regeneration of an edit | The saved definitions remain available for repair when the input state exists | No equilibrium or structural plot until the edited result regenerates successfully |
+
+Editing the cages preserves the study inputs. Reanalysis leaves the control points as edited, so the resulting shape may exceed optimization limits. Running the optimizer again and accepting the result replaces the edited cages. Undo of the part restores the previous feature definition.
+
 ### 8.2 The file
 
 The cage as in section 4.5, the symmetries (per component the number of its anchor face and its group: the planes or the axis as origin and three axes, written as they are held, so that what lies exactly on a plane still does after a file), the matches and the option, under the version of the part file. A cage without symmetry writes none. Opening checks the invariants of the cage.
 
+A part file with a manually edited optimization saves the profile and optional thickness definitions together, using the same cage and match representation as a standalone feature. The file omits the solver checkpoint for this geometry. Saving while the editor is open records the current step of its history and excludes any temporary preview. Opening and closing a generated result without a change leaves its checkpoint intact.
+
 ### 8.3 The open cage in the session
 
 ```rust
-struct OpenSubd { feature: Name, draft: bool, history: Arc<History<Cage>>, previewed: Option<Cage>, input: State, faces: SubdFaces, chord: f64, shown: ShownSubd }
+struct Draft { cage: Cage, matches: Arc<Vec<SubdMatch>> }
+struct OpenSubd {
+    feature: Name, thickness: bool, draft: bool, history: Arc<History<Draft>>,
+    previewed: Option<Draft>, input: State, faces: SubdFaces, chord: f64, shown: ShownSubd,
+}
 ```
 
 - `History<T>` is the history of the open sketch made generic (states, current, revision, a depth of at most `HISTORY_DEPTH` steps); the sketch and the cage use the same type. It lives in the lowest crate both reach (`pm-arena`).
-- `draft` is true if the feature had no cage when it was opened: the mode was started for it (the UI inserts the feature with an empty cage and opens it). Cancelling the cage removes a draft as a step of the history of the part; finishing keeps it.
+- `draft` is true for a standalone SubD feature opened with an empty cage. Cancelling removes a draft in one step of the part history. An optimization is never a draft, even if an edit deleted all the cage faces.
 - `previewed` is the cage the last preview made on top of the current state; an edit, an undo, a redo or the end of the preview drops it.
 - `chord` is the chord the density of the meshes is chosen for; a request that changes the cage may give a new quality.
 - `input` is the state before the feature: what is drawn around the cage and what Pull, Match and the creation tools take geometry from.
@@ -923,12 +954,14 @@ struct OpenSubd { feature: Name, draft: bool, history: Arc<History<Cage>>, previ
 
 | Request | Effect | Answer |
 |---|---|---|
-| `OpenSubd { feature, quality }` | opens the cage of the feature | the whole `SubdView`, and the base view |
+| `OpenSubd { feature, thickness, quality }` | opens the main cage by default or the thickness cage when requested and present | the whole `SubdView`, and the base view |
 | `EditSubd { ops, quality }` | applies the operations in order to the current state and pushes the result; all or none (an empty list pushes nothing) | the changed parts, `created`, `selection` |
 | `PreviewSubd { ops }` | applies them to the current state without pushing; replaces an earlier preview | the changed parts against what is shown |
+| `ReplaceSubdEdit { ops, quality }` | applies the operations to the state before the last step of the history and puts the result in the place of that step: the number typed after a drag is no second step. Refused with `WrongState` (`SubdCanUndo`) where there is no step | as `EditSubd` |
 | `EndSubdPreview` | drops the preview | the changed parts back |
 | `SelectSubd { query }` | a selection query (section 6.5) on the shown state | elements |
 | `SubdFrame { elements }` | the frame of the surface at a selection of the shown state: the origin is the centre of the limit points of the vertices of the elements, the z axis the mean of the normals of the surface there (the z axis of the world where they cancel), the x axis along the first selected edge from its first to its second end, projected into the normal plane (the x axis of the world where there is no edge or it is along the normal), y right-handed. `Cage::selection_frame` computes it on the expansion of the cage, with the normals of `Cage::vertex_frames` | the frame (`SubdFrame`) |
+| `SubdInfluence { elements, soft }` | the share of its motion every vertex takes in a Transform of the elements with a soft selection, on the shown state: 1 for the vertices of the elements, less for those that follow. `Cage::transform_weights` computes it with the weights Transform itself moves by, so that what the view colours is what moves | the numbers of the vertices that move, with their shares (`SubdInfluence`) |
 | `UndoSubd { quality }`, `RedoSubd { quality }` | moves in the history | the changed parts |
 | `CheckSubd` | the list of Check | findings with elements, counts |
 | `ExportSubdMesh { what }` | the expanded cage or the shown surface mesh as OBJ text | the text (`SubdMesh`) |
@@ -982,8 +1015,8 @@ pub struct SubdSurfaceMesh { id: u32, key: [u32; 2], kind: SubdFaceKind, positio
 
 `Mode` of the store gains `{ kind: 'subd' }` with the feature, the cage and surface as received (typed arrays, replaced by difference), the selection (a set of `SubdElement`), the selection kinds, the display, the active tool with its parameters, and whether undo and redo are possible. `MODES.subd` registers:
 
-- **`subdController`** (`modes/subd/subd-controller.ts`): what is pickable (the cage kinds that are on); click selects, with the toggle modifier extends; double-click on an edge selects its loop, on a face its face loop with the last selected face; a drag on a handle of the manipulator moves; a drag on empty space is the box selection; Alt with a drag on a handle extrudes first; keys: 1, 2, 3 for Box, Both, Smooth, Delete, Escape (ends the tool, then clears the selection), and the undo and redo commands, which the mode routes to `UndoSubd` and `RedoSubd`.
-- **`SubdPage`** (`modes/subd/subd-page.tsx`): the page of the active tool (its parameters as fields with units and expressions, as on feature pages; Apply and Cancel of the tool), below it the selection as counts per kind, the option Faces, the findings of the last answer, and the commands that end the mode.
+- **`subdController`** (`modes/subd/subd-controller.ts`): what is pickable (the cage kinds that are on); click selects, with the toggle modifier extends; double-click on an edge selects its loop, on a face its face loop with the last selected face; a drag on a handle of the manipulator or on an element moves (section 9.4); a drag on empty space, or anywhere with the toggle modifier, is the box selection; Alt with a drag on a handle extrudes first; a click or a drag on the cage a creation tool shows makes it and ends the tool; keys: 1, 2, 3 for Box, Both, Smooth, Delete, B (while it is held the view shows the shape before the last change), Escape (gives up a drag, then ends the tool, then clears the selection), and the undo and redo commands, which the mode routes to `UndoSubd` and `RedoSubd`.
+- **`SubdPage`** (`modes/subd/subd-page.tsx`): with something selected and no tool the settings of the handle (space, softness, and a button that starts Transform for exact values), with a tool its page (its parameters as fields with units and expressions, as on feature pages; Apply and Cancel of the tool). Below it, folded until they are opened: the selection as counts per kind, the matches, the display with the option Faces, and the findings of the last answer, which a check opens. The commands that end the mode are in the head.
 - **confirmation** `finishSubd`, `cancelSubd`.
 
 ### 9.3 Tools
@@ -1003,9 +1036,33 @@ interface SubdTool {
 
 The frame of the mode knows no single tool. A tool with all it needs and `preview` shows its result while its values change; Apply sends `EditSubd` and leaves `selection` of the answer selected. Tools without parameters (Crease, Delete, Loop) run at once. Picks of geometry outside the cage (targets, curves, planes, axes) use the fields of the feature pages.
 
-### 9.4 The manipulator
+### 9.4 The handle on the selection
 
-At the pivot of the selection (its centre; in space Selection aligned to the mean normal and the first edge, in Normal each element moves in its own frame) the manipulator shows three arrows (move along an axis), three squares (move in a plane), three arcs (turn about an axis) and three boxes with one at the centre (scale along an axis, uniformly). It is drawn on the overlay from the projected frame; a drag computes its amount on the screen (the pointer's travel along the projected axis, in the projected plane, around the projected centre) as the parameter marks of feature pages do, and the page shows the amount as a field in which a number can be typed. The kernel applies the motion; the UI never moves a vertex. The manipulator is `modes/manipulator.ts`, shared with the control points of Edit Curve and the nets of Freeform ([freeform.md](freeform.md)); the drag of an offset along its arrows and squares is `modes/offset-drag.ts`, which those two share.
+**Editing the cage is direct.** As soon as something is selected and no tool but Transform is chosen, the manipulator stands on the selection: three arrows (move along an axis), three squares (move in a plane), three arcs (turn about an axis), three boxes (scale along an axis) and one box beside the centre (scale uniformly). The centre itself belongs to the selected element, so that what was just clicked can be dragged where it was clicked. No tool is chosen for a drag and nothing is applied after it: the release is the edit, one step of the history per drag. What a drag does depends on where it begins:
+
+| The press is on | A drag | A click |
+|---|---|---|
+| a handle | moves, turns or scales by that handle in the axes shown; with Alt it extrudes the selected faces or boundary edges first, in the same step | selects the element under the handle; beside the cage nothing |
+| an element of the cage | moves the selection along the mean normal of the surface there, whatever the space; an element that is not selected becomes the selection first | selects the element |
+| an element, with the toggle modifier | is the box selection, which extends the selection | toggles the element |
+| empty space | is the box selection | clears the selection |
+| the cage a creation tool shows | makes the cage, ends the tool and then does what it does on an element | makes the cage, ends the tool and selects |
+
+While a tool that works on the selection is chosen, no handle is shown and a drag anywhere is the box selection.
+
+**One vertex** has no arcs and no boxes, since turned or scaled it stays where it is; with softness the arcs and the boxes return, for what follows.
+
+**A normal seen end on** (shorter on the screen than `MIN_AXIS_PX`) gives a drag no direction. The way of the pointer up the screen is then the length outward, a pixel of it the size of a pixel on the model.
+
+**Shift makes a drag ten times finer.** The drag follows a pointer of its own that goes a tenth of the way while Shift is held, so nothing jumps when it is pressed or released (`modes/fine-drag.ts`). While nothing is dragged Shift extends the selection as before.
+
+**The number at the handle.** During a drag a field at the handle shows the length moved, the angle or the factor. After the release it takes a number: digits typed in the view go to it, Enter puts exactly that value in the place of the last drag (`ReplaceSubdEdit`, so one undo still takes the drag back) and gives the focus back to the view, Escape leaves the drag as it is. A length for a drag in a plane keeps its direction. No motion (a length or an angle of 0, a factor of 1) takes the step back. The field goes with the next drag, another selection, another tool, an undo or any other change of the cage. It is `modes/handle-value-field.tsx`, which any mode with a handle can use.
+
+**The space** is Normal at first; World, View and Selection are buttons beside it on the page. In Normal every vertex moves in the frame of the surface at itself, so an arrow of a selected face spreads or gathers its corners on a curved surface, while a drag of the face itself moves it as a whole along the mean normal.
+
+**The softness** is one amount: rings of edges, or a length along the edges, that follow the selection; 0 is off. With it set, the cage shows by colour how much each vertex will follow (`SubdInfluence`, [ui/subd-cage-view.md](ui/subd-cage-view.md)) before anything is dragged. Space and softness are kept across reloads, and the tool Transform starts with them and changes them (`modes/subd/handle-settings.ts`).
+
+The manipulator is drawn on the overlay from the projected frame; a drag computes its amount on the screen (the travel of the pointer along the projected axis, in the projected plane, around the projected centre). The kernel applies the motion; the UI never moves a vertex. The manipulator is `modes/manipulator.ts`, shared with the control points of Edit Curve and the nets of Freeform ([class-a-surfacing.md](class-a-surfacing.md#handles)); what a drag of a handle means, as a shift, a turn or a scaling with one number, is `modes/handle-drag.ts`, shared with the nets and with the pages of features that hold a motion. In the mode, `modes/subd/manipulator-controller.ts` turns the pointer into an amount, `modes/subd/handle-amounts.ts` says what an amount is as one number, and `modes/subd/handle-moves.ts` shows it, makes it and keeps the last one for the field.
 
 ### 9.5 The viewer
 
@@ -1029,7 +1086,7 @@ The cage layer of the viewer, the mode in the store, the controller, the page, t
 - **Undo and redo are routed through `MODE_HISTORY`**, a table of the modes that have a history of their own (the sketch and the cage), which the commands `undo` and `redo` consult.
 - **The viewer gained two calls the plan did not name:** `setSubdSurfaceDimmed` (the surface of a cage that cannot be converted is shown faded, as the faces of a model are) and `setAltPressTaken` (where a press with Alt on a handle of the manipulator is the UI's, not a move of the view).
 - **Alt with a drag on a handle is one step of the history.** The values of the tool Transform have the flag `extrude`; with it the tool builds the extrusion by the distance zero (`extrudeInPlace`) followed by the Transform of `Left`, and the preview and the release send both operations as one batch, so one undo takes both back. The extrusion is not a request of its own that the drag waits for, and an Alt drag where nothing can be extruded is an ordinary drag.
-- **The manipulator has the spaces World, View, Selection and Normal.** In World and View it stands at the centre of the cage points of the selection, as before. In Selection and Normal it stands in the frame the kernel reports for the selection (`SubdFrame`, asked again when the selection or the cage changes, not during a preview); the frame of an earlier cage stays shown until the answer for the new one arrives, and a frame of another selection is never shown. The amount of a drag is computed on the screen in the axes shown; in Selection it is turned into a vector of the world with them and sent in the space `World`, in Normal it is sent as coordinates (the axes of the world as the coordinates) in the space `Normal`, which the kernel reads in the frame of each vertex. The pivot of a turn or a scaling is where the manipulator stood when the drag began, so that in Selection and Normal it is the centre of the limit points and in World and View the centre of the cage points: two slightly different points for one selection.
+- **Where the handle stands.** In every space it stands at the centre of the cage points of the selection, where the pointer picked them; only in the display Smooth, which shows no cage, it stands at the centre of the limit points, on the surface. Its axes in Selection and Normal are those of the frame the kernel reports for the selection (`SubdFrame`, asked again when the selection or the cage changes, not during a preview); the frame of an earlier cage stays shown until the answer for the new one arrives, and a frame of another selection is never shown. The amount of a drag is computed on the screen in the axes shown; in Selection it is turned into a vector of the world with them and sent in the space `World`, in Normal it is sent as coordinates (the axes of the world as the coordinates) in the space `Normal`, which the kernel reads in the frame of each vertex. The pivot of a turn or a scaling is where the handle stood when the drag began.
 - **Per element frames of the space Normal are per vertex.** A vertex shared by several selected elements would have several frames if every element had its own; the frame of a vertex, not of an element, is the one rule, so a selected face moves each of its vertices along the normal of the surface at that vertex. The reply of `SubdFrame` therefore carries the frame of the selection only.
 - **Every tool of section 2 has its command, its icon, its texts and a test of its `build`.** The tools that take objects of the model (Extrude Curves, Revolve, Sweep, Pipe, Loft, From Faces, Pull, Match) have fields of the parameter kinds `objects`, `sections` and `point`: the selection fields of the feature pages on the values of the tool, shown with the same box. A tool that has one starts with the first of them active; started from the model, outside the mode, with the selected objects its first list takes already in it, as the page of a feature starts with the selection (the sections of a Loft start empty: the selection does not say where one ends); while one is active the 3D view lets the pointer pick the kinds of the field (curves of sketches, Edges and pieces of them, Faces, and for Pull the Bodies of picked Faces), a press that finds none falls through to the cage, and Escape gives the pointer back to the cage before it ends the tool. The model shown around the cage is the base view, the state before the feature. The round primitives take a base plane and an offset as Box does; Revolve takes an axis of the world through a chosen point.
 - **The matches the feature keeps are listed on the page** with their chain, their continuity and their target; the pointer over an entry highlights its chain in the cage and the first curve of its target in the model, and its button removes it with `RemoveSubdMatch`. The largest `deviation` of the last edit or preview is held with the cage and shown as a measured value.

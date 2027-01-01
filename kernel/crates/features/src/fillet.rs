@@ -3,6 +3,7 @@
 //! section. The operation is the blend; the feature collects the edges, resolves the control places, splits the edges
 //! by body and gives the names.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -14,11 +15,11 @@ use pm_numerics::{Vec3, compare_exact, larger_exact};
 pub use pm_operations::Transition;
 use pm_operations::prelude::*;
 use pm_operations::{
-    BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, Control, ControlRef, CourseKind, OlderRounds,
-    OverflowPolicy, Propagation, SectionCourses,
+    BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult, Control, ControlRef, CourseKind,
+    OlderRounds, OverflowPolicy, Propagation, SectionCourses,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, VertexId, World};
+use pm_topology::{BodyId, EdgeId, VertexId, World};
 
 use crate::Located;
 use crate::blend_targets::{
@@ -730,9 +731,15 @@ impl FilletFeature {
     ///      around the new one ([`OlderRounds::Rebuild`]).
     ///
     ///    A failure of all of them is reported as that of the blend by convexity for [`Overflow::KeepEdgeOrFallback`],
-    ///    as that of the first blend otherwise. A face of the blend is named `Blend` after its edge, a corner `Corner`
-    ///    after its vertex, both with the names in the world before the blend. Then the new faces are merged with
-    ///    their neighbours on one surface ([`Regeneration::merge_blended`]), e.g. the two halves of a full round.
+    ///    as that of the first blend otherwise. All of them close as the faces tell
+    ///    ([`pm_operations::TangentEnds::Told`]). Where they fail and one of them met an end that the faces do not
+    ///    tell, the same tries follow with the blend closed at such ends ([`BlendOptions::closing_where_told_fails`]).
+    ///    So which of them builds the fillet follows from the parameters and the body alone, and a fillet that closes
+    ///    as its faces tell never closes otherwise.
+    ///
+    ///    A face of the blend is named `Blend` after its edge, a corner `Corner` after its vertex, both with the names
+    ///    in the world before the blend. Then the new faces are merged with their neighbours on one surface
+    ///    ([`Regeneration::merge_blended`]), e.g. the two halves of a full round.
     /// 6. **Effect:** no face from all blends together is an error.
     ///
     /// # Errors
@@ -751,92 +758,121 @@ impl FilletFeature {
         blend_each_body(ctx, edges.clone(), |ctx, body, edges| {
             let chains = self.chain_specs(&edges, courses);
             let name = |world: &World, cell: BlendCell| cell_name(&creator, world, cell);
-            // For `KeepEdgeOrFallback` keeping every edge is a wish: a blend the sheet cannot build with them
-            // overflows by convexity, the defaults of the blend, and where the ball cannot roll along an edge of the
-            // opposite convexity either, it runs on along its support and the face behind that edge grows up to it:
-            // the round of a block past the foot of a round boss on its side, which grows down to the round. The copy
-            // of the world costs nothing, its arenas are shared until written. A failure of all of them is reported as
-            // that by convexity, the defaults. `KeepEdge` falls back to none of them.
-            //
-            // The face grows only where the sewing of the first try and of the try by convexity found no closed
-            // faces; any other failure ends the tries. An older round is rebuilt around the new one (the option
-            // `older_rounds`) only after all of this failed. Each later try runs only where the failure before says it
-            // can change the outcome (`BlendFailure`): the rim of an older round is kept only where phase B met one,
-            // the rebuild only where an older round is in the way of a chain.
             let result = ctx.operation(OperationKind::Blend, |world| {
-                let before = world.clone();
-                let plain = BlendOptions {
-                    older_rounds: OlderRounds::Keep,
-                    ..options.clone()
-                };
-                let tried = (|| {
-                    let result = world.blend(body, &chains, plain.clone(), name);
-                    let keeps = matches!(self.overflow, Overflow::KeepEdge | Overflow::KeepEdgeOrFallback);
-                    if !keeps || result.is_ok() {
-                        return result;
-                    }
-                    // Where the ball rolled on onto an older round of the opposite convexity, over a smooth edge it
-                    // was to keep, and the blend did not close: that edge kept as well, the rim of that round, before
-                    // the fillet fails. Only there is the option read; elsewhere the same blend with it runs exactly
-                    // as the first and fails the same way (`BlendFailure::met_opposite_round`).
-                    if result.as_ref().is_err_and(|failure| failure.met_opposite_round) {
-                        *world = before.clone();
-                        let kept = BlendOptions {
-                            overflow: OverflowPolicy {
-                                keep_before_rounds: true,
-                                ..plain.overflow
-                            },
-                            ..plain.clone()
-                        };
-                        let kept = world.blend(body, &chains, kept, name);
-                        if kept.is_ok() {
-                            return kept;
-                        }
-                    }
-                    if self.overflow == Overflow::KeepEdge {
-                        return result;
-                    }
-                    let with = |world: &mut World, overflow: Overflow| {
-                        *world = before.clone();
-                        let overflow = overflow.policy();
-                        world.blend(
-                            body,
-                            &chains,
-                            BlendOptions {
-                                overflow,
-                                ..plain.clone()
-                            },
-                            name,
-                        )
-                    };
-                    let by_convexity = with(world, Overflow::ByConvexity);
-                    if by_convexity.is_ok() {
-                        return by_convexity;
-                    }
-                    let unsewn = |r: &Result<_, BlendFailure>| r.as_ref().is_err_and(|f| f.error.is_unsewn());
-                    if !unsewn(&result) || !unsewn(&by_convexity) {
-                        return by_convexity;
-                    }
-                    with(world, Overflow::KeepSurface).or(by_convexity)
-                })();
-                // An older round in the way of the ball, where the error may come from it: rebuilt around the new
-                // round, with the policy of the feature. Without one the rebuild fails at once.
-                tried.or_else(|failure| {
-                    if !failure.may_come_from_an_older_round {
-                        return Err(failure);
-                    }
-                    *world = before.clone();
-                    let rebuild = BlendOptions {
-                        older_rounds: OlderRounds::Rebuild,
-                        ..options.clone()
-                    };
-                    world.blend(body, &chains, rebuild, name).map_err(|_| failure)
+                options.clone().closing_where_told_fails(world, |world, options| {
+                    self.tries(world, (body, &chains), &options, name)
                 })
             });
             Ok(result
                 .map_err(|failure| prepared.failure(ctx.input().world(), &edges, failure))?
                 .faces)
         })
+    }
+
+    /// The blend of `chains` on `body` with `options`, in the arrangements of step 5 of [`FilletFeature::regenerate`],
+    /// each on the World as it was given.
+    ///
+    /// For [`Overflow::KeepEdgeOrFallback`] keeping every edge is a wish: a blend the sheet cannot build with them
+    /// overflows by convexity, the defaults of the blend, and where the ball cannot roll along an edge of the opposite
+    /// convexity either, it runs on along its support and the face behind that edge grows up to it: the round of a
+    /// block past the foot of a round boss on its side, which grows down to the round. [`Overflow::KeepEdge`] falls
+    /// back to none of them.
+    ///
+    /// The face grows only where the sewing of the first try and of the try by convexity found no closed faces; any
+    /// other failure ends the tries. An older round is rebuilt around the new one only after all of this failed. Each
+    /// later try runs only where the failure before says it can change the outcome ([`BlendFailure`]): the rim of an
+    /// older round is kept only where phase B met one, the rebuild only where an older round is in the way of a chain.
+    ///
+    /// # Errors
+    /// That of the first try, or of the one by convexity for [`Overflow::KeepEdgeOrFallback`], as a failure that met
+    /// an end the faces do not tell where any of the tries did ([`BlendFailure::met_untold_end`]).
+    ///
+    /// # Cost
+    /// A blend per try; a clone of the World, O(1).
+    fn tries(
+        &self,
+        world: &mut World,
+        (body, chains): (BodyId, &[BlendChainSpec]),
+        options: &BlendOptions,
+        name: impl Fn(&World, BlendCell) -> Option<Name> + Copy,
+    ) -> Result<BlendResult, BlendFailure> {
+        let before = world.clone();
+        let met_untold_end = Cell::new(false);
+        let blend = |world: &mut World, options: BlendOptions| {
+            *world = before.clone();
+            world.blend(body, chains, options, name).inspect_err(|failure| {
+                if failure.met_untold_end {
+                    met_untold_end.set(true);
+                }
+            })
+        };
+        let plain = BlendOptions {
+            older_rounds: OlderRounds::Keep,
+            ..options.clone()
+        };
+        let tried = (|| {
+            let result = blend(world, plain.clone());
+            let keeps = matches!(self.overflow, Overflow::KeepEdge | Overflow::KeepEdgeOrFallback);
+            if !keeps || result.is_ok() {
+                return result;
+            }
+            // Where the ball rolled on onto an older round of the opposite convexity, over a smooth edge it was to
+            // keep, and the blend did not close: that edge kept as well, the rim of that round, before the fillet
+            // fails. Only there is the option read; elsewhere the same blend with it runs exactly as the first and
+            // fails the same way (`BlendFailure::met_opposite_round`).
+            if result.as_ref().is_err_and(|failure| failure.met_opposite_round) {
+                let kept = BlendOptions {
+                    overflow: OverflowPolicy {
+                        keep_before_rounds: true,
+                        ..plain.overflow
+                    },
+                    ..plain.clone()
+                };
+                let kept = blend(world, kept);
+                if kept.is_ok() {
+                    return kept;
+                }
+            }
+            if self.overflow == Overflow::KeepEdge {
+                return result;
+            }
+            let with = |world: &mut World, overflow: Overflow| {
+                let overflow = overflow.policy();
+                blend(
+                    world,
+                    BlendOptions {
+                        overflow,
+                        ..plain.clone()
+                    },
+                )
+            };
+            let by_convexity = with(world, Overflow::ByConvexity);
+            if by_convexity.is_ok() {
+                return by_convexity;
+            }
+            let unsewn = |r: &Result<_, BlendFailure>| r.as_ref().is_err_and(|f| f.error.is_unsewn());
+            if !unsewn(&result) || !unsewn(&by_convexity) {
+                return by_convexity;
+            }
+            with(world, Overflow::KeepSurface).or(by_convexity)
+        })();
+        // An older round in the way of the ball, where the error may come from it: rebuilt around the new round, with
+        // the policy of the feature. Without one the rebuild fails at once.
+        tried
+            .or_else(|failure| {
+                if !failure.may_come_from_an_older_round {
+                    return Err(failure);
+                }
+                let rebuild = BlendOptions {
+                    older_rounds: OlderRounds::Rebuild,
+                    ..options.clone()
+                };
+                blend(world, rebuild).map_err(|_| failure)
+            })
+            .map_err(|failure| BlendFailure {
+                met_untold_end: met_untold_end.get(),
+                ..failure
+            })
     }
 
     /// Steps 1 to 3 of [`FilletFeature::regenerate`]: the values checked, the targets and control places resolved.

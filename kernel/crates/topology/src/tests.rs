@@ -7,7 +7,8 @@ use std::sync::Arc;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{
     Circle, Circle2, Cone, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2,
-    NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
+    NurbsCurve, NurbsCurve2, NurbsSurface, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval,
+    Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -1222,6 +1223,24 @@ fn a_tolerance_is_only_raised() {
 }
 
 #[test]
+fn the_tolerance_of_an_edge_is_only_raised() {
+    let mut world = World::new();
+    let ends = [Vec3::ZERO, Vec3::X].map(|p| world.add_vertex(p, None, None));
+    let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    let edge = world.add_edge(line, 0.0, 1.0, Some(ends[0]), Some(ends[1]), None, None);
+    let coarse = 4.0 * LINEAR_RESOLUTION;
+    for (tol, stored) in [
+        (LINEAR_RESOLUTION, None),
+        (coarse, Some(coarse)),
+        (coarse / 2.0, Some(coarse)),
+        (2.0 * coarse, Some(2.0 * coarse)),
+    ] {
+        world.edge_mut(edge).raise_tol(tol);
+        assert_eq!(world.edge(edge).tol(), stored);
+    }
+}
+
+#[test]
 fn setters_replace_names_surfaces_curves_and_blends() {
     let mut world = World::new();
     let body = cube(&mut world, 1);
@@ -1471,11 +1490,7 @@ fn a_reversed_edge_runs_the_other_way_and_leaves_its_lanes_where_they_are() {
                 .map(|lane| (lane.r#loop().id(), along(lane)))
                 .collect()
         };
-        let ends = |world: &World| {
-            let edge = world.edge(id);
-            [edge.start(), edge.end()].map(|v| v.map(|v| v.id()))
-        };
-        let (lanes, [start, end]) = (travelled(&world), ends(&world));
+        let (lanes, [start, end]) = (travelled(&world), world.edge(id).ends());
         let (before, range) = (
             world.edge(id).curve().clone(),
             (world.edge(id).t0(), world.edge(id).t1()),
@@ -1486,7 +1501,7 @@ fn a_reversed_edge_runs_the_other_way_and_leaves_its_lanes_where_they_are() {
         for t in [range.0, (range.0 + range.1) / 2.0, range.1] {
             assert!(edge.curve().eval(-t).dist(before.eval(t)) < 1e-12, "{id:?} at {t}");
         }
-        assert_eq!(ends(&world), [end, start]);
+        assert_eq!(edge.ends(), [end, start]);
         for ((r#loop, points), (was_in, were)) in travelled(&world).iter().zip(&lanes) {
             assert_eq!(r#loop, was_in);
             assert!(points.iter().zip(were).all(|(p, q)| p.dist(*q) < 1e-12), "{id:?}");
@@ -1543,6 +1558,30 @@ fn regrouping_splits_shells_by_connectivity_and_reuses_them() {
     );
     world.remove_body(b);
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+}
+
+#[test]
+fn gathering_takes_the_shells_of_sheets_and_solids_into_the_first_body() {
+    for kind in [BodyKind::Solid, BodyKind::Sheet] {
+        let mut world = World::new();
+        let bodies = [1, 2, 3].map(|number| cube(&mut world, number));
+        for body in bodies {
+            world.body_mut(body).set_kind(kind);
+        }
+        let first = world.body(bodies[0]).outer_shell().expect("a shell").id();
+        let shells = world.gather_shells(&bodies);
+        assert_eq!(shells.len(), 3, "a sheet may have several until each has a body");
+        assert_eq!(shells[0], first, "the component with the smallest face keeps the shell");
+        assert!(shells.iter().all(|&shell| world.shell(shell).faces().count() == 6));
+        assert!(shells.iter().all(|&shell| world.shell(shell).body().id() == bodies[0]));
+        assert!(
+            bodies[1..]
+                .iter()
+                .all(|&body| world.body(body).shells().next().is_none())
+        );
+        let alone = world.gather_shells(&bodies[..1]);
+        assert_eq!((alone.len(), alone[0]), (3, first), "alone a body is regrouped");
+    }
 }
 
 #[test]
@@ -3854,6 +3893,7 @@ fn an_edge_leaves_each_of_its_vertices_along_its_curve_away_from_it() {
     // By its ends, the same.
     assert_eq!(edge.leaving_end(false), edge.leaving(start));
     assert_eq!(edge.leaving_end(true), edge.leaving(end));
+    assert_eq!(edge.ends(), [Some(start), Some(end)]);
 }
 
 #[test]
@@ -3863,14 +3903,12 @@ fn a_closed_edge_with_one_vertex_leaves_it_along_its_curve_at_both_ends() {
     let mut world = World::new();
     let rim = ring_on_top(&mut world);
     let edge = world.edge(rim);
+    assert_eq!(edge.ends(), [None, None]);
     let t = (edge.t0() + edge.t1()) / 2.0;
     let v = world.add_vertex(edge.curve().eval(t), None, None);
     world.split_edge(rim, t, v);
     let edge = world.edge(rim);
-    assert_eq!(
-        (edge.start().map(|x| x.id()), edge.end().map(|x| x.id())),
-        (Some(v), Some(v))
-    );
+    assert_eq!(edge.ends(), [Some(v), Some(v)]);
     assert_eq!(edge.leaving(v), edge.leaving_end(false));
     let (t1, d) = edge.leaving_end(true);
     assert_eq!(t1, edge.t1());
@@ -5070,4 +5108,71 @@ fn preconditions_of_collapsing_an_edge_are_bugs() {
         edges[1],
         "a tolerance above the bound",
     );
+}
+
+/// A face on the bilinear NURBS patch over [0, 1]² of the plane z = 0, bounded by the straight edges between
+/// `corners` in the parameter plane, which are the points of the plane, counterclockwise.
+fn face_on_a_patch(corners: &[Vec2], tol: Option<f64>) -> (World, FaceId) {
+    let knots = Arc::new(KnotVector::clamped_uniform(1, 1).expect("valid knots"));
+    let points = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::X + Vec3::Y];
+    let patch = NurbsSurface::new(Arc::clone(&knots), knots, points, Vec::new()).expect("a regular patch");
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Sheet, name(1));
+    let shell = world.add_shell(body);
+    let place = |p: Vec2| Vec3::new(p.x, p.y, 0.0);
+    let vertices: Vec<VertexId> = corners
+        .iter()
+        .map(|&p| world.add_vertex(place(p), None, None))
+        .collect();
+    let lanes = (0..corners.len())
+        .map(|i| {
+            let k = (i + 1) % corners.len();
+            let along = corners[k] - corners[i];
+            let (length, along) = (along.length(), along.normalized().expect("corners apart"));
+            let line = Curve::Line(Line::new(place(corners[i]), place(along)));
+            LaneSpec {
+                edge: world.add_edge(line, 0.0, length, Some(vertices[i]), Some(vertices[k]), tol, None),
+                direction: Direction::Along,
+                pcurve: PCurve::Line2(Line2::new(corners[i], along)),
+            }
+        })
+        .collect();
+    let surface = Surface::Nurbs(Arc::new(patch));
+    let face = world.add_face(shell, surface, Facing::Outward, name(2), None, vec![LoopSpec { lanes }]);
+    (world, face)
+}
+
+/// The corners of the rectangle [u0, u1] × [0, 1], counterclockwise.
+fn rectangle(u0: f64, u1: f64) -> [Vec2; 4] {
+    [(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)].map(|(u, v)| Vec2::new(u, v))
+}
+
+#[test]
+fn a_face_covers_the_whole_patch_a_part_of_it_or_reaches_beyond_it() {
+    let cover = |corners: &[Vec2], tol: Option<f64>| {
+        let (world, face) = face_on_a_patch(corners, tol);
+        world.face(face).patch_cover()
+    };
+    assert_eq!(cover(&rectangle(0.0, 1.0), None), Some(PatchCover::Whole));
+    assert_eq!(cover(&rectangle(0.0, 0.5), None), Some(PatchCover::Trimmed));
+    assert_eq!(cover(&rectangle(-0.5, 1.0), None), Some(PatchCover::Beyond));
+    // A corner cut off: four sides run along the patch, one across it.
+    let mut cut = rectangle(0.0, 1.0).to_vec();
+    cut.splice(2..3, [Vec2::new(1.0, 0.5), Vec2::new(0.5, 1.0)]);
+    assert_eq!(cover(&cut, None), Some(PatchCover::Trimmed));
+    // An edge that ends short of the patch by less than its tolerance lies on its side, with the resolution it does not.
+    let short = 1.0 - 0.5 * MAX_LOCAL_TOL;
+    assert_eq!(
+        cover(&rectangle(0.0, short), Some(MAX_LOCAL_TOL)),
+        Some(PatchCover::Whole)
+    );
+    assert_eq!(cover(&rectangle(0.0, short), None), Some(PatchCover::Trimmed));
+}
+
+#[test]
+fn only_a_nurbs_surface_has_a_patch_to_cover() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("a cube has faces");
+    assert_eq!(face.patch_cover(), None);
 }

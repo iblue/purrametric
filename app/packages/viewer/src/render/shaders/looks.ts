@@ -3,6 +3,7 @@
 // metallic flakes. Each pattern is compiled only into the variants of the shading whose looks need it (see
 // `LookFeature`): a pattern's function is guarded by the define of its feature.
 import { LOOK_TEXELS, PATTERN_NUMBERS } from '../looks';
+import { LUMINANCE } from './common';
 
 /** The defines of a variant key (see `featureKey`), one line each, to follow the version line of a shader. */
 export function featureDefines(key: string): string {
@@ -516,7 +517,7 @@ const float DARK_MARBLE = 0.2;
 const float LIGHT_VEIN_SHARE = 0.3;
 const vec3 DARK_MARBLE_VEIN = vec3(0.72, 0.72, 0.7);
 const float MAX_VEIN_COVER = 0.75;
-const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
+${LUMINANCE}
 void marblePattern(vec3 p, vec3 a, float scale) {
   vec4 w = fractalNoise(p / scale, MARBLE_OCTAVES);
   vec4 w2 = fractalNoise(p / (scale * MARBLE_FINE_SCALE) + MARBLE_FINE_OFFSET, MARBLE_FINE_OCTAVES);

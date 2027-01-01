@@ -1,24 +1,27 @@
-//! The inspections of the Evaluate tab on the wire: measure, the direction of a pick, continuity, curvature combs and
-//! curvature maps. The one place where the answers of the analysis become views; every value is computed by the
+//! The inspections of the Evaluate tab on the wire: measure, the direction of a pick, continuity, curvature combs, and
+//! the maps of curvature and normals. The one place where the answers of the analysis become views; every value is computed by the
 //! analysis, here only names are resolved and numbers converted.
 
 use std::collections::BTreeSet;
 
 use pm_analysis::prelude::*;
 use pm_analysis::{
-    CURVATURE_FLAT, ContinuitySample, ContinuityStatus as KernelStatus, ContinuityTolerances, CurvatureRanges,
-    EdgeContinuity, EdgeKind, Element, Tessellation,
+    CURVATURE_FLAT, ContinuitySample, ContinuityStatus as KernelStatus, CurvatureMap, CurvatureQuantity,
+    CurvatureScale, EdgeContinuity, EdgeKind, Element, Meshed, NormalMap, OpenJoint, Tessellation, ValueLattice,
 };
 use pm_face_algorithms::prelude::*;
 use pm_features::{Located, SketchPlace, State, SurfacePlacement};
-use pm_geometry::{CombTooth, Continuity as KernelLevel, CurveEval, ParameterAxis, Surface, SurfaceEval};
+use pm_geometry::{
+    CombTooth, Continuity as KernelLevel, ContinuityTolerances, CurveEval, ParameterAxis, Surface, SurfaceEval,
+};
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_protocol::measure::{
     CombPeakView, CombRunView, CombView, ContinuityLevel, ContinuitySampleView, ContinuityScope, ContinuityStatus,
     ContinuityTolerancesView, ContinuityView, ContinuityWorstView, CurvatureAtView, CurvatureMapView,
-    CurvatureRangesView, DirectionTarget, DirectionView, EdgeContinuityKind, EdgeContinuityView, FaceCurvatureView,
-    IsolineDirections, MeasureItemView, MeasurePairView, MeasureView, SurfaceKind,
+    CurvatureQuantityView, CurvatureRangesView, CurvatureScaleView, DirectionTarget, DirectionView, EdgeContinuityKind,
+    EdgeContinuityView, FaceValuesView, IsolineDirections, MeasureItemView, MeasurePairView, MeasureView,
+    NormalMapView, SurfaceKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_sketch::{EntityId, Sketch, SketchObject};
@@ -53,7 +56,7 @@ fn element(state: &State, name: &Name) -> Option<Element> {
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a number the session never gave or a name that is no face, edge or vertex of `state`.
-fn known_element(state: &State, id: NameId, names: &NameTable) -> Result<(Name, Element), Refusal> {
+pub(crate) fn known_element(state: &State, id: NameId, names: &NameTable) -> Result<(Name, Element), Refusal> {
     let name = known(id, names)?;
     let element = element(state, &name).ok_or_else(|| {
         Refusal::BadRequest(format!(
@@ -65,7 +68,7 @@ fn known_element(state: &State, id: NameId, names: &NameTable) -> Result<(Name, 
 }
 
 /// The wire kind of a surface.
-fn surface_kind(surface: &Surface) -> SurfaceKind {
+pub(crate) fn surface_kind(surface: &Surface) -> SurfaceKind {
     match surface {
         Surface::Plane(_) => SurfaceKind::Plane,
         Surface::Cylinder(_) => SurfaceKind::Cylinder,
@@ -73,6 +76,7 @@ fn surface_kind(surface: &Surface) -> SurfaceKind {
         Surface::Sphere(_) => SurfaceKind::Sphere,
         Surface::Torus(_) => SurfaceKind::Torus,
         Surface::Nurbs(_) => SurfaceKind::Nurbs,
+        Surface::Subd(_) => SurfaceKind::Subd,
         Surface::Extrusion(_) => SurfaceKind::Extrusion,
         Surface::Blend(_) => SurfaceKind::Blend,
         Surface::Sweep(_) => SurfaceKind::Sweep,
@@ -118,7 +122,7 @@ pub fn measure_view(state: &State, objects: &[NameId], names: &mut NameTable) ->
         items.push(match *element {
             Element::Face(f) => {
                 let face = world.face(f);
-                let area = face.area().map_err(|_| Refusal::Inspect {
+                let area = face.model_face().area().map_err(|_| Refusal::Inspect {
                     object: name.clone(),
                     error: InspectError::Area,
                 })?;
@@ -257,10 +261,19 @@ pub fn smooth_neighbours_view(
             }
         })
         .collect::<Result<Vec<FaceId>, Refusal>>()?;
+    let faces: Vec<_> = state
+        .world()
+        .model_faces_of(faces)
+        .flat_map(|face| face.charts().map(|chart| chart.id()).collect::<Vec<_>>())
+        .collect();
     let neighbours = SurfacePlacement::smooth_neighbours(state, &faces);
     let world = state.world();
-    let mut named =
-        |faces: &[FaceId]| -> Vec<NameId> { faces.iter().map(|&f| names.id(world.face(f).name())).collect() };
+    let mut named = |faces: &[FaceId]| -> Vec<NameId> {
+        world
+            .model_faces_of(faces.iter().copied())
+            .map(|face| names.id(&face.name()))
+            .collect()
+    };
     let adjacent = named(&neighbours.adjacent);
     Ok((adjacent, named(&neighbours.reachable)))
 }
@@ -431,7 +444,9 @@ pub fn continuity_view(
                     Some(Located::Edge(e)) => {
                         chosen.insert(e);
                     }
-                    Some(Located::Face(f)) => chosen.extend(world.face(f).edges().map(|e| e.id())),
+                    Some(Located::Face(f)) => {
+                        chosen.extend(world.face(f).model_face().boundary().map(|l| l.edge().id()))
+                    }
                     _ => {
                         return Err(Refusal::BadRequest(format!(
                             "{} is no edge or face of the state shown",
@@ -455,7 +470,24 @@ pub fn continuity_view(
             }
         }
     }
-    let results = world.continuity(&edges, kernel_level(required), &tolerances, segments as usize);
+    // An open edge along one of another sheet is checked against it. For the whole part a joint whose edges lie along
+    // each other is taken once, from the edge that comes first.
+    let mut joints: Vec<OpenJoint> = Vec::new();
+    for joint in world.open_joints(state.bodies()) {
+        let take = match &chosen {
+            Some(chosen) => chosen.contains(&joint.edge),
+            None => joint.near_smooth && !joints.iter().any(|j| (j.edge, j.beside) == (joint.beside, joint.edge)),
+        };
+        if take {
+            joints.push(joint);
+        }
+    }
+    let paired: BTreeSet<EdgeId> = joints.iter().map(|joint| joint.edge).collect();
+    edges.retain(|e| !paired.contains(e));
+    let (level, segments) = (kernel_level(required), segments as usize);
+    let mut results = world.continuity(&edges, level, &tolerances, segments);
+    results.extend(world.continuity_beside(&joints, level, &tolerances, segments));
+    edges.extend(joints.iter().map(|joint| joint.edge));
     let mut views = Vec::with_capacity(results.len());
     for (&e, result) in edges.iter().zip(results) {
         let edge = world.edge(e);
@@ -495,7 +527,14 @@ fn edge_continuity_view(
     };
     EdgeContinuityView {
         edge: names.id(name),
-        faces: measured.faces.iter().map(|&f| names.id(world.face(f).name())).collect(),
+        faces: world
+            .model_faces_of(measured.faces.iter().copied())
+            .map(|face| names.id(&face.name()))
+            .collect(),
+        beside: measured.beside.map(|e| {
+            let name = world.edge(e).name();
+            names.id(name.expect("the edges of a state after a feature are named"))
+        }),
         kind: match measured.kind {
             EdgeKind::Judged => EdgeContinuityKind::Judged,
             EdgeKind::Corner => EdgeContinuityKind::Corner,
@@ -598,13 +637,18 @@ pub fn comb_views(
             (Some(_), _) => Vec::new(),
             (None, Some(Located::Edge(e))) => world.edge(e).comb(density),
             (None, Some(Located::Face(f))) => {
-                world
-                    .face(f)
-                    .isoline_combs(axes, lines, density)
-                    .map_err(|_| Refusal::Inspect {
-                        object: name.clone(),
-                        error: InspectError::Crossings,
-                    })?
+                let mut runs = Vec::new();
+                for chart in world.face(f).model_face().charts() {
+                    runs.extend(
+                        chart
+                            .isoline_combs(axes, lines, density)
+                            .map_err(|_| Refusal::Inspect {
+                                object: name.clone(),
+                                error: InspectError::Crossings,
+                            })?,
+                    );
+                }
+                runs
             }
             (None, Some(Located::SketchEntity(i, entity))) => {
                 let entry = state.sketch_at(i);
@@ -647,78 +691,178 @@ fn entity_comb(sketch: &Sketch, place: SketchPlace<'_>, entity: EntityId, densit
         .collect()
 }
 
-/// The principal curvatures at the points of the meshes the UI holds of the faces of `state` (all of them where
-/// `faces` is empty), with their automatic ranges ([`CurvatureRanges::of`]).
-///
-/// # Errors
-/// [`Refusal::WrongState`] with `ViewHeld` if the UI holds no meshes of this state (`held` is none);
-/// [`Refusal::BadRequest`] for a number the session never gave or a name that is no face of `state`.
-///
-/// # Cost
-/// One evaluation of the second derivatives per point of the meshes, the ranges in O(p log p), and the copy of the
-/// curvatures into the envelope.
-pub fn curvature_map_view(
-    state: &State,
-    held: Option<&Tessellation>,
+/// The charts in the triangle order of the model meshes. Each range belongs to
+/// exactly one model Face and the ranges partition the chart list.
+struct MeshedFaces<'a> {
+    charts: Vec<Meshed<'a>>,
+    regions: Vec<(Name, std::ops::Range<usize>)>,
+}
+
+/// The shown meshes of the requested Faces, or all Faces for an empty selection.
+/// Rejects missing meshes or names outside the state.
+fn meshed_faces<'a>(
+    state: &'a State,
+    held: Option<&'a Tessellation>,
     faces: &[NameId],
-    names: &mut NameTable,
-    writer: &mut EnvelopeWriter,
-) -> Result<CurvatureMapView, Refusal> {
+    names: &NameTable,
+    body: Option<pm_topology::BodyId>,
+) -> Result<MeshedFaces<'a>, Refusal> {
     let tessellation = held.ok_or(Refusal::WrongState("ViewHeld"))?;
     let world = state.world();
     let mut chosen = BTreeSet::new();
     for &id in faces {
         let name = known(id, names)?;
-        match state.locate(&name) {
-            Some(Located::Face(f)) => {
-                chosen.insert(f);
-            }
-            _ => {
-                return Err(Refusal::BadRequest(format!(
-                    "{} is no face of the state shown",
-                    name.to_text()
-                )));
-            }
-        }
+        let Some(Located::Face(f)) = state.locate(&name) else {
+            return Err(Refusal::BadRequest(format!(
+                "{} is no face of the state shown",
+                name.to_text()
+            )));
+        };
+        chosen.insert(f);
     }
-    let mut measured = Vec::new();
-    for &b in state.bodies() {
-        for face in world.body(b).faces() {
-            if !(faces.is_empty() || chosen.contains(&face.id())) {
+    let mut result = MeshedFaces {
+        charts: Vec::new(),
+        regions: Vec::new(),
+    };
+    for &b in state.bodies().iter().filter(|&&b| body.is_none_or(|id| id == b)) {
+        for region in world.body(b).model_faces() {
+            if !chosen.is_empty() && !region.charts().any(|chart| chosen.contains(&chart.id())) {
                 continue;
             }
-            let mesh = tessellation
-                .face(face.id())
-                .expect("the tessellation the UI holds has a mesh of every face of its world");
-            measured.push((face, mesh.clone(), face.mesh_curvatures(mesh)));
+            let start = result.charts.len();
+            result.charts.extend(region.charts().map(|chart| {
+                let mesh = tessellation
+                    .face(chart.id())
+                    .expect("the tessellation covers every chart");
+                (chart, mesh.as_ref())
+            }));
+            result.regions.push((region.name(), start..result.charts.len()));
         }
     }
-    let ranges = CurvatureRanges::of(
-        &measured
-            .iter()
-            .map(|(_, mesh, curvatures)| (mesh.as_ref(), curvatures.as_slice()))
-            .collect::<Vec<_>>(),
-    );
-    let faces = measured
+    Ok(result)
+}
+
+/// Concatenates lattice samples in the triangle order of each model Face.
+fn face_values<const N: usize>(
+    faces: &MeshedFaces<'_>,
+    lattices: &[ValueLattice<N>],
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Vec<FaceValuesView> {
+    faces
+        .regions
         .iter()
-        .map(|(face, _, curvatures)| {
-            let values: Vec<f64> = curvatures.iter().flatten().copied().collect();
-            FaceCurvatureView {
-                face: names.id(face.name()),
-                curvatures: writer.push_f32(&single(&values)),
+        .map(|(name, range)| {
+            let parts = &lattices[range.clone()];
+            let levels: Vec<_> = parts.iter().flat_map(|p| p.levels.iter().copied()).collect();
+            let values: Vec<_> = parts
+                .iter()
+                .flat_map(|p| p.values.as_flattened().iter().copied())
+                .collect();
+            FaceValuesView {
+                face: names.id(name),
+                levels: writer.push_u8(&levels),
+                values: writer.push_f32(&single(&values)),
             }
         })
-        .collect();
+        .collect()
+}
+
+/// The scale of colours `scale` of a request.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] unless its range is finite and rises.
+fn curvature_scale(scale: CurvatureScaleView) -> Result<CurvatureScale, Refusal> {
+    let quantity = match scale.quantity {
+        CurvatureQuantityView::Gaussian => CurvatureQuantity::Gaussian,
+        CurvatureQuantityView::Mean => CurvatureQuantity::Mean,
+        CurvatureQuantityView::Max => CurvatureQuantity::Max,
+        CurvatureQuantityView::Min => CurvatureQuantity::Min,
+        CurvatureQuantityView::Radius => CurvatureQuantity::Radius,
+    };
+    CurvatureScale::new(quantity, scale.range).ok_or_else(|| {
+        Refusal::BadRequest(format!(
+            "the range of a curvature map is finite and rises, got {:?}",
+            scale.range
+        ))
+    })
+}
+
+/// The principal curvatures over the meshes the UI holds of the faces of `state` (all of them where `faces` is empty),
+/// with their automatic ranges, dense enough for these and for `scale` ([`CurvatureMap::of`]).
+///
+/// # Errors
+/// [`Refusal::WrongState`] with `ViewHeld` if the UI holds no meshes of this state (`held` is none);
+/// [`Refusal::BadRequest`] for a number the session never gave, a name that is no face of `state`, or a range of
+/// `scale` that is not finite or does not rise.
+///
+/// # Cost
+/// That of [`CurvatureMap::of`] and the copy of the values into the envelope, 8 bytes each and one per triangle.
+pub fn curvature_map_view(
+    state: &State,
+    held: Option<&Tessellation>,
+    faces: &[NameId],
+    scale: Option<CurvatureScaleView>,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Result<CurvatureMapView, Refusal> {
+    let faces = meshed_faces(state, held, faces, names, None)?;
+    let map = CurvatureMap::of(&faces.charts, scale.map(curvature_scale).transpose()?);
     Ok(CurvatureMapView {
-        faces,
+        faces: face_values(&faces, &map.faces, names, writer),
         ranges: CurvatureRangesView {
-            gaussian: ranges.gaussian,
-            mean: ranges.mean,
-            max: ranges.max,
-            min: ranges.min,
-            radius: ranges.radius,
+            gaussian: map.ranges.gaussian,
+            mean: map.ranges.mean,
+            max: map.ranges.max,
+            min: map.ranges.min,
+            radius: map.ranges.radius,
         },
         flat: CURVATURE_FLAT,
+    })
+}
+
+/// Samples both structural quantities on the same display lattice, without changing the model.
+///
+/// # Preconditions
+/// The Body of the report is live and unchanged in the shown state.
+///
+/// # Errors
+/// A view that has no tessellation yet.
+pub(crate) fn optimization_map_view(
+    state: &State,
+    held: Option<&Tessellation>,
+    report: &pm_features::optimization::OptimizationReport,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Result<Vec<FaceValuesView>, Refusal> {
+    let faces = meshed_faces(state, held, &[], names, Some(report.body))?;
+    let fields = &report.solution.fields;
+    let lattices = ValueLattice::of_field(&faces.charts, fields.pitch / 2.0, |p| {
+        let sample = fields.at(p);
+        [sample.stress, sample.displacement]
+    });
+    Ok(face_values(&faces, &lattices, names, writer))
+}
+
+/// The normals over the meshes the UI holds of the faces of `state` (all of them where `faces` is empty)
+/// ([`NormalMap::of`]).
+///
+/// # Errors
+/// As for [`curvature_map_view`], without those of a scale.
+///
+/// # Cost
+/// That of [`NormalMap::of`] and the copy of the values into the envelope, 12 bytes each and one per triangle.
+pub fn normal_map_view(
+    state: &State,
+    held: Option<&Tessellation>,
+    faces: &[NameId],
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Result<NormalMapView, Refusal> {
+    let faces = meshed_faces(state, held, faces, names, None)?;
+    let map = NormalMap::of(&faces.charts);
+    Ok(NormalMapView {
+        faces: face_values(&faces, &map.faces, names, writer),
     })
 }
 
@@ -747,7 +891,13 @@ pub fn curvature_at_view(
         return Err(Refusal::BadRequest(format!("a point is finite, got {point:?}")));
     }
     let face = state.world().face(f);
-    let (foot, curvature) = face.curvature_near(Vec3::from(point)).ok_or(Refusal::Inspect {
+    let point = Vec3::from(point);
+    let at = if name.subd_seed().is_some() {
+        face.model_face().curvature_near(point)
+    } else {
+        face.curvature_near(point)
+    };
+    let (foot, curvature) = at.ok_or(Refusal::Inspect {
         object: name.clone(),
         error: InspectError::Curvature,
     })?;

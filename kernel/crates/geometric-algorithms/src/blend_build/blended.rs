@@ -8,8 +8,9 @@ use pm_geometry::{
     BlendSurface, BlendSurfaceError, Blended, ContactCurve, Continuation, Curve, RunOutStart, SectionStop, SupportSide,
     Surface, SurfaceCurve, SurfaceEval, Touch,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SolveError, Vec2, Vec3, classify, same_parameter};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Range, SolveError, Vec2, Vec3, classify, same_parameter};
 
+use super::curvature::RowsBeyond;
 use super::edge_chord::{self, ContactCrossing};
 use crate::{
     GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurvatureStrip,
@@ -41,9 +42,7 @@ pub(crate) fn blend_opening(
         curve: BallCurve::Curvature { shape, g3: false },
     } = section.as_ref()
     {
-        if matches!(start, BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some))
-            || !matches!((left, right), (BlendSupport::Surface(..), BlendSupport::Surface(..)))
-        {
+        if !matches!((left, right), (BlendSupport::Surface(..), BlendSupport::Surface(..))) {
             return Err(BlendSurfaceError::Unsupported);
         }
         // Only the size enters the offset equations. The section between
@@ -53,7 +52,7 @@ pub(crate) fn blend_opening(
             curve: BallCurve::Arc,
         });
         let definition = BlendDefinition::new(left.clone(), right.clone(), spring, edge.clone(), (t0, t1), start)?;
-        let build = BlendBuild::new(super::frames::framed(definition), continuation)?;
+        let build = super::with_run_outs(BlendBuild::new(super::frames::framed(definition), continuation)?)?;
         let fit = build
             .fitted_curvature_strips(*shape, &[])
             .map_err(|why| BlendSurfaceError::NoSection(SectionStop::unresolved(t0, why)))?
@@ -62,6 +61,23 @@ pub(crate) fn blend_opening(
         let reference = fit.reference;
         return Blended::with_curvature(build.definition().clone(), fit.into_data(), reference)
             .map_err(super::unsolved(t0));
+    }
+    // A conic shrinks with its chord, and closes where its supports touch.
+    if let BlendSection::Ball {
+        curve: BallCurve::Conic { .. },
+        ..
+    } = section.as_ref()
+        && matches!(start, BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some))
+    {
+        let definition = BlendDefinition::new(
+            left.clone(),
+            right.clone(),
+            section.clone(),
+            edge.clone(),
+            (t0, t1),
+            start,
+        )?;
+        return super::conic_band::conic_band(&super::frames::framed(definition), continuation, [t0, t1]);
     }
     let surface = BlendSurface::new_continued(
         left.clone(),
@@ -73,6 +89,11 @@ pub(crate) fn blend_opening(
         continuation,
     )?;
     Blended::new(surface)
+}
+
+/// The build of the sections of an accepted curvature strip, for more of its rows and for their proofs.
+fn strip_build(definition: &BlendDefinition) -> BlendBuild {
+    BlendBuild::new(definition.clone(), None).expect("the accepted strip has a regular guide on the selection")
 }
 
 /// The extension of the geometric algorithms on [`Blended`]: the blend that does not fold on its blend surface, its
@@ -127,14 +148,62 @@ pub trait GeometricAlgorithmsBlended {
     /// is, whose analytic surface reaches along the whole edge. Everything else stays: the reference and the contact
     /// points there lie on the core of the fit, which the extension keeps.
     ///
+    /// # Parameters
+    /// - `rows` says what the new rows of a fitted curvature strip rest on. Other bands do not ask it.
+    ///
     /// # Preconditions
-    /// Those of [`BlendSurface::extended`]: w0 ≤ w1, both finite.
+    /// Those of [`BlendSurface::extended`]: w0 ≤ w1, both finite. With [`RowsBeyond::Owed`] the caller keeps no Face on
+    /// a new row of a curvature strip before [`Self::proven_over`] has proven it.
     ///
     /// # Cost
-    /// O(1) folded. Each new curvature span requires a fit and a
-    /// check of the combined net. Other profiles have the cost
-    /// of [`BlendSurface::extended`].
-    fn extended(&self, w0: f64, w1: f64) -> Blended;
+    /// O(1) folded. Each new curvature span requires a fit and the inverse check of the combined net, with
+    /// [`RowsBeyond::Proven`] also the proofs of its rows, which cost several times as much. Other profiles have the
+    /// cost of [`BlendSurface::extended`].
+    fn extended(&self, w0: f64, w1: f64, rows: RowsBeyond) -> Blended;
+
+    /// This band as a Face over `needed` keeps it: every row of a fitted curvature strip under the Face proven, and
+    /// beyond it the rows under `room` as far as they find a proof one after the other from the Face. The Surface ends
+    /// with the last proven row ([`pm_geometry::DomainLimit::EndOfData`]), so that no operation that grows the Face
+    /// later comes onto another. The polynomials and the parameters stay as they are, and with them every Curve on the
+    /// band. Any other band as it is.
+    ///
+    /// # Parameters
+    /// - `needed` is the range of u that the Faces on the band take up, all of them together.
+    /// - `room` is the range beyond them to keep where it can be proven.
+    ///
+    /// # Preconditions
+    /// `needed` lies in the range of the data of the band, within its tolerance.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] with the rejection of the first row under `needed` that finds no proof. The
+    /// band extended with [`RowsBeyond::Proven`] has none.
+    ///
+    /// # Cost
+    /// The proofs of the rows that have none yet. O(1) for a band that owes none.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// use pm_geometric_algorithms::prelude::*;
+    /// # use pm_geometric_algorithms::RowsBeyond;
+    /// # use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, Frame, Law, Line, NormalSide};
+    /// # use pm_geometry::{Plane, Surface};
+    /// # use pm_numerics::{Range, Vec2, Vec3};
+    /// # let wall = |n| {
+    /// #     let frame = Frame::new(Vec3::ZERO, n, Vec3::X).expect("perpendicular axes");
+    /// #     BlendSupport::Surface(Surface::Plane(Plane::new(frame)), NormalSide::Negative)
+    /// # };
+    /// # let band = Surface::blend(
+    /// #     &wall(-Vec3::Y), &wall(Vec3::Z), &Arc::new(BlendSection::circular(Law::Constant(2.0))),
+    /// #     &Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 5.0, true,
+    /// #     BlendStart::Edge([Vec2::ZERO; 2]),
+    /// # ).expect("perpendicular supports");
+    /// // The round of a straight Edge between two planes is a cylinder: no row of it owes a proof.
+    /// let face = Range::new(-1.0, 6.0);
+    /// let kept = band.extended(-9.0, 14.0, RowsBeyond::Owed).proven_over(face, face).expect("nothing to prove");
+    /// assert_eq!(kept.surface, band.surface);
+    /// ```
+    fn proven_over(&self, needed: Range, room: Range) -> Result<Blended, BlendSurfaceError>;
 
     /// The first u from `from` towards `to`, in either direction, at which the band between the contact curves folds
     /// over itself (a swallowtail): a point of its cross section moves backwards against the motion of the cross
@@ -455,19 +524,34 @@ impl GeometricAlgorithmsBlended for Blended {
         Blended::new(super::defined(definition, continuation)?)
     }
 
-    fn extended(&self, w0: f64, w1: f64) -> Blended {
+    fn extended(&self, w0: f64, w1: f64, rows: RowsBeyond) -> Blended {
         if let Some((definition, core, arc)) = self.curvature() {
-            let build = BlendBuild::new(definition.clone(), None)
-                .expect("the accepted strip has a regular guide on the selection");
-            if let Some(strip) = super::Build::of(&build).extend_curvature(core, *arc, [w0, w1]) {
+            let build = strip_build(definition);
+            if let Some(strip) = super::Build::of(&build).extend_curvature(core, *arc, [w0, w1], rows) {
                 return Blended::with_curvature(definition.clone(), strip, *arc).unwrap_or_else(|_| self.clone());
             }
             return self.clone();
+        }
+        if let Some((definition, _)) = self.fitted() {
+            return super::conic_band::conic_band(definition, None, [w0, w1]).unwrap_or_else(|_| self.clone());
         }
         match &self.surface {
             Surface::Blend(b) => self.with_extension(b.extended(w0, w1)),
             _ => self.clone(),
         }
+    }
+
+    fn proven_over(&self, needed: Range, room: Range) -> Result<Blended, BlendSurfaceError> {
+        let Some((definition, strip, arc)) = self.curvature() else {
+            return Ok(self.clone());
+        };
+        let (lo, hi) = strip.net.u_knots().range();
+        if strip.unproven_rows(Range::new(lo, hi)).is_empty() {
+            return Ok(self.clone());
+        }
+        let build = strip_build(definition);
+        let proven = super::Build::of(&build).proven_over(strip, *arc, needed, room)?;
+        Blended::with_curvature(definition.clone(), proven, *arc).map_err(super::unsolved(definition.t0()))
     }
 
     fn band_folds(&self, from: f64, to: f64) -> Option<f64> {
@@ -487,7 +571,7 @@ impl GeometricAlgorithmsBlended for Blended {
     }
 
     fn ball_and_contacts(&self, u: f64) -> Result<(Vec3, [Vec3; 2]), BlendSurfaceError> {
-        if let Some((_, strip, _)) = self.curvature() {
+        if let Some((_, strip)) = self.fitted() {
             strip.check_station(u)?;
             let contacts = [-1.0, 1.0].map(|v| strip.net.eval(u, v));
             return Ok((strip.centre(u), contacts));
@@ -505,7 +589,7 @@ impl GeometricAlgorithmsBlended for Blended {
     }
 
     fn centre_at(&self, u: f64) -> Vec3 {
-        if let Some((_, strip, _)) = self.curvature() {
+        if let Some((_, strip)) = self.fitted() {
             return strip
                 .check_station(u)
                 .map_or(self.reference_centre(), |()| strip.centre(u));
@@ -518,7 +602,7 @@ impl GeometricAlgorithmsBlended for Blended {
     }
 
     fn start_places(&self, u: f64) -> Option<[Vec2; 2]> {
-        if let Some((definition, strip, _)) = self.curvature() {
+        if let Some((definition, strip)) = self.fitted() {
             strip.check_station(u).ok()?;
             return Some([0, 1].map(|i| definition.given_place(i, strip.springs[i].eval(u))));
         }
@@ -564,8 +648,8 @@ impl GeometricAlgorithmsBlended for Blended {
             self.touch(side).and_then(Touch::point).is_none(),
             "the contact curve of a side whose contact point is a pole is a point, which the callers leave out"
         );
-        if let Some((definition, strip, _)) = self.curvature() {
-            return strip.verified_spring(definition, side, pm_numerics::Range::new(u0, u1));
+        if let Some((definition, strip)) = self.fitted() {
+            return strip.verified_spring(definition, side, Range::new(u0, u1));
         }
         if let Some(b) = self.procedural() {
             let (on_blend, on_support, deviation) = b.contact_pcurves(side, u0, u1)?;

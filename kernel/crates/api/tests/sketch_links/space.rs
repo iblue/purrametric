@@ -357,7 +357,10 @@ pub const SPACE_LINKS: &[Link] = &[
         make: |t| {
             by_line(
                 t,
-                |line_a, line_b| C::Perpendicular { line_a, line_b },
+                |line_a, line_b| C::Perpendicular {
+                    curve_a: line_a,
+                    curve_b: line_b,
+                },
                 |v, ends| near("the cosine", along(ends)?.dot(tangent(v.image)), 0.0),
             )
         },
@@ -541,6 +544,28 @@ pub const SPACE_LINKS: &[Link] = &[
                     along(ends)?.cross(tangent(v.image)).length(),
                     0.0,
                 )
+            })
+        },
+    },
+    Link {
+        name: "line perpendicular where the curve starts",
+        fits: has_end,
+        on_end: true,
+        make: |t| {
+            let (end, curve_b) = (t.end.clone()?, t.src());
+            let (end, p, d) = (t.bench.n(&end), t.image.ends()[0], tangent(&t.image));
+            let ops = [
+                pt(p - d * 1.5 + across(d) * 6.0),
+                line(end, created(0)),
+                con(C::Perpendicular {
+                    curve_a: created(1),
+                    curve_b,
+                }),
+            ];
+            by(t, &ops, |v, n| {
+                let ends = ends(v, &n[1]);
+                at_place("the end", ends[0], v.image.ends()[0])?;
+                near("the cosine at the end", along(ends)?.dot(tangent(v.image)), 0.0)
             })
         },
     },

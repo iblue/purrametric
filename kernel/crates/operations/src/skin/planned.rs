@@ -2,28 +2,29 @@
 //! region is left out, and the plan is made again around it. The same way around faces deleted from a body is their
 //! patch ([`patched`]).
 
-use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveContinuation;
-use pm_numerics::{exceeds_local_tolerance, floored_tolerance, larger_tolerance};
+use pm_numerics::{Vec3, equal_exact, exceeds_local_tolerance, floored_tolerance, larger_tolerance};
 use pm_topology::{EdgeId, FaceId, LaneId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::beside::{Beside, KnownEdges, Reaching, beside, reaches_farther};
+use super::beside::{Beside, KnownEdges, Reaching, beside, on_bisector, reaches_farther};
+use super::corner::corner_ends;
 use super::drawn::{drawn_beside, images_meet};
-use super::edge::{edge_plan, new_range, run_on_tolerance};
+use super::edge::{KnownPoints, edge_plan, new_range, run_on_tolerance};
 use super::gap::{Gaps, keeps_no_region};
 use super::image::FaceImage;
-use super::kind::{EdgeKind, edge_kinds, hold_crease, is_crease_in};
+use super::kind::{EdgeKind, edge_kinds, hold_parted_image, is_crease_in};
 use super::lanes::{lanes_around, lanes_in};
 use super::loops::{LoopSides, loop_sides};
 use super::mitre::{Closed, mitre_face};
-use super::moving::Moving;
+use super::moving::{Moving, largest_distance};
 use super::needed::{Needed, face_plan};
-use super::plan::{EdgePlan, Image, Plan, VertexPlan};
+use super::plan::{EdgePlan, FacePlan, Image, Plan, VertexPlan};
+use super::reach::used_up;
 use super::step::step_plan;
 use super::swept::swept_faces;
-use super::vertex::{SIDES_OF_A_BAND, VertexPoints, met_with, vertex_plan, vertex_points};
+use super::vertex::{Met, SIDES_OF_A_BAND, VertexPoints, met_with, vertex_plan, vertex_points};
 use super::{SkinError, split};
 
 /// The plan of the skin of `faces`, each under its image in `images` (same index, [`FaceImage`]), read from the world
@@ -42,14 +43,14 @@ use super::{SkinError, split};
 ///    vertex that splits ([`vertex_plan`]); then the range of every edge between its vertices ([`new_range`]) and the
 ///    step faces ([`step_plan`]).
 ///
-/// Before the first step the faces whose base surface is turned inside out everywhere by their distance are taken out
-/// as gaps ([`super::gap`]), and the faces at rest that a moved plane sweeps over ([`swept_faces`]); where an edge
-/// collapses in step 4, the faces of it that keep no region are, or the edge alone where each keeps one
-/// ([`Gaps::with_collapsed`]), and once the plan is made, the faces whose loops have passed each other
-/// ([`loop_sides`]). A band between two rings whose faces across do not meet where it was ([`images_meet`]) is parted:
-/// each ring closes on its face ([`Gaps::parted`]). The plan is then made again around the gaps, until it holds or
-/// fails. A plan that fails at the node of a gap, or at the edge a face of two edges draws its edges into, fails with
-/// what showed the gap. Where every face vanishes, the plan holds no face ([`Plan::nothing_left`]).
+/// Before the first step the faces of whose image nothing is left ([`used_up`]) are taken out as gaps ([`super::gap`]),
+/// and the faces at rest that a moved plane sweeps over ([`swept_faces`]); where an edge collapses in step 4, the faces
+/// of it that keep no region are, or the edge alone where each keeps one ([`Gaps::with_collapsed`]), and once the plan
+/// is made, the faces whose loops have passed each other ([`loop_sides`]). A band between two rings whose faces across
+/// do not meet where it was ([`images_meet`]) is parted: each ring closes on its face ([`Gaps::parted`]). The plan is
+/// then made again around the gaps, until it holds or fails. A plan that fails at the node of a gap, or at the edge a
+/// face of two edges draws its edges into, fails with what showed the gap. Where every face vanishes, the plan holds no
+/// face ([`Plan::nothing_left`]).
 ///
 /// # Preconditions
 /// At least one face, each named once; as many images as faces. Where all are the identity, the plan is a copy of the
@@ -61,6 +62,23 @@ use super::{SkinError, split};
 /// between two rings one intersection of the images of its faces across; all of it once more per round in which a
 /// face is found to vanish or a band to part.
 pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> Result<Plan, SkinError> {
+    planned_in_rounds(world, faces, images).map_err(|error| match error {
+        SkinError::VertexSplits(id) => {
+            let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &face)| (face, k)).collect();
+            let moving: Vec<Moving> = faces
+                .iter()
+                .zip(images)
+                .map(|(&face, image)| Moving::of(world.face(face), image))
+                .collect();
+            corner_ends(world.vertex(id), &index, &moving).map_or(error, |at| SkinError::VertexEnds { vertex: id, at })
+        }
+        _ => error,
+    })
+}
+
+/// The plan of [`planned`], with [`SkinError::VertexSplits`] for every vertex that has no point: whether it ends on the
+/// way is not told.
+fn planned_in_rounds(world: &World, faces: &[FaceId], images: &[FaceImage]) -> Result<Plan, SkinError> {
     Trace::span(Span::SkinPlan, Module::Operations, || {
         assert!(!faces.is_empty(), "a skin is the image of at least one face");
         assert!(
@@ -80,12 +98,7 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
             .zip(images)
             .map(|(&face, image)| Moving::of(world.face(face), image))
             .collect();
-        let inverted: Vec<FaceId> = faces
-            .iter()
-            .zip(&moving)
-            .filter(|(_, moving)| moving.surface.inverted_by(moving.signed))
-            .map(|(&face, _)| face)
-            .collect();
+        let inverted = used_up(world, faces, &all, &moving);
         for &face in &inverted {
             if let Some(with) = gaps.with(world, &all, face, SkinError::SurfaceEnds(face), &inverted) {
                 gaps = with;
@@ -157,7 +170,7 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
 }
 
 /// Why the faces of a body have no patch at distance 0 around faces deleted from it ([`patched`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Unpatched {
     /// The deleted face cannot be a gap ([`Gaps`]): it is neither a disk, of one loop whose edges have two vertices
     /// and a second face in the body each, nor a face of two edges with a different face across each (a band between
@@ -268,12 +281,14 @@ pub(super) enum Stop {
 /// [`Stop::Drawn`] where an edge collapses at a vertex that carries no shape, and [`Stop::Collapsed`] where one
 /// collapses between two corners and each of its faces keeps a region. [`Stop::Parted`]
 /// where the faces across the rings of a band do not meet where it was ([`images_meet`]); where that is not known,
-/// [`Stop::Fails`] with what showed the band. [`Stop::Met`] where two vertices have met and are gone ([`met_with`]),
-/// before any new edge; where a ring of a met pair is dropped by one face and kept by the other, [`Stop::Fails`] with
-/// what showed the pair. [`Stop::Banded`] where the faces around a node have no corner and two of them each a loop
-/// wholly on the gap; where a face has such a loop at a node where no face has a corner otherwise, [`Stop::Fails`]
-/// with what showed the first gap. [`Stop::Cut`] with every crease whose image is not planned within what a plan may
-/// hold ([`exceeds_local_tolerance`]), or whose curve on a face is not found, where no other edge fails.
+/// [`Stop::Fails`] with what showed the band. Where two vertices have met ([`met_with`]), before any new edge,
+/// [`Stop::Met`] if every edge at them runs between the two, else [`Stop::Collapsed`] with the one edge between them
+/// that is gone, or [`Stop::Gone`] with the face between two that are. Where a ring of a met pair is dropped by one
+/// face and kept by the other, [`Stop::Fails`] with what showed the pair. [`Stop::Banded`] where the faces around a
+/// node have no corner and two of them each a loop wholly on the gap; where a face has such a loop at a node where no
+/// face has a corner otherwise, [`Stop::Fails`] with what showed the first gap. [`Stop::Cut`] with every crease whose
+/// image is not planned within what a plan may hold ([`exceeds_local_tolerance`]), or whose curve on a face is not
+/// found, where no other edge fails.
 pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &Gaps) -> Result<Plan, Stop> {
     // A failure at the node `node` of a gap is the failure that showed the gap.
     let at_node = |node: VertexId, error: SkinError| gaps.cause(world, node).unwrap_or(error);
@@ -383,7 +398,7 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
         }
         let (kinds, steps) = edge_kinds(world, &edge_ids, &index, &moving, gaps);
         // 1. The points: beside the places of the sharp edges, and where the corners at the vertices end.
-        let (needed, places, drawn_places, grown, vertex_points_of) =
+        let (mut needed, places, drawn_places, grown, vertex_points_of) =
             Trace::span(Span::SkinPoints, Module::Operations, || {
                 let mut needed: Vec<Needed> = moving.iter().map(Needed::of).collect();
                 let mut places: BTreeMap<EdgeId, Vec<Option<Beside>>> = BTreeMap::new();
@@ -392,9 +407,9 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                 let mut drawn_places: BTreeMap<EdgeId, Vec<Option<Beside>>> = BTreeMap::new();
                 for &id in &edge_ids {
                     if kinds[&id] == EdgeKind::Image {
-                        hold_crease(world.edge(id), &index, &moving, &mut needed);
+                        hold_parted_image(world.edge(id), &index, &moving, &mut needed);
                     }
-                    if kinds[&id] != EdgeKind::Sharp {
+                    if !kinds[&id].is_beside_images() {
                         continue;
                     }
                     let edge = world.edge(id);
@@ -404,6 +419,10 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                     // Beside the places of the edge; for the edge of a face of two edges, beside the places of each of
                     // its edges.
                     let (found, across, room) = match gaps.drawn_into(id) {
+                        _ if kinds[&id] == EdgeKind::Bisector => {
+                            let (found, room) = on_bisector(edge, [first, second], [&moving[a], &moving[b]]);
+                            (found, None, room)
+                        }
                         Some(_) => {
                             let ([found, across], room) = drawn_beside([first, second], [&moving[a], &moving[b]]);
                             (found, Some(across), room)
@@ -455,7 +474,7 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                         needed[index[&face]].hold(uv);
                     }
                     if let Some(around) = &at.around {
-                        for (face, uv) in split::held_across(around, &index, &moving) {
+                        for (face, uv) in split::held_across(&gaps.node(world, id), gaps, around, &index, &moving) {
                             needed[index[&face]].hold(uv);
                         }
                     }
@@ -463,25 +482,38 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                 }
                 (needed, places, drawn_places, grown, vertex_points_of)
             });
-        // Two vertices whose images have no point near them have met and are gone: their edges close to rings.
+        // Two vertices whose images have no point near them have met: what they leave is a gap of the next plan.
         let by_node: BTreeMap<VertexId, &VertexPoints<'_>> =
             vertex_points_of.iter().map(|(id, at)| (*id, at)).collect();
-        for &(id, _) in &vertex_points_of {
-            if let Some(other) = met_with(world.vertex(id), &by_node, &index, gaps, &kinds) {
-                return Err(Stop::Met(id, other));
+        for &id in by_node.keys() {
+            let known = KnownEdges {
+                kinds: &kinds,
+                places: &places,
+                grown: &grown,
+            };
+            // The lower of the two IDs: the vertices are asked in their order.
+            let splits = SkinError::VertexSplits(id);
+            match met_with(world.vertex(id), &by_node, &index, &moving, gaps, known) {
+                Some(Met::Rings(other)) => return Err(Stop::Met(id, other)),
+                Some(Met::Edge(edge)) => return Err(Stop::Collapsed(edge, splits)),
+                Some(Met::Face(face)) => return Err(Stop::Gone(vec![face], Vec::new(), splits)),
+                None => {}
             }
         }
         // 2. The offsets of the faces, over what their new edges and vertices need.
-        let face_plans = Trace::span(Span::SkinFaces, Module::Operations, || {
-            let mut face_plans = Vec::with_capacity(faces.len());
-            for (k, &id) in faces.iter().enumerate() {
-                let plan = match moving[k].capped_cone(world.face(id), &needed[k], &index, &moving, gaps)? {
-                    Some(plan) => plan,
-                    None => face_plan(id, &moving[k], &needed[k]).map_err(Stop::Fails)?,
-                };
-                face_plans.push((id, plan));
+        let plan_over = |k: usize, needed: &Needed| {
+            let id = faces[k];
+            match moving[k].capped_cone(world.face(id), needed, &index, &moving, gaps)? {
+                Some(plan) => Ok(plan),
+                None => face_plan(id, &moving[k], needed).map_err(Stop::Fails),
             }
-            Ok(face_plans)
+        };
+        let mut face_plans = Trace::span(Span::SkinFaces, Module::Operations, || {
+            faces
+                .iter()
+                .enumerate()
+                .map(|(k, &id)| Ok((id, plan_over(k, &needed[k])?)))
+                .collect::<Result<Vec<(FaceId, FacePlan)>, Stop>>()
         })?;
         // Faces made one over the band their open rings bound together are one face of the image as well: on one image
         // surface, facing one side. Where their images differ, the gap is not closed.
@@ -501,15 +533,34 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
         // 3. The new edges, through their known points; the empty rings of met pairs have none.
         let mut empty: BTreeSet<EdgeId> = BTreeSet::new();
         // A crease planned as its image whose plan does not hold it is cut ([`crease_kind`]).
-        let is_image_crease =
-            |id: EdgeId| kinds.get(&id) == Some(&EdgeKind::Image) && is_crease_in(world.edge(id), &index, &moving);
+        let is_image_crease = |id: EdgeId| match kinds.get(&id) {
+            Some(EdgeKind::Image) => is_crease_in(world.edge(id), &index, &moving),
+            Some(EdgeKind::Bisector) => true,
+            _ => false,
+        };
+        // The points the ends of a curve between two images end at, which it is made to reach.
+        let mut ends_of: BTreeMap<EdgeId, Vec<Vec3>> = BTreeMap::new();
+        for (_, at) in &vertex_points_of {
+            for (edge, point) in at.ends_beside(&kinds, &steps, gaps) {
+                ends_of.entry(edge).or_default().push(point);
+            }
+        }
         let mut edge_plans = Trace::span(Span::SkinEdges, Module::Operations, || {
-            let mut edge_plans = Vec::with_capacity(edge_ids.len());
+            let mut plans: Vec<Option<Vec<(Image, EdgePlan)>>> = edge_ids.iter().map(|_| None).collect();
             let mut cut = BTreeSet::new();
-            for &id in &edge_ids {
+            let mut at = 0;
+            while at < edge_ids.len() {
+                let id = edge_ids[at];
+                if plans[at].is_some() {
+                    at += 1;
+                    continue;
+                }
                 let edge = world.edge(id);
-                let beside = places.get(&id).map_or(&[][..], Vec::as_slice);
-                let drawn = drawn_places.get(&id).map_or(&[][..], Vec::as_slice);
+                let known = KnownPoints {
+                    places: places.get(&id).map_or(&[][..], Vec::as_slice),
+                    drawn: drawn_places.get(&id).map_or(&[][..], Vec::as_slice),
+                    ends: ends_of.get(&id).map_or(&[][..], Vec::as_slice),
+                };
                 let lanes = lanes_around(world, edge, &index, gaps);
                 // The edge of a face of two edges that vanishes fails as that face: its faces across do not close the
                 // gap. A ring of a met pair fails as the pair, and is empty where the images of its faces do not meet
@@ -519,10 +570,11 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                     edge,
                     grown: grown.get(&id),
                 };
-                let planned = match edge_plan(along, &lanes, kinds[&id], &index, &face_plans, [beside, drawn], ring) {
+                let planned = match edge_plan(along, &lanes, kinds[&id], &index, &face_plans, known, ring) {
                     Ok(planned) => planned,
                     Err(_) if is_image_crease(id) => {
                         cut.insert(id);
+                        plans[at] = Some(Vec::new());
                         continue;
                     }
                     Err(error) => {
@@ -531,6 +583,54 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                         ));
                     }
                 };
+                // Where the curve left the region of a face short of a known point, the region of that face alone grows
+                // and the curve is followed anew. It stays as it is at the bound of its room, where the offset exists
+                // no farther, and where a face made one with another would leave the surface they share.
+                let mut widened = false;
+                for (lane, _) in lanes.iter().zip(planned.leaves).filter(|(_, leaves)| *leaves) {
+                    let face = lane.face().id();
+                    let k = index[&face];
+                    if !needed[k].widen(largest_distance(&moving)) {
+                        continue;
+                    }
+                    let Ok(plan) = plan_over(k, &needed[k]) else {
+                        continue;
+                    };
+                    let old = &face_plans[k].1;
+                    let same = plan.surface == old.surface
+                        && equal_exact(
+                            &plan.shift,
+                            &old.shift,
+                            "shifts of one offset, made the same way: another one only with other parameters of the surface",
+                        );
+                    let stays = equal_exact(
+                        &plan.region,
+                        &old.region,
+                        "regions of one offset, made the same way: the room changes the region or nothing",
+                    );
+                    if (same && stays) || (!same && gaps.merged_into(face).is_some()) {
+                        continue;
+                    }
+                    face_plans[k].1 = plan;
+                    widened = true;
+                    // Another surface: every edge followed on it is followed anew.
+                    if !same {
+                        for (i, &other) in edge_ids.iter().enumerate() {
+                            if lanes_around(world, world.edge(other), &index, gaps)
+                                .iter()
+                                .any(|lane| lane.face().id() == face)
+                            {
+                                plans[i] = None;
+                                cut.remove(&other);
+                            }
+                        }
+                    }
+                }
+                if widened {
+                    at = 0;
+                    continue;
+                }
+                let planned = planned.edges;
                 if planned.is_empty() {
                     // Only the ring of a met pair may be empty: the faces across a band meet, as told before.
                     if !gaps.is_met_ring(edge) {
@@ -538,11 +638,12 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                     }
                     empty.insert(id);
                 }
-                edge_plans.extend(planned);
+                plans[at] = Some(planned);
             }
             if !cut.is_empty() {
                 return Err(Stop::Cut(cut));
             }
+            let edge_plans: Vec<(Image, EdgePlan)> = plans.into_iter().flatten().flatten().collect();
             Ok(edge_plans)
         })?;
         // 4. The new vertices on those edges, and the ranges of the edges between them.

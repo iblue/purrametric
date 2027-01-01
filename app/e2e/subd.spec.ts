@@ -7,6 +7,7 @@ import {
   BOX_FACES,
   cage,
   choose,
+  chooseSpace,
   clickAt,
   createBox,
   dragArrow,
@@ -54,8 +55,9 @@ test('a SubD box has a face dragged, a loop inserted and an edge creased, is fin
   state = await cage(page);
   expect(state.selection).toEqual([{ kind: 'face', number: top.number }]);
 
-  // Dragging the arrow along z moves the face with the cage and the surface, in one step of the history.
+  // Dragging the arrow along z of the world moves the face with the cage and the surface, in one step of the history.
   const pivot = faceCentre(state, top);
+  await chooseSpace(page, 'World');
   await dragArrow(page, pivot, 2);
   state = await cage(page);
   const moved = top.corners.map((corner) => vertexAt(state, corner)[2]);

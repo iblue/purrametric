@@ -6,6 +6,7 @@ import {
   type App,
   type AppState,
   type FeatureDraft,
+  type Mode,
   featureOfObject,
   type Spec,
   type SpecNames,
@@ -20,10 +21,12 @@ import { BOOLEAN_FEATURE } from './boolean-feature';
 import { CHAMFER_FEATURE } from './chamfer-feature';
 import { CIRCULAR_PATTERN_FEATURE } from './circular-pattern-feature';
 import { CUT_WITH_SURFACE_FEATURE } from './cut-with-surface-feature';
+import { OPTIMIZE_TOPOLOGY_FEATURE } from './optimization';
 import { DELETE_BODY_FEATURE } from './delete-body-feature';
 import { DELETE_FACE_FEATURE } from './delete-face-feature';
 import { DRAFT_FEATURE } from './draft-feature';
 import { EDIT_CURVE_FEATURE } from './edit-curve-feature';
+import { ENCLOSE_FEATURE } from './enclose-feature';
 import { EXTEND_SURFACE_FEATURE } from './extend-surface-feature';
 import { FREEFORM_FEATURE } from './freeform-feature';
 import { OFFSET_SURFACE_FEATURE } from './offset-surface-feature';
@@ -53,6 +56,7 @@ import { MEOW_NURBS_FEATURE } from './meownurbs-feature';
 import { MIRROR_FEATURE } from './mirror-feature';
 import { LIP_FEATURE } from './lip-feature';
 import { MOVE_FACE_FEATURE } from './move-face-feature';
+import { MUTUAL_TRIM_FEATURE } from './mutual-trim-feature';
 import { PIPE_CUT_FEATURE } from './pipe-cut-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
 import { PLANE_FEATURE } from './plane-feature';
@@ -105,6 +109,8 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   extendSurface: EXTEND_SURFACE_FEATURE,
   freeform: FREEFORM_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
+  mutualTrim: MUTUAL_TRIM_FEATURE,
+  enclose: ENCLOSE_FEATURE,
   knit: KNIT_FEATURE,
   unknit: UNKNIT_FEATURE,
   thicken: THICKEN_FEATURE,
@@ -116,6 +122,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   cutWithSurface: CUT_WITH_SURFACE_FEATURE,
   deleteFace: DELETE_FACE_FEATURE,
   deleteBody: DELETE_BODY_FEATURE,
+  optimizeTopology: OPTIMIZE_TOPOLOGY_FEATURE,
   splitLine: SPLIT_LINE_FEATURE,
   subd: SUBD_FEATURE,
   import: IMPORT_FEATURE,
@@ -186,10 +193,16 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.circularPattern, spec);
     case 'deleteFace':
       return apply(FEATURES.deleteFace, spec);
+    case 'optimizeTopology':
+      return apply(FEATURES.optimizeTopology, spec);
     case 'deleteBody':
       return apply(FEATURES.deleteBody, spec);
     case 'cutWithSurface':
       return apply(FEATURES.cutWithSurface, spec);
+    case 'mutualTrim':
+      return apply(FEATURES.mutualTrim, spec);
+    case 'enclose':
+      return apply(FEATURES.enclose, spec);
     case 'trimSurface':
       return apply(FEATURES.trimSurface, spec);
     case 'extendSurface':
@@ -420,4 +433,16 @@ export function fieldBasePlanes(spec: Spec): readonly BasePlane[] {
       .flatMap((field) => field.items(typed))
       .flatMap((item) => (item.kind === 'basePlane' ? [item.plane] : [])),
   );
+}
+
+/** The current page's temporary visibility, falling back to the user's Body preferences. */
+export function pageVisibility(
+  mode: Mode,
+  field: string | null,
+  inputs: readonly NameId[],
+  hidden: ReadonlySet<NameId>,
+): ReadonlySet<NameId> {
+  if (mode.kind !== 'editFeature') return hidden;
+  const { draft } = mode;
+  return withFeature(draft.spec, (module, spec) => module.hiddenBodies?.(spec, draft, field, inputs, hidden) ?? hidden);
 }

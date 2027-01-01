@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_geometry::{CurveChain, Frame, Line, Plane};
+use pm_geometry::{CurveChain, Frame, Line, Motion, Plane};
 use pm_numerics::{Mat3, Transform, Vec3, equal_exact};
 
 use crate::apply::CageOp;
@@ -58,7 +58,6 @@ use crate::ops::interpolate::InterpolateParameters;
 use crate::ops::loft::LoftParameters;
 use crate::ops::match_chain::MatchParameters;
 use crate::ops::mirror::MirrorParameters;
-use crate::ops::motion::Motion;
 use crate::ops::offset_edges::{OffsetEdgesParameters, OffsetSide};
 use crate::ops::pipe::PipeParameters;
 use crate::ops::plane::PlaneParameters;

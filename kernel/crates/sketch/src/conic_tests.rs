@@ -1103,15 +1103,13 @@ fn a_spline_through_points_continues_a_conic_from_its_ends_alone() {
         let [conic, beside] = [id, spline].map(|e| curve_of(&after, e).derivative(0.0).xy());
         assert!(slant(conic, beside) < 1e-7, "{rho}");
         assert!((fullness(&after, id) - rho).abs() < 1e-6, "{rho}");
-        // At the shoulder the conic has no tangent to relate, and perpendicular relates straight directions.
-        let across = by_name(
-            &s,
-            geometric(G::Perpendicular {
-                line_a: spline,
-                line_b: id,
-            }),
-        );
-        for refused in [relation(from_inside, id), across] {
+        let across = |a: EntityId, b: EntityId| by_name(&s, geometric(G::Perpendicular { curve_a: a, curve_b: b }));
+        let (after, _) = s.edit(&[across(spline, id)]).expect("across at the end they share");
+        let [conic, beside] = [id, spline].map(|e| curve_of(&after, e).derivative(0.0).normalized());
+        let cosine = conic.expect("a direction").dot(beside.expect("a direction"));
+        assert!(cosine.abs() < 1e-7, "{rho}");
+        // At the shoulder the conic has no tangent to relate.
+        for refused in [relation(from_inside, id), across(from_inside, id)] {
             assert_eq!(
                 s.edit(&[refused]).map(drop),
                 Err(SketchError::WrongEntityKind(s.entity(id).name.clone()))

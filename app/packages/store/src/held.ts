@@ -12,7 +12,7 @@ import type { NameTable } from './names';
 export type HeldMode =
   | { readonly kind: 'model' }
   | { readonly kind: 'sketch'; readonly feature: NameId }
-  | { readonly kind: 'subd'; readonly feature: NameId }
+  | { readonly kind: 'subd'; readonly feature: NameId; readonly thickness?: true }
   | {
       readonly kind: 'editFeature';
       readonly spec: Spec;
@@ -28,6 +28,11 @@ export type HeldMode =
        * state, which opens with the drivers of the edited feature.
        */
       readonly expressions?: readonly Revived<DriverView>[];
+      /**
+       * Set where the session ended on the preview of the held parameters or on applying them: the page opens again
+       * without asking for the preview, until the user acts (see `PreviewState`).
+       */
+      readonly previewLost?: true;
       /**
        * The objects picked for the draft where the kernel makes its parameters of them (see `FeatureDraft.picks`), which
        * a new session asks for again; absent for every other page.
@@ -138,7 +143,7 @@ export function heldIds(held: Held, specs: SpecNames): NameId[] {
 export function renamedHeld(held: Held, rename: (name: NameId) => NameId, specs: SpecNames): Held {
   const mode: HeldMode =
     held.mode.kind === 'sketch' || held.mode.kind === 'subd'
-      ? { kind: held.mode.kind, feature: rename(held.mode.feature) }
+      ? { ...held.mode, feature: rename(held.mode.feature) }
       : held.mode.kind === 'editFeature'
         ? {
             ...held.mode,

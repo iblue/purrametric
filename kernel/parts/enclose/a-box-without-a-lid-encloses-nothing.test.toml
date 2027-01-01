@@ -1,0 +1,52 @@
+# Checked by hand: four walls and a deck below them leave the box open above, so no region is closed. The part stays as
+# it was before: walls of 16 · 10 and 18 · 10, twice each, and the deck of 30 · 30.
+description = "Four walls and a floor without a lid: they enclose nothing."
+
+[fails]
+feature = "Enclose 1"
+error = "Parameter.NothingEnclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 160.0
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 160.0
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 180.0
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 180.0
+
+[[bodies]]
+name = "Extrude 5 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 900.0

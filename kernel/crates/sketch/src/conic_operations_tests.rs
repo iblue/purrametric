@@ -835,13 +835,16 @@ fn what_can_be_snapped_to_on_a_conic_is_taken_by_the_relations_it_stands_for() {
                 SnapKind::Intersection { curve_a, curve_b, .. } => [curve_a, curve_b]
                     .into_iter()
                     .any(|c| *c == name(id) || *c == name(other)),
-                // A foot, a tangent point, a quadrant, a middle or a centre is none a conic takes.
+                // A foot, a tangent point, a quadrant, a middle, a centre, an outermost point or a piercing is none a
+                // conic takes.
                 SnapKind::Quadrant { curve, .. }
                 | SnapKind::Tangent { curve }
                 | SnapKind::Foot { curve, .. }
                 | SnapKind::Midpoint { curve }
                 | SnapKind::ArcMiddle { curve }
-                | SnapKind::Center { curve } => {
+                | SnapKind::Center { curve }
+                | SnapKind::Outermost { curve, .. }
+                | SnapKind::Pierce { curve } => {
                     assert!(*curve != name(id) && *curve != name(other), "{:?}", p.kind);
                     false
                 }

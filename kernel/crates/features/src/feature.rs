@@ -7,6 +7,7 @@ use pm_expression::{Expression, Number, NumberKind};
 use pm_geometry::Frame;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
+use pm_operations::{FreeformEdgeChoice, LightestNet};
 use pm_sketch::Sketch;
 
 use crate::boolean_feature::BooleanFeature;
@@ -16,6 +17,7 @@ use crate::delete_body::DeleteBodyFeature;
 use crate::delete_face::DeleteFaceFeature;
 use crate::draft::DraftFeature;
 use crate::edit_curve::EditCurveFeature;
+use crate::enclose::EncloseFeature;
 use crate::error::FeatureError;
 use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
@@ -32,9 +34,12 @@ use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::meownurbs::MeowNurbsFeature;
 use crate::mirror::MirrorFeature;
 use crate::move_face::MoveFaceFeature;
+use crate::mutual_trim::MutualTrimFeature;
 use crate::offset_surface::OffsetSurfaceFeature;
+use crate::optimization::OptimizationFeature;
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterLocation};
 use crate::pattern::{InstanceMarker, PatternFeature};
+use crate::piece_picks::TrimPiece;
 use crate::pipe_cut::PipeCutFeature;
 use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
@@ -217,6 +222,12 @@ pub enum Feature {
     Lip(LipFeature),
     /// Everything of the Faces of Bodies within a radius of chosen Edges removed, the rest kept as sheets.
     PipeCut(PipeCutFeature),
+    /// Sheets that cut each other along their intersections, of whose pieces some stay, joined where they meet.
+    MutualTrim(MutualTrimFeature),
+    /// A solid designed inside another solid with maximum stiffness under load.
+    OptimizeTopology(Box<OptimizationFeature>),
+    /// Solids from the regions that sheets enclose together, of which some stay.
+    Enclose(EncloseFeature),
     /// Faces of solids tilted to a draft angle about a neutral plane, the faces around them following.
     Draft(DraftFeature),
     /// The Faces of a Surface Sketch split along its curves.
@@ -266,6 +277,9 @@ macro_rules! of_every_kind {
             Feature::MoveFace($f) => $value,
             Feature::Lip($f) => $value,
             Feature::PipeCut($f) => $value,
+            Feature::MutualTrim($f) => $value,
+            Feature::OptimizeTopology($f) => $value,
+            Feature::Enclose($f) => $value,
             Feature::Draft($f) => $value,
             Feature::SplitLine($f) => $value,
             Feature::Subd($f) => $value,
@@ -327,6 +341,9 @@ impl Feature {
             Feature::MoveFace(_) => Token::MoveFace,
             Feature::Lip(_) => Token::Lip,
             Feature::PipeCut(_) => Token::PipeCut,
+            Feature::MutualTrim(_) => Token::MutualTrim,
+            Feature::OptimizeTopology(_) => Token::OptimizeTopology,
+            Feature::Enclose(_) => Token::Enclose,
             Feature::Draft(_) => Token::Draft,
             Feature::SplitLine(_) => Token::SplitLine,
             Feature::Subd(_) => Token::Subd,
@@ -633,6 +650,7 @@ impl Feature {
             Feature::Lip(f) => f.numbers(),
             Feature::Draft(f) => f.numbers(),
             Feature::TransformSketch(f) => f.numbers(),
+            Feature::SplitLine(f) => f.numbers(),
             Feature::Sketch(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
@@ -643,8 +661,10 @@ impl Feature {
             | Feature::CutWithSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Unknit(_)
-            | Feature::SplitLine(_)
             | Feature::PipeCut(_)
+            | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
+            | Feature::Enclose(_)
             | Feature::Subd(_)
             | Feature::Import(_) => Vec::new(),
         }
@@ -692,6 +712,9 @@ impl Feature {
             | Feature::MoveFace(_)
             | Feature::Lip(_)
             | Feature::PipeCut(_)
+            | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -748,6 +771,9 @@ impl Feature {
             | Feature::MoveFace(_)
             | Feature::Lip(_)
             | Feature::PipeCut(_)
+            | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -807,6 +833,9 @@ impl Feature {
             | Feature::MoveFace(_)
             | Feature::Lip(_)
             | Feature::PipeCut(_)
+            | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_) => {}
         }
@@ -852,6 +881,9 @@ impl Feature {
             | Feature::MoveFace(_)
             | Feature::Lip(_)
             | Feature::PipeCut(_)
+            | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -969,6 +1001,9 @@ impl Feature {
             | Feature::MoveFace(_)
             | Feature::Lip(_)
             | Feature::PipeCut(_)
+            | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::Knit(_)
             | Feature::Unknit(_) => Vec::new(),
@@ -1017,6 +1052,50 @@ impl Feature {
         };
         let operation = Cell::new(None);
         plane.parameter_marks(&mut Regeneration::new(self, input, &[], &[], &operation))
+    }
+
+    /// The Edges of the Faces this Freeform rebuilds on `input` with their conditions and names, also where the rebuild
+    /// fails ([`OperationsWorld::freeform_edges`]); empty for another feature. A reference that does not resolve is
+    /// left out. The references resolve as in [`Feature::regenerate`], through a context of the feature on `input`
+    /// whose state is never written.
+    ///
+    /// # Cost
+    /// That of [`OperationsWorld::freeform_edges`].
+    ///
+    /// [`OperationsWorld::freeform_edges`]: pm_operations::OperationsWorld::freeform_edges
+    pub fn freeform_edges(&self, input: &State) -> Vec<(FreeformEdgeChoice, Option<Name>)> {
+        let Feature::Freeform(freeform) = self else {
+            return Vec::new();
+        };
+        let operation = Cell::new(None);
+        freeform.edges(&mut Regeneration::new(self, input, &[], &[], &operation))
+    }
+
+    /// The net with the fewest control points that stays within `tolerance` of the Face of the reference `face` of this
+    /// Freeform on `input`, with the Edge its first direction runs along; none where the finest net sought does not
+    /// stay within it ([`OperationsWorld::lightest_net`]). The references resolve as in [`Feature::regenerate`], through
+    /// a context of the feature on `input` whose state is never written.
+    ///
+    /// # Preconditions
+    /// The feature is a Freeform.
+    ///
+    /// # Errors
+    /// As [`Feature::regenerate`], and for a tolerance not above 0 or a reference that gives not one Face.
+    ///
+    /// # Cost
+    /// That of [`OperationsWorld::lightest_net`].
+    pub fn lightest_net(
+        &self,
+        input: &State,
+        face: usize,
+        tolerance: f64,
+    ) -> Result<Option<(LightestNet, Option<Name>)>, FeatureError> {
+        let Feature::Freeform(freeform) = self else {
+            panic!("{} is no Freeform", self.name().to_text());
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
+        freeform.lightest_net(&mut ctx, face, tolerance)
     }
 
     /// Where the lengths and angles of the parameters lie in `input`, the state before the feature, so that an
@@ -1072,6 +1151,9 @@ impl Feature {
             | Feature::Rib(_)
             | Feature::Lip(_)
             | Feature::PipeCut(_)
+            | Feature::MutualTrim(_)
+            | Feature::OptimizeTopology(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -1149,6 +1231,33 @@ impl Feature {
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(self, input, earlier, &[], &operation);
         f.markers(&mut ctx).map(Some)
+    }
+
+    /// The pieces the sheets of a mutual trim cut each other into in `input`, the state before the feature, or the
+    /// regions the sheets of an enclose enclose there, with where they lie and which are picked, so that an application
+    /// can show them and let the user pick; none for the other kinds. The references resolve as in
+    /// [`Feature::regenerate`], through a context of the feature on `input` whose state is dropped afterwards. The
+    /// pieces are found also where the feature fails because of what is picked.
+    ///
+    /// # Returns
+    /// The pieces, those of a sheet one after the other, in the order of the names of the sheets; the regions in the
+    /// order of the first sheet around them.
+    ///
+    /// # Errors
+    /// The failures of finding the pieces: the sheets or the solids do not resolve, are of the wrong kind or too few,
+    /// or cannot be intersected.
+    ///
+    /// # Cost
+    /// The arrangement of the sheets ([`pm_operations::OperationsWorld::divide_sheets`],
+    /// [`pm_operations::OperationsWorld::enclosed_regions`]); the context clones `input` in O(1).
+    pub fn trim_pieces(&self, input: &State) -> Result<Option<Vec<TrimPiece>>, FeatureError> {
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
+        match self {
+            Feature::MutualTrim(f) => f.pieces(&mut ctx).map(Some),
+            Feature::Enclose(f) => f.pieces(&mut ctx).map(Some),
+            _ => Ok(None),
+        }
     }
 
     /// The control places of the courses of a fillet in `input`, the state before the feature, after the features

@@ -5,8 +5,19 @@
 //! variation of curvature) with a share of the second's (the plate: the
 //! third alone leave a tight bend of even curvature free of cost, and the
 //! fill gathers its turn in one at an edge held in position only), over the
-//! domain in full, a trace of it outside. The edges are met in least
-//! squares, by penalties at samples along them:
+//! domain in full, a trace of it outside. The energy is that of what the
+//! fill adds to the surface its sides span (see `spanned`), so that a
+//! shape the boundary asks for costs nothing: a section that two rails carry
+//! along is carried along, where the energy of the fill itself would let it
+//! sink to the chord between the rails as soon as the ends are far. Over a
+//! plane the chain is no line of the grid and spans no such surface; there
+//! the energy counts from the plane, whose own is nothing, with the bends of
+//! the rim on it that no smooth surface follows (see `bends`). Where the spanned
+//! surface folds or crowds, the energy counts from the largest share of it
+//! at which the fill does not (`Meow::pass_from`): the fill depends linearly
+//! on what the energy counts from, so the share needs no solve of its own,
+//! and the fill follows the boundary without a jump. The edges are met in
+//! least squares, by penalties at samples along them:
 //!
 //! 1. Position only: the natural fill. The multipliers' rounds act on the
 //!    positions alone, so that the edges are met closely whatever the
@@ -87,9 +98,23 @@
 //! tolerance, the derivatives' rows outrun what the splines can follow
 //! along an edge oblique to the grid and the fill goes wild. Edges along the
 //! grid's lines (a four-sided chain over its rectangle) carry every order as
-//! exactly as a patch's own rows. The ring between two rims that stands on
+//! exactly as a patch's own rows. Where the splines cannot follow one of them
+//! (its curvature jumps at a joint) the samples share the miss by the weights
+//! of their positions, which fall with the square of the span
+//! ([`SHARED_MISS`]); the ratio of a sample's orders is that of the span it
+//! lies in, so a narrow span elsewhere takes nothing from the derivatives.
+//! The ring between two rims that stands on
 //! the plane it could be filled over is filled that way: over a band, both
 //! rims lines of its grid and their continuity its rows (see `band`).
+//!
+//! A side held to a rate of the curvature that the fill does not have by
+//! itself bends it within the first interval across that side, and the wider
+//! the interval, the farther the curvature swings back beyond it. So that
+//! interval is only as wide as keeps the swing unseen
+//! (`Meow::wide_beside_rates`). This covers the third order alone: beside a
+//! side held to its curvature at most, where the fill turns towards that
+//! curvature within less than an interval, nothing narrows the interval, and
+//! the curvature may swing there.
 
 #![cfg_attr(
     dylint_lib = "float_comparison",
@@ -99,12 +124,14 @@
     )
 )]
 
-use pm_numerics::{SolveError, acos, atan2, sin};
+use pm_numerics::{Extremum, SolveError, acos, atan2, cbrt, equal_exact, sin};
 
+use super::border::Border;
+use super::course::carried;
 use super::dome::ribbon;
+use super::spanned::{UNTURNED, spanned, turns};
 use super::spline_ls::{
-    Assembler, Layout, Op, Region, Rows, Rule, Square, Squares, Sum, Targets, TensorGrid, alm, diag_mean,
-    penalty_system,
+    Assembler, Layout, Op, Region, Rows, Rule, Square, Squares, Sum, Targets, TensorGrid, alm, penalty_system,
 };
 use super::support::{Banded, MAX_DERS, MAX_ORDER, ders_basis_funs, find_span, powi, root};
 use super::*;
@@ -112,6 +139,29 @@ use super::*;
 /// Passes of the natural fill with its guides (their samples' nearest points
 /// found again after each).
 pub(super) const GUIDE_ROUNDS: usize = 3;
+
+/// How far a rate of the curvature asked of a fill at a side carries its curvature back beyond where it began, as a
+/// share of the rate times the width of the first interval across the side: measured on a quintic spline of twelve even
+/// intervals of the least third derivative, whose end asks for a rate and for nothing else.
+const RATE_SWING: f64 = 0.063;
+
+/// The share of the curvature at a side up to which a swing beside it does not show: the smallest step of a map of the
+/// curvature that an eye tells apart. Over a map whose colours run from blue over cyan, green and yellow to red, a
+/// hundredth of its range is a difference of colour of 1.6 to 3.8 in the CIELAB space, where about 2.3 is just seen.
+const HIDDEN_SWING: f64 = 0.01;
+
+/// The power of the span with which the weight of a sample's position falls where the edges are lines of the grid. A
+/// miss that the splines cannot take away is shared between two spans side by side by the inverse of their weights. By
+/// that estimate, for two spans alone:
+///
+/// - A wide span leaves (n / w)² of its miss to a narrow one, n and w wide. Over the narrow one a miss m is a curvature
+///   of about m / n², so what comes there curves it as m / w² curves the wide one, however narrow it is. With a lower
+///   power the curvature of the narrow span grows with every halving of it. (Through a row of spans, each narrower than
+///   the one before, it grows with this power too, but slowly.)
+/// - Beside a jump of the curvature the miss falls with the square of the span. The narrow span leaves (w / n)² of it
+///   to the wide one: the same amount however narrow it is. With a higher power every halving pushes more into the wide
+///   span, which then misses and is halved in its turn.
+const SHARED_MISS: usize = 2;
 
 /// The relief's profile: 1 at the vertex, 0 from 1 on; a ramp with rounded
 /// ends (the least steep that is still smooth: the fill's normal turns by
@@ -194,7 +244,7 @@ impl Setup<'_> {
         let energy = FairingEnergy::new(height, area);
         let k0 = meow_energy(grid, poly, energy);
         // the samples along the chain; the first of each piece its vertex
-        let (samples, ts, hs) = samples_of(src, chain, &|pi, t| self.uv_at(pi, t), spans);
+        let (samples, ts, hs, shares) = samples_of(src, chain, &self.closed, &|pi, t| self.uv_at(pi, t), spans);
         if height && self.top > Continuity::G0 {
             let axis = dm.e1.cross(dm.e2);
             if samples
@@ -212,8 +262,11 @@ impl Setup<'_> {
             dm,
             spans,
             hs: &hs,
+            shares: &shares,
             size: self.size,
+            tol: self.tol,
             position_rounds,
+            aligned: !matches!(self.over, Over::Plane),
         };
         let mut m = Meow::new(f, chain, next, poly, &ts, &self.kinks, k0, energy);
         // the targets per sample and order (relative to the domain's origin)
@@ -238,19 +291,58 @@ impl Setup<'_> {
         } else {
             0
         };
+        // (a plane has no energy: counted from its own the fill is the same, and the unknowns are only what it adds)
+        if matches!(self.over, Over::Plane) {
+            dm.lift_into(grid, &vec![0.0; grid.unknowns() / 3], &mut m.reference);
+            if !self.bends.are_none() {
+                m.count_from_bends(&self.bends, area, &mut tg)?;
+            }
+        }
         m.pass(first, &tg, &soft, &none, &mut x)?;
+        // the surface the sides span, and the natural fill counted from it; over a plane the chain runs across the grid
+        // and no line of it is a side
+        let mut spanned = if let Some(border) = Border::new(self) {
+            let turns = if matches!(self.over, Over::Band(_)) {
+                UNTURNED
+            } else {
+                turns(grid, &x)
+            };
+            let sides = carried(grid, &x, &|axis, end, at| border.point(axis, end, at), &turns)
+                .map_err(|_: SolveError| MeowFailure::Singular)?;
+            Some(Spanned {
+                net: spanned(grid, sides.as_ref().unwrap_or(&x)),
+                holds: sides.is_none(),
+            })
+        } else {
+            None
+        };
+        let free = x.clone();
+        if let Some(spanned) = &spanned {
+            m.pass_from(spanned, first, &tg, &soft, &none, &mut x)?;
+        }
         // the guides: from the natural fill, each sample's nearest point of it
         // (first the nearest of a grid of its points), then the fill with their
         // pull, the nearest points found again
         let mut pull = Pull::new(&m, guides, area, &x);
         let mut gr = none;
         if pull.any() {
+            if let Some(spanned) = &mut spanned {
+                // (the guides look for their nearest points from the natural fill at the share they ask for)
+                let share = pull.share_asked(&m, &free, &x);
+                spanned.count_by(share);
+                x = between(&free, &x, share);
+                pull = Pull::new(&m, guides, area, &x);
+            }
             for _ in 0..GUIDE_ROUNDS {
                 gr = pull.rows(&m, &x);
-                m.pass(first, &tg, &soft, &gr, &mut x)?;
+                match &spanned {
+                    Some(spanned) => m.pass_from(spanned, first, &tg, &soft, &gr, &mut x)?,
+                    None => m.pass(first, &tg, &soft, &gr, &mut x)?,
+                }
             }
         }
         let mut z = vec![(0.0, 0.0); if first < self.top.order() { samples.len() } else { 0 }];
+        let mut wide = Vec::new();
         for j in first + 1..=self.top.order() {
             let blend = m.reliefs(j, &misfit);
             let laid = Laid {
@@ -262,10 +354,16 @@ impl Setup<'_> {
                 },
             };
             m.targets(j, &x, &blend, &laid, &mut tg, &mut soft, &mut z, &mut relieved);
+            if j == Continuity::G3.order() {
+                wide = m.wide_beside_rates(&x, &z, &soft);
+            }
             if pull.any() {
                 gr = pull.rows(&m, &x);
             }
-            m.pass(j, &tg, &soft, &gr, &mut x)?;
+            match &spanned {
+                Some(spanned) => m.pass_from(spanned, j, &tg, &soft, &gr, &mut x)?,
+                None => m.pass(j, &tg, &soft, &gr, &mut x)?,
+            }
         }
         // what it reaches is measured where the continuity is asked in full:
         // the samples within a relief count as position only
@@ -285,9 +383,103 @@ impl Setup<'_> {
                 }
             })
             .collect();
-        Ok(finish(src, chain, next, dm, grid, x, &measured, &ts, self.tol))
+        let mut solved = finish(src, chain, &self.closed, next, dm, grid, x, &measured, &ts, self.tol);
+        solved.widest = wide.iter().map(|miss| miss.by).fold(0.0, f64::max);
+        solved.missed.extend(wide);
+        Ok(solved)
     }
 }
+
+/// The surface the sides of a fill span, from which its energy counts.
+struct Spanned {
+    net: Vec<f64>,
+    /// Whether it has the positions of the targets along the sides: not where a jump of theirs was taken off
+    /// ([`LoneJumps`]).
+    holds: bool,
+}
+
+impl Spanned {
+    /// Lets the surface count by `share`: the fill then lies this share of the way from the one whose energy counts
+    /// from nothing to the one whose energy counts from the whole surface. The whole of it is left as it is.
+    fn count_by(&mut self, share: f64) {
+        if share < 1.0 {
+            self.net.iter_mut().for_each(|v| *v *= share);
+            self.holds = false;
+        }
+    }
+}
+
+/// A guide tells whether a fill is the surface its sides span ([`Pull::share_asked`]) where the fill with that surface
+/// and the one without it lie farther apart than this part of their mean distance over the fill, a tenth: nearer than
+/// that they pass the guide at nearly the same distance, and the surface of the sides keeps its whole share.
+const GUIDE_TELLS: f64 = 0.1;
+
+/// A fill counted from the surface its sides span is regular enough from this [`regularity`] on: a quarter of its mean
+/// area element at the narrowest place. A fold begins at 0; just above it the surface turns within a fraction of a
+/// span, with a curvature many times that of its sides.
+const REGULAR: f64 = 0.25;
+
+/// ... and where the best share does not lie above [`REGULAR`] by a quarter, from this part of the best on: the
+/// boundary itself makes the parameters crowd (a corner of nearly no angle), and the largest share is wanted that does
+/// so little more. Below 1, so that the share does not hang on which of two equally good fills is better by the last
+/// digits.
+const REGULAR_OF_BEST: f64 = 0.8;
+
+/// Shares of the spanned surface, evenly from 0 to 1, among which the largest regular one is sought first.
+const SHARE_STEPS: usize = 8;
+
+/// Halvings of a step between two shares: to a thousandth of it, which moves the fill by about a ten-thousandth of what
+/// the whole spanned surface does.
+const SHARE_HALVINGS: usize = 10;
+
+/// The net at the share λ of the way from `free` to `whole`.
+fn between(free: &[f64], whole: &[f64], share: f64) -> Vec<f64> {
+    free.iter().zip(whole).map(|(a, b)| a + (b - a) * share).collect()
+}
+
+/// The largest share λ in [0, 1] at which the net on the way from `free` to `whole` is regular: at least [`REGULAR`],
+/// or, where even the best share hardly is, at least [`REGULAR_OF_BEST`] of the best ([`regularity`]). 1 where every
+/// share folds: the fill is refused then.
+///
+/// The best and the first regular share from 1 down are found among [`SHARE_STEPS`] steps, the end of the regular
+/// shares after it by [`SHARE_HALVINGS`] halvings. λ follows the two nets, and with them the boundary, continuously as
+/// long as the regular shares have one end within a step.
+///
+/// # Cost
+/// `SHARE_STEPS` + `SHARE_HALVINGS` + 1 times the regularity of a net.
+fn regular_share(grid: &Grid, poly: &Loops2, free: &[f64], whole: &[f64]) -> f64 {
+    let at = |share: f64| regularity(grid, &between(free, whole, share), poly);
+    let step = |i: usize| i as f64 / SHARE_STEPS as f64;
+    let found: Vec<f64> = (0..=SHARE_STEPS).map(|i| at(step(i))).collect();
+    let best = found.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if best <= 0.0 {
+        return 1.0;
+    }
+    let enough = REGULAR.min(REGULAR_OF_BEST * best);
+    let last = found
+        .iter()
+        .rposition(|&r| r >= enough)
+        .expect("the best share reaches a part of itself");
+    if last == SHARE_STEPS {
+        return 1.0;
+    }
+    let (mut regular, mut beyond) = (step(last), step(last + 1));
+    for _ in 0..SHARE_HALVINGS {
+        let middle = 0.5 * (regular + beyond);
+        if at(middle) >= enough {
+            regular = middle;
+        } else {
+            beyond = middle;
+        }
+    }
+    regular
+}
+
+/// The weight of the rim's rows in the height field of its bends ([`Meow::count_from_bends`]), as a share of what the
+/// positions of a fill weigh against its own energy: a tenth. The energy of that field leaves the splines freer beside
+/// the rim than the third derivatives do: held as strictly they ripple there, and held much more loosely the field
+/// takes more knots to come as close. The rounds bring the heights to the rim with any weight.
+const BENDS_WEIGHT: f64 = 0.1;
 
 /// A meowNURBS fill in the making: its chain and samples, per sample its
 /// rows of the orders 0 to 3 (row 4 si + o; their weights set per pass),
@@ -308,14 +500,32 @@ struct Meow<'a> {
     rows: Rows,
     /// A height fit with a held tangent plane has a further row per sample along the rim.
     gradient: bool,
+    /// Per sample the length of the rim it stands for, and that eased by a kink.
+    stretch: Vec<f64>,
     w: Vec<f64>,
     vertex: Vec<bool>,
-    /// Per sample the orders' weights, by the span where it lies.
+    /// Per sample the orders' weights: their ratio by the span where it lies, that of the position by it too, or where
+    /// the edges are lines of the grid by the shortest one of all and [`SHARED_MISS`].
     mu: Vec<[f64; 4]>,
     /// Per piece the span at its first and at its last sample, and the shortest of its spans.
     spans: Vec<[f64; 3]>,
     k0: Banded,
     energy: FairingEnergy,
+    /// The net the energy counts from: that of the difference of the fill from it. Zero at first.
+    reference: Vec<f64>,
+    /// The system of the last pass: the next one takes it as it is where its rows have the same weights.
+    decomposed: Option<Decomposed>,
+}
+
+/// The system of a pass, decomposed, and what it was built from besides the energy and the places of the samples, which
+/// are the same for every pass.
+///
+/// Invariant: `system` is the decomposition of the energy with the boundary's rows at the `weights` and the rows of the
+/// `guides`. Established by [`Meow::decompose`].
+struct Decomposed {
+    weights: Vec<f64>,
+    guides: Rows,
+    system: Banded,
 }
 
 impl<'a> Meow<'a> {
@@ -330,7 +540,7 @@ impl<'a> Meow<'a> {
         k0: Banded,
         energy: FairingEnergy,
     ) -> Meow<'a> {
-        let (src, samples, hs) = (f.src, f.samples, f.hs);
+        let (src, samples, hs, shares) = (f.src, f.samples, f.hs, f.shares);
         let spans: Vec<[f64; 3]> = (0..chain.len())
             .map(|pi| {
                 let own = || samples.iter().zip(hs).filter(|(s, _)| s.piece == pi).map(|(_, &h)| h);
@@ -353,9 +563,9 @@ impl<'a> Meow<'a> {
             .map(|pi| {
                 samples
                     .iter()
-                    .zip(hs)
+                    .zip(shares)
                     .filter(|(s, _)| s.piece == pi)
-                    .map(|(_, &h)| h / f.spans.base)
+                    .map(|(_, &share)| share)
                     .sum()
             })
             .collect();
@@ -388,6 +598,7 @@ impl<'a> Meow<'a> {
             .collect();
         let mut rows = Rows::new(f.grid.p);
         let (mut w, mut vertex) = (Vec::with_capacity(samples.len()), Vec::with_capacity(samples.len()));
+        let mut stretch: Vec<f64> = Vec::with_capacity(samples.len());
         for (si, s) in samples.iter().enumerate() {
             let at = f.grid.at(s.uv, 3);
             rows.push(&at, Op::Value, Vec3::ZERO, 0.0);
@@ -403,13 +614,12 @@ impl<'a> Meow<'a> {
                 1.0
             };
             vertex.push(along[si] == 0.0);
-            w.push(
-                kink * if along[si] == 0.0 {
-                    hs[si]
-                } else {
-                    len[s.piece] / count[s.piece] * (hs[si] / f.spans.base)
-                },
-            );
+            stretch.push(if along[si] == 0.0 {
+                hs[si]
+            } else {
+                len[s.piece] / count[s.piece] * shares[si]
+            });
+            w.push(kink * stretch[si]);
         }
         // A height field fixes the projected tangent. The slope along the
         // Edge completes the two derivatives of the neighbouring tangent plane.
@@ -424,17 +634,24 @@ impl<'a> Meow<'a> {
                 rows.push(&f.grid.at(s.uv, 1), along, Vec3::ZERO, 0.0);
             }
         }
+        let shortest = hs.iter().copied().fold(f64::MAX, f64::min);
         let mu = hs
             .iter()
             .map(|&h| {
+                let (stiffest, share) = if f.aligned {
+                    (shortest, powi(shortest / h, SHARED_MISS))
+                } else {
+                    (h, 1.0)
+                };
                 std::array::from_fn(|o| {
-                    // The boundary penalty is set by derivatives on a span of length h.
-                    energy.stiffness_ratio(1.0 / h) * Policy::DEFAULT.weight / powi(h, 5)
+                    // The boundary penalty is set by derivatives on a span of that length.
+                    share * energy.stiffness_ratio(1.0 / stiffest) * Policy::DEFAULT.weight / powi(stiffest, 5)
                         * Policy::DEFAULT.order_weight[o]
                         * powi(Policy::DEFAULT.order_span * h, 2 * o)
                 })
             })
             .collect();
+        let reference = vec![0.0; f.grid.unknowns()];
         Meow {
             f,
             chain,
@@ -447,12 +664,15 @@ impl<'a> Meow<'a> {
             along,
             rows,
             gradient,
+            stretch,
             w,
             vertex,
             mu,
             spans,
             k0,
             energy,
+            reference,
+            decomposed: None,
         }
     }
 
@@ -503,7 +723,159 @@ impl<'a> Meow<'a> {
         [d.at(1) * way, d.at(2), d.at(3) * way]
     }
 
-    /// One pass: the energy with the rows of the orders up to `upto`
+    /// The pass whose energy counts from `spanned`, the surface the sides span, or, where that fill is not regular
+    /// enough ([`REGULAR`]), from the largest share λ of it at which the fill is.
+    ///
+    /// With the rows and targets of a pass given, the fill depends linearly on what its energy counts from: from λ ·
+    /// `spanned` it is (1 − λ) F(0) + λ F(1), which meets the rows as both do. A spanned surface that holds the
+    /// positions of the sides meets them at no energy: without guides it is F(1) itself where only positions are asked
+    /// for.
+    ///
+    /// # Errors
+    /// [`MeowFailure::Singular`] as for [`Meow::pass`].
+    ///
+    /// # Cost
+    /// At most one pass; two and the search of [`regular_share`] where the fill from the whole spanned surface is not
+    /// regular enough.
+    fn pass_from(
+        &mut self,
+        spanned: &Spanned,
+        upto: usize,
+        tg: &[[Vec3; 4]],
+        soft: &[[f64; 4]],
+        gr: &GuideRows,
+        x: &mut Vec<f64>,
+    ) -> Result<(), MeowFailure> {
+        self.reference.copy_from_slice(&spanned.net);
+        if spanned.holds && upto == 0 && gr.p.is_empty() {
+            x.copy_from_slice(&spanned.net);
+        } else {
+            self.pass(upto, tg, soft, gr, x)?;
+        }
+        if regularity(self.f.grid, x, self.poly) >= REGULAR {
+            return Ok(());
+        }
+        let whole = x.clone();
+        self.reference.fill(0.0);
+        self.pass(upto, tg, soft, gr, x)?;
+        let share = regular_share(self.f.grid, self.poly, x, &whole);
+        *x = between(x, &whole, share);
+        self.reference = spanned.net.iter().map(|v| share * v).collect();
+        Ok(())
+    }
+
+    /// Count the energy from the plane with the bends of the rim on it, a height field, and leave in the targets `tg` of
+    /// the positions what the fill adds to that.
+    ///
+    /// The height field takes the height of the bends along the rim ([`Bends::height`]) with the least
+    /// ∫∫ |∇²h|² + τ |∇h|². At a bend its second derivatives grow without limit, but their energy only as the logarithm
+    /// of how close it comes to it. The slope keeps it at the height of the rim: alone it would not leave the heights
+    /// it has there at all, but the splines would ripple beside the rim, as a ripple has next to no slope. τ is one over
+    /// the square of a span of the first grid, √area / [`SPANS_START`]: bending rules what is shorter, the slope what is
+    /// longer.
+    ///
+    /// What the height field misses of the bends within its rounds stays missed: the fill does not go after it, with the
+    /// energy that has no least value there.
+    ///
+    /// # Preconditions
+    /// The fill is one over a plane.
+    ///
+    /// # Errors
+    /// [`MeowFailure::Singular`] where its system is not positive definite within rounding.
+    ///
+    /// # Cost
+    /// The energy of one more grid and one decomposition, as those of a pass.
+    fn count_from_bends(&mut self, bends: &Bends, area: f64, tg: &mut [[Vec3; 4]]) -> Result<(), MeowFailure> {
+        let (grid, samples) = (self.f.grid, self.f.samples);
+        let up = self.f.dm.e1.cross(self.f.dm.e2);
+        let tension = (SPANS_START * SPANS_START) as f64 / area;
+        let mut rows = Rows::new(grid.p);
+        for (si, s) in samples.iter().enumerate() {
+            // (the weight of the positions is made for the third derivatives: here by the stiffness of this energy
+            // against that one, at the shortest wave the interval there shows, half of it an interval long)
+            let h = self.f.hs[si];
+            let k2 = powi(std::f64::consts::PI / h, 2);
+            let weight = BENDS_WEIGHT * Policy::DEFAULT.weight / powi(h, 5) * (k2 + tension) / (k2 * k2);
+            rows.push(&grid.at(s.uv, 0), Op::Value, Vec3::ZERO, weight * self.stretch[si]);
+        }
+        let heights: Vec<f64> = samples
+            .iter()
+            .zip(self.ts)
+            .map(|(s, &t)| bends.height(self.f.src, self.chain, s.piece, t))
+            .collect();
+        let layout = Layout::Scalar {
+            band: grid.scalar_band(),
+        };
+        let squares = [
+            Square::of(2, 0, 1.0),
+            Square::of(1, 1, 2.0),
+            Square::of(0, 2, 1.0),
+            Square::of(1, 0, tension),
+            Square::of(0, 1, tension),
+        ];
+        let mut system = penalty_system(&energy_of(grid, self.poly, &squares), &[&rows], grid, layout, 1.0, 0.0);
+        system.factor().map_err(|_: SolveError| MeowFailure::Singular)?;
+        let goal = self.f.tol * POSITION_GOAL;
+        let limit = self.f.position_rounds;
+        let mut targets = Targets::new(1, vec![heights.clone()]);
+        let net = alm(
+            &system,
+            &[&rows],
+            grid,
+            layout,
+            1.0,
+            limit + 1,
+            &mut targets,
+            &mut |round, y, t| {
+                if round == limit {
+                    return false;
+                }
+                let mut worst: f64 = 0.0;
+                for si in 0..samples.len() {
+                    let missed = t.t[0][si] - rows.value(grid, layout, si, &y[0]);
+                    t.mu[0][si] -= missed;
+                    worst = worst.max(missed.abs());
+                }
+                worst > goal
+            },
+        );
+        self.f.dm.lift_into(grid, &net[0], &mut self.reference);
+        for (si, t) in tg.iter_mut().enumerate() {
+            t[0] = t[0] + up * (rows.value(grid, layout, si, &net[0]) - heights[si]);
+        }
+        Ok(())
+    }
+
+    /// Decompose the system of the boundary's rows at their weights and of the rows of the guides, unless the last pass
+    /// left it: what the energy counts from and the targets change its right-hand side only.
+    ///
+    /// # Errors
+    /// [`MeowFailure::Singular`] where it is not positive definite within rounding.
+    ///
+    /// # Cost
+    /// O(N b²) for N control points and the half bandwidth b, O(N) where the system is there.
+    fn decompose(&mut self, guides: &Rows) -> Result<(), MeowFailure> {
+        let reason = "with the same numbers in its rows a system is the same";
+        let is_there = self.decomposed.as_ref().is_some_and(|last| {
+            equal_exact(&last.weights, &self.rows.w, reason) && equal_exact(&last.guides, guides, reason)
+        });
+        if is_there {
+            return Ok(());
+        }
+        // (the last one is dropped first: two of them are the most memory a fill takes)
+        self.decomposed = None;
+        let layout = Layout::Scalar { band: self.k0.band() };
+        let mut system = penalty_system(&self.k0, &[guides, &self.rows], self.f.grid, layout, 1.0, 0.0);
+        system.factor().map_err(|_: SolveError| MeowFailure::Singular)?;
+        self.decomposed = Some(Decomposed {
+            weights: self.rows.w.clone(),
+            guides: guides.clone(),
+            system,
+        });
+        Ok(())
+    }
+
+    /// One pass: the energy of the fill less the reference, with the rows of the orders up to `upto`
     /// (`soft`: per sample and order the share of its weight its row has:
     /// less within a relief) and the guides' pull, solved for the three
     /// coordinates or for the height alone (into x). Add the position
@@ -535,27 +907,41 @@ impl<'a> Meow<'a> {
                 self.rows.w[4 * n + si] = self.rows.w[4 * si + 1];
             }
         }
+        self.decompose(&gr.rows)?;
         let layout = Layout::Scalar { band: self.k0.band() };
-        let mut k = penalty_system(&self.k0, &[&gr.rows, &self.rows], grid, layout, 1.0, 0.0);
-        k.factor().map_err(|_: SolveError| MeowFailure::Singular)?;
+        let k = &self.decomposed.as_ref().expect("just decomposed").system;
         let dimensions = if normal.is_some() { 1 } else { 3 };
         let coords = |p: &Vec3| {
             let components = normal.map_or([p.x, p.y, p.z], |n| [n.dot(*p), 0.0, 0.0]);
             components.into_iter().take(dimensions)
         };
-        let mut rim: Vec<_> = tg.iter().flat_map(|t| t.iter().flat_map(coords)).collect();
+        // (the unknowns are what the fill adds to the reference: so are the targets)
+        let rows = &self.rows;
+        let added = |rows: &Rows, row: usize, p: &Vec3| coords(&(*p - rows.point(grid, row, &self.reference)));
+        let mut rim: Vec<f64> = Vec::with_capacity(5 * n * dimensions);
+        for (si, t) in tg.iter().enumerate() {
+            for (o, p) in t.iter().enumerate() {
+                rim.extend(added(rows, 4 * si + o, p));
+            }
+        }
+        let pulled =
+            gr.p.iter()
+                .enumerate()
+                .flat_map(|(i, p)| added(&gr.rows, i, p))
+                .collect();
         if gradient && let Some(axis) = normal {
-            rim.extend(self.f.samples.iter().map(|s| {
-                s.nb.map_or(0.0, |(_, _, nn)| self.f.dm.slope(v2(s.d.y, -s.d.x), nn, axis.dot(nn)))
+            rim.extend(self.f.samples.iter().enumerate().map(|(si, s)| {
+                let slope =
+                    s.nb.map_or(0.0, |(_, _, nn)| self.f.dm.slope(v2(s.d.y, -s.d.x), nn, axis.dot(nn)));
+                slope - axis.dot(rows.point(grid, 4 * n + si, &self.reference))
             }));
         }
-        let mut targets = Targets::new(dimensions, vec![gr.p.iter().flat_map(coords).collect(), rim]);
+        let mut targets = Targets::new(dimensions, vec![pulled, rim]);
         let goal = tol_of(self.f.size) * POSITION_GOAL;
         let limit = self.f.position_rounds;
-        let rows = &self.rows;
         let y = {
             alm(
-                &k,
+                k,
                 &[&gr.rows, rows],
                 grid,
                 layout,
@@ -569,9 +955,10 @@ impl<'a> Meow<'a> {
                     let mut worst: f64 = 0.0;
                     for si in 0..n {
                         let mut delta = [0.0; 3];
-                        for (c, target) in coords(&tg[si][0]).enumerate() {
-                            delta[c] = target - rows.value(grid, layout, 4 * si, &y[c]);
-                            t.mu[1][(4 * si) * dimensions + c] -= delta[c];
+                        for (c, yc) in y.iter().enumerate() {
+                            let row = 4 * si * dimensions + c;
+                            delta[c] = t.t[1][row] - rows.value(grid, layout, 4 * si, yc);
+                            t.mu[1][row] -= delta[c];
                         }
                         if gradient {
                             let held = self.order_of(si, upto);
@@ -579,11 +966,7 @@ impl<'a> Meow<'a> {
                             // a corner relief remain soft through every round.
                             for (order, index) in [(1, 4 * si + 1), (1, 4 * n + si), (2, 4 * si + 2), (3, 4 * si + 3)] {
                                 if order <= held
-                                    && pm_numerics::equal_exact(
-                                        &soft[si][order],
-                                        &1.0,
-                                        "discrete choice of full or relieved weight",
-                                    )
+                                    && equal_exact(&soft[si][order], &1.0, "discrete choice of full or relieved weight")
                                 {
                                     let error = t.t[1][index] - rows.value(grid, layout, index, &y[0]);
                                     t.mu[1][index] -= error;
@@ -596,13 +979,17 @@ impl<'a> Meow<'a> {
                 },
             )
         };
-        if normal.is_some() {
-            self.f.dm.lift_into(grid, &y[0], x);
+        if let Some(axis) = normal {
+            for (i, height) in y[0].iter().enumerate() {
+                for (c, up) in [axis.x, axis.y, axis.z].into_iter().enumerate() {
+                    x[i * 3 + c] = self.reference[i * 3 + c] + up * height;
+                }
+            }
             return Ok(());
         }
         for (c, yc) in y.iter().enumerate() {
             for (i, v) in yc.iter().enumerate() {
-                x[i * 3 + c] = *v;
+                x[i * 3 + c] = self.reference[i * 3 + c] + *v;
             }
         }
         Ok(())
@@ -680,6 +1067,14 @@ impl<'a> Meow<'a> {
         }
     }
 
+    /// How wide the fill is across a piece whose fill has its edges on lines of the grid.
+    fn width_across(&self, pi: usize) -> Option<f64> {
+        let sample = self.f.samples.iter().find(|s| s.piece == pi)?;
+        let along = axis_of(v2(sample.d.y, -sample.d.x));
+        let (start, end) = self.f.grid.rectangle()[1 - along];
+        self.f.aligned.then_some(end - start)
+    }
+
     /// The reliefs of order j: per piece held to it a blend along the piece,
     /// 1 at a vertex where the continuity cannot hold up to it, 0 in full
     /// continuity (its two ends' lengths shares of the piece).
@@ -698,13 +1093,17 @@ impl<'a> Meow<'a> {
                     return None;
                 }
                 let len = &self.len;
+                let width = self.width_across(pi);
                 let mut wid = [0.0; 2];
                 for (e, end) in [false, true].into_iter().enumerate() {
                     let other = self.met_at(pi, end);
                     // (the piece met there asking for this order where it cannot
                     // have it up to the vertex: both give way there)
                     let theirs = g_of(other) >= j && self.face_at(other, !end).is_some() && needs(other, !end);
-                    let lref = root(len[pi] * len[other]);
+                    let lref = width.map_or_else(
+                        || root(len[pi] * len[other]),
+                        |width| root(len[pi] * width).min(Policy::DEFAULT.relief_widths * width),
+                    );
                     if needs(pi, end) {
                         wid[e] = (Policy::DEFAULT.relief * misfit[pi][e][0] * lref)
                             .max(Policy::DEFAULT.relief_min[j - 1] * lref)
@@ -861,6 +1260,43 @@ impl<'a> Meow<'a> {
     }
 }
 
+impl Meow<'_> {
+    /// The intervals across the sides held to a rate of the curvature that are too wide for it, as misses by how many
+    /// times too wide: at each sample held in full (`soft`) the interval of the grid that holds it across its side.
+    ///
+    /// The fill takes the rate at the side and carries it on over the first interval, where nothing asks for it. What
+    /// it lacks of it without being held to it (`x`, solved to the order before), at most the rate asked for, carries
+    /// the curvature [`RATE_SWING`] of that times the interval too far, and back. The interval is as wide as keeps this
+    /// within [`HIDDEN_SWING`] of the curvature asked for (`asked`: per sample the second and third derivative across),
+    /// but no narrower than the length over which the lacking rate moves the surface by the tolerance: over a shorter
+    /// one the sides do not say what they ask for.
+    fn wide_beside_rates(&self, x: &[f64], asked: &[(f64, f64)], soft: &[[f64; 4]]) -> Vec<Miss> {
+        let order = Continuity::G3.order();
+        let samples = self.f.samples.iter().enumerate();
+        samples
+            .filter(|&(si, _)| {
+                self.order_of(si, order) == order
+                    && equal_exact(&soft[si][order], &1.0, "discrete choice of full or relieved weight")
+            })
+            .filter_map(|(si, s)| {
+                let (_, _, normal) = s.nb?;
+                let (curvature, rate) = asked[si];
+                let own = self.rows.point(self.f.grid, 4 * si + order, x).dot(normal);
+                let lacking = (rate - own).abs().min(rate.abs());
+                let speed = self.rows.point(self.f.grid, 4 * si + 1, x).len2();
+                let shown =
+                    HIDDEN_SWING * curvature.abs().max(CONTINUITY_CURVATURE_FLOOR * speed) / (RATE_SWING * lacking);
+                let told = cbrt(6.0 * self.f.tol / lacking);
+                let axis = axis_of(s.d);
+                let spans = self.f.spans;
+                let (from, to) = spans.interval(axis, spans.holding(axis, if axis == 0 { s.uv.x } else { s.uv.y }));
+                let by = (to - from) / shown.max(told);
+                (by > 1.0).then_some(Miss { at: s.uv, axis, by })
+            })
+            .collect()
+    }
+}
+
 /// How the first order's derivatives are laid: over the plane (`credible`),
 /// and per piece whether it is laid lying over its face (`lying_over`).
 struct Laid {
@@ -941,6 +1377,8 @@ struct GuideRows {
 /// each with the length of guide it stands for and its guide, their nearest
 /// points of the fill, and per guide its weight per length.
 struct Pull {
+    /// How strongly the guides draw the fill, from 0 to 1.
+    strength: f64,
     pts: Vec<(Vec3, f64, usize)>,
     feet: Vec<Vec2>,
     gmu: Vec<f64>,
@@ -956,11 +1394,12 @@ impl Pull {
     /// length. So the strength means the same for a guide across a narrow
     /// ring and one along the middle of a wide patch.
     fn new(m: &Meow, guides: &Guides<'_>, area: f64, x: &[f64]) -> Pull {
-        let (grid, dm, hs, poly) = (m.f.grid, m.f.dm, m.f.spans.base, m.poly);
+        let (grid, dm, hs, poly) = (m.f.grid, m.f.dm, m.f.spans.shorter_base(), m.poly);
         let pts = guide_samples(guides, dm.o, Policy::DEFAULT.guide_spacing * hs);
         let strength = guides.strength.clamp(0.0, Policy::DEFAULT.guide_max);
         let pull = Policy::DEFAULT.guide_unit * strength / (1.0 - strength);
         let mut out = Pull {
+            strength: guides.strength.clamp(0.0, 1.0),
             pts,
             feet: Vec::new(),
             gmu: Vec::new(),
@@ -970,16 +1409,7 @@ impl Pull {
             return out;
         }
         let [(u0, u1), (v0, v1)] = grid.rectangle();
-        let net: Vec<(Vec2, Vec3)> = (0..=GUIDE_COARSE)
-            .flat_map(|i| {
-                (0..=GUIDE_COARSE).map(move |j| {
-                    v2(
-                        u0 + (u1 - u0) * i as f64 / GUIDE_COARSE as f64,
-                        v0 + (v1 - v0) * j as f64 / GUIDE_COARSE as f64,
-                    )
-                })
-            })
-            .filter(|&q| poly.contains(q))
+        let net: Vec<(Vec2, Vec3)> = Pull::places(m)
             .map(|q| (q, grid.point(x, &grid.at(q, 0), 0, 0)))
             .collect();
         out.feet = out
@@ -993,23 +1423,58 @@ impl Pull {
             .collect();
         out.gmu = vec![1.0; guides.curves.len()];
         let _ = out.rows(m, x);
-        let to_edge = |q: Vec2| -> f64 { poly.boundary_dist(q) };
         let floor = (Policy::DEFAULT.guide_width_min * root(area)).max(2.0 * hs);
-        let feet = &out.feet;
-        out.gmu = guide_weights(
-            &out.pts,
-            guides.curves.len(),
-            &|i| poly.contains(feet[i]).then(|| to_edge(feet[i])),
-            2.0,
-            floor,
-            pull,
-            m.energy,
-        );
+        out.gmu = guide_weights(&out.pts, guides.curves.len(), &out.feet, poly, floor, pull, m.energy);
         out
     }
 
     fn any(&self) -> bool {
         !self.pts.is_empty()
+    }
+
+    /// The places of an even net over the grid that lie in the fill, [`GUIDE_COARSE`] steps along each side.
+    fn places(m: &Meow) -> impl Iterator<Item = Vec2> {
+        let [(u0, u1), (v0, v1)] = m.f.grid.rectangle();
+        let step = |from: f64, to: f64, i: usize| from + (to - from) * i as f64 / GUIDE_COARSE as f64;
+        (0..=GUIDE_COARSE)
+            .flat_map(move |i| (0..=GUIDE_COARSE).map(move |j| v2(step(u0, u1, i), step(v0, v1, j))))
+            .filter(|&q| m.poly.contains(q))
+    }
+
+    /// The share, from 0 to 1, of the surface its sides span that the guides ask for: of the way from the fill `free`,
+    /// whose energy counts from nothing, to the fill `whole`, whose energy counts from that surface, both without
+    /// guides.
+    ///
+    /// It is the share at which the fill between the two lies nearest to the guides, in least squares over their
+    /// length: 1 for a guide on `whole`, 0 for one on `free` or on the far side of it, which says that the fill is
+    /// another surface than the one its sides span. The guides decide by their strength; the rest of the decision is
+    /// for the whole surface. They decide nothing where the two fills pass them at one distance ([`GUIDE_TELLS`]). So
+    /// the share follows the guides, their strength and the boundary without a jump.
+    ///
+    /// # Cost
+    /// Two points of a net per sample of the guides and per place of [`Pull::places`].
+    fn share_asked(&self, m: &Meow, free: &[f64], whole: &[f64]) -> f64 {
+        let grid = m.f.grid;
+        let between = |q: Vec2| {
+            let at = grid.at(q, 0);
+            let from = grid.point(free, &at, 0, 0);
+            (from, grid.point(whole, &at, 0, 0) - from)
+        };
+        let (mut asked, mut apart, mut length) = (0.0, 0.0, 0.0);
+        for (&(p, w, _), &q) in self.pts.iter().zip(&self.feet).filter(|&(_, &q)| m.poly.contains(q)) {
+            let (from, way) = between(q);
+            asked += w * (p - from).dot(way);
+            apart += w * way.dot(way);
+            length += w;
+        }
+        let over: Vec<f64> = Pull::places(m).map(|q| between(q).1).map(|way| way.dot(way)).collect();
+        let mean = over.iter().sum::<f64>() / f64::max(over.len() as f64, 1.0);
+        let silent = GUIDE_TELLS * GUIDE_TELLS * length * mean;
+        if !(apart + silent > 0.0) {
+            return 1.0;
+        }
+        let share = ((asked + silent) / (apart + silent)).clamp(0.0, 1.0);
+        1.0 - self.strength * (1.0 - share)
     }
 
     /// The samples' nearest points of the fill x, from where they were; a
@@ -1059,27 +1524,70 @@ pub(super) fn guide_samples(guides: &Guides<'_>, o: Vec3, spacing: f64) -> Vec<(
     pts
 }
 
+/// The width of the interval, in steps from one sample of a guide to the next, at which the search of the widest place
+/// of the fill along the guide ([`widest_along`]) stops: a millionth of a step changes the pull of the guide, which
+/// goes with the fourth power of the width, by a few millionths.
+const WIDEST_RESOLUTION: f64 = 1e-6;
+
+/// How far the way over the points `feet` gets from the edges of the fill `poly`: the largest distance of its points in
+/// the fill from their nearest edge, between the points of `feet` too. So it does not depend on where the points lie on
+/// the way, and changes with the way without a jump. 0 where none of them lies in the fill.
+///
+/// # Cost
+/// The distance from the edges per point, and some forty more for each that is further from them than its neighbours.
+pub(super) fn widest_along(poly: &Loops2, feet: &[Vec2]) -> f64 {
+    let off: Vec<Option<f64>> = feet
+        .iter()
+        .map(|&q| poly.contains(q).then(|| poly.boundary_dist(q)))
+        .collect();
+    let mut widest = 0.0_f64;
+    for (i, here) in off.iter().enumerate() {
+        let Some(here) = *here else { continue };
+        let before = i.checked_sub(1).and_then(|k| off[k]);
+        let after = off.get(i + 1).copied().flatten();
+        widest = widest.max(here);
+        if before.is_some_and(|h| h > here) || after.is_some_and(|h| h > here) {
+            continue;
+        }
+        let (from, to) = (
+            if before.is_some() { -1.0 } else { 0.0 },
+            if after.is_some() { 1.0 } else { 0.0 },
+        );
+        if from < to {
+            let at = |s: f64| {
+                feet[i] + (feet[if s < 0.0 { i - 1 } else { (i + 1).min(feet.len() - 1) }] - feet[i]) * s.abs()
+            };
+            let (_, peak) = Extremum::maximize(|s| poly.boundary_dist(at(s)), from, to, WIDEST_RESOLUTION);
+            widest = widest.max(peak);
+        }
+    }
+    widest
+}
+
 /// Each guide's weight per length: `pull` over its length over the fill
 /// and the fourth power of the fill's width where it runs, scaled by the stiffness of the fill. Both are at least
-/// `floor`. `over(i)`: sample i's distance from the fill's nearer edge
-/// where it is over the fill; the width is `scale` times their largest.
+/// `floor`. The width is twice the furthest the guide gets from the edges of the fill `poly` ([`widest_along`]), with
+/// `feet` the nearest points of the fill to the samples `pts`, which come guide by guide.
 fn guide_weights(
     pts: &[(Vec3, f64, usize)],
     guides: usize,
-    over: &dyn Fn(usize) -> Option<f64>,
-    scale: f64,
+    feet: &[Vec2],
+    poly: &Loops2,
     floor: f64,
     pull: f64,
     energy: FairingEnergy,
 ) -> Vec<f64> {
     (0..guides)
         .map(|gi| {
-            let on: Vec<(usize, f64)> = (0..pts.len())
-                .filter(|&i| pts[i].2 == gi)
-                .filter_map(|i| over(i).map(|h| (i, h)))
+            let own: Vec<(f64, Vec2)> = pts
+                .iter()
+                .zip(feet)
+                .filter(|(p, _)| p.2 == gi)
+                .map(|(p, &q)| (p.1, q))
                 .collect();
-            let len: f64 = on.iter().map(|&(i, _)| pts[i].1).sum();
-            let width = (scale * on.iter().map(|&(_, h)| h).fold(0.0, f64::max)).max(floor);
+            let len: f64 = own.iter().filter(|(_, q)| poly.contains(*q)).map(|(w, _)| w).sum();
+            let feet: Vec<Vec2> = own.iter().map(|&(_, q)| q).collect();
+            let width = (2.0 * widest_along(poly, &feet)).max(floor);
             if len > 0.0 {
                 pull * energy.stiffness_ratio(std::f64::consts::PI / width) / (len.max(floor) * powi(width, 4))
             } else {
@@ -1153,9 +1661,37 @@ impl FairingEnergy {
 
 /// meowNURBS's energy over the grid: the third derivatives, the plate's share of
 /// the second and the tension on the first. Gauss points per cell, inside the domain in full, outside at
-/// `Policy::outside_meow`; a trace of its scale on the diagonal.
+/// `Policy::outside_meow`.
+///
+/// It is 0 for an even slope only, which the positions along a closed chain determine: with their rows the system is
+/// definite.
 fn meow_energy(grid: &Grid, poly: &Loops2, energy: FairingEnergy) -> Banded {
     let plate = energy.plate;
+    let squares = [
+        Square::of(3, 0, 1.0),
+        Square::of(2, 1, 3.0),
+        Square::of(1, 2, 3.0),
+        Square::of(0, 3, 1.0),
+        Square::of(2, 0, plate),
+        Square::of(1, 1, 2.0 * plate),
+        Square::of(0, 2, plate),
+        Square::of(1, 0, energy.tension),
+        Square::of(0, 1, energy.tension),
+    ];
+    energy_of(
+        grid,
+        poly,
+        if energy.height {
+            &squares
+        } else {
+            &squares[..squares.len() - 2]
+        },
+    )
+}
+
+/// The energy of a scalar field on the grid from the squares of its derivatives: Gauss points per cell, inside the domain
+/// in full, outside at `Policy::outside_meow`.
+fn energy_of(grid: &Grid, poly: &Loops2, squares: &[Square]) -> Banded {
     let tg = TensorGrid::new(grid, Rule::whole(grid.p, 3));
     let asm = Assembler::new(
         grid,
@@ -1168,31 +1704,12 @@ fn meow_energy(grid: &Grid, poly: &Loops2, energy: FairingEnergy) -> Banded {
             by_centre: false,
         },
     );
-    let squares = [
-        Square::of(3, 0, 1.0),
-        Square::of(2, 1, 3.0),
-        Square::of(1, 2, 3.0),
-        Square::of(0, 3, 1.0),
-        Square::of(2, 0, plate),
-        Square::of(1, 1, 2.0 * plate),
-        Square::of(0, 2, plate),
-        Square::of(1, 0, energy.tension),
-        Square::of(0, 1, energy.tension),
-    ];
-    let mut k0 = asm.energy(
-        &Squares(if energy.height {
-            &squares
-        } else {
-            &squares[..squares.len() - 2]
-        }),
-        Layout::Scalar {
-            band: grid.scalar_band(),
-        },
-        Sum::PerCell,
-    );
-    let tikhonov = diag_mean(&k0) * Policy::DEFAULT.tikhonov;
-    for i in 0..k0.n() {
-        k0.add(i, i, tikhonov);
-    }
-    k0
+    let layout = Layout::Scalar {
+        band: grid.scalar_band(),
+    };
+    asm.energy(&Squares(squares), layout, Sum::PerCell)
 }
+
+#[cfg(test)]
+#[path = "energy_tests.rs"]
+mod energy_tests;

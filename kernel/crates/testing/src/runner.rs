@@ -42,14 +42,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pm_analysis::MeasureError;
 use pm_analysis::prelude::*;
-use pm_api::errors::error_view;
+use pm_api::errors::{error_view, warning_view};
 use pm_api::file::{OpenedPart, read_part, write_bug, write_feature};
 use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
 use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
 use pm_geometric_algorithms::Flattening;
-use pm_naming::{NameBody, Token};
+use pm_naming::{Link, Name, NameBody, Token};
 use pm_numerics::{MAX_LOCAL_TOL, MEASURE_ACCURACY, Transform, Vec3, compare_exact};
 use pm_operations::OperationsWorld;
 use pm_oriented_geometry::prelude::*;
@@ -66,6 +66,7 @@ use crate::budget::{Budget, RELEASE, Timing, median_times};
 use crate::calls::IntersectionCall;
 use crate::certify::Certification;
 use crate::directions::turned_edges;
+use crate::fairness::most_curvature_swings;
 use crate::intersection::IntersectionTest;
 use crate::library::panic_text;
 use crate::parallel::in_parallel;
@@ -374,6 +375,8 @@ impl TestRunner {
         failures.extend(invalid);
         failures.extend(turned(&main.part));
         failures.extend(expectations(&test.expectations, &outcome, &bodies));
+        failures.extend(unsaid(&test.expectations, &warnings_said(&main.part)));
+        failures.extend(swinging(&test.expectations, state));
         let snapshot = Snapshot {
             test: test.name.clone(),
             outcome,
@@ -1024,7 +1027,8 @@ fn checked_body(state: &State, b: BodyId) -> (Option<BodySnapshot>, Vec<TestFail
 
 /// The pairs of different faces of the body across one of its edges that merging after a boolean would have made one
 /// ([`OperationsWorld::merges_faces`]), each once, in the order of their IDs. An edge that a Split Line made is none of
-/// them: the feature splits faces on purpose and leaves the pieces side by side on one surface.
+/// them, nor is one between the images of the pieces it made: the feature splits faces on purpose and leaves the pieces
+/// side by side on one surface, and what is made from them later stays as divided.
 fn side_by_side_on_one_surface(world: &World, body: BodyRef<'_>) -> Vec<[FaceId; 2]> {
     let mut pairs: Vec<[FaceId; 2]> = body
         .edges()
@@ -1032,10 +1036,12 @@ fn side_by_side_on_one_surface(world: &World, body: BodyRef<'_>) -> Vec<[FaceId;
         .filter_map(|e| {
             let mut faces = e.faces();
             let (a, b) = (faces.next()?, faces.next()?);
-            (a.id() != b.id() && world.merges_faces(a.id(), b.id())).then(|| {
-                let (a, b) = (a.id().min(b.id()), a.id().max(b.id()));
-                [a, b]
-            })
+            (a.id() != b.id() && !are_split_apart(a.name(), b.name()) && world.merges_faces(a.id(), b.id())).then(
+                || {
+                    let (a, b) = (a.id().min(b.id()), a.id().max(b.id()));
+                    [a, b]
+                },
+            )
         })
         .collect();
     pairs.sort_unstable();
@@ -1044,7 +1050,8 @@ fn side_by_side_on_one_surface(world: &World, body: BodyRef<'_>) -> Vec<[FaceId;
 }
 
 /// True if a Split Line made the edge: its name, without the links later features gave it, is created in the role
-/// `SplitLine`, after the curve of the Surface Sketch that cut the face.
+/// `SplitLine`, after the curve of the Surface Sketch that cut the face or after the face cut along a line of its
+/// surface.
 fn is_split_line(edge: EdgeRef<'_>) -> bool {
     edge.name().is_some_and(|name| {
         matches!(
@@ -1055,6 +1062,30 @@ fn is_split_line(edge: EdgeRef<'_>) -> bool {
             }
         )
     })
+}
+
+/// True if a Split Line divided the face from which the faces of these names come, and they come from different pieces:
+/// the names are the same without their links, and one holds a link of a Split Line that the other does not. Pieces that
+/// another feature made of one piece hold the same links of the Split Line.
+fn are_split_apart(a: &Name, b: &Name) -> bool {
+    let split = |name: &Name| -> Vec<Link> {
+        name.links_within()
+            .into_iter()
+            .filter(|link| {
+                matches!(
+                    link.feature().body(),
+                    NameBody::Numbered {
+                        kind: Token::SplitLine,
+                        ..
+                    }
+                )
+            })
+            .cloned()
+            .collect()
+    };
+    let (of_a, of_b) = (split(a), split(b));
+    let differ = of_a.iter().any(|link| !of_b.contains(link)) || of_b.iter().any(|link| !of_a.contains(link));
+    differ && a.root() == b.root()
 }
 
 /// The approved snapshot at `path`, none if the test has none yet.
@@ -1245,7 +1276,29 @@ pub(crate) fn counters(record: &TraceRecord) -> FeatureCounters {
     }
 }
 
-/// The failures of the expectations: an expected failure that did not occur, a failure that was not expected, and
+/// The warnings of the features of a computed part, in the order of the features: the text of the name of the feature
+/// and the code of the warning as the UI receives it.
+fn warnings_said(part: &Part) -> Vec<(String, String)> {
+    let said = |at: usize| {
+        let name = part.features()[at].name().to_text();
+        let warnings = part.warnings(at).iter();
+        warnings.map(move |w| (name.clone(), warning_view(w, &mut NameTable::new()).code))
+    };
+    (0..part.rollback()).flat_map(said).collect()
+}
+
+/// A failure for every expected warning that is not among `said` ([`warnings_said`]).
+fn unsaid(expectations: &[Expectation], said: &[(String, String)]) -> Vec<TestFailure> {
+    let missing = |e: &Expectation| match e {
+        Expectation::Warns { feature, warning } if !said.iter().any(|(f, w)| f == feature && w == warning) => {
+            Some(failure(format!("{feature} should warn with {warning}, but does not")))
+        }
+        _ => None,
+    };
+    expectations.iter().filter_map(missing).collect()
+}
+
+/// The failures of the expectations of the outcome and the bodies: an expected failure that did not occur, a failure that was not expected, and
 /// every expectation of a body that does not hold or names a body that does not exist.
 fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[BodySnapshot]) -> Vec<TestFailure> {
     let mut failures = Vec::new();
@@ -1271,13 +1324,14 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
     }
     for e in expectations {
         let body_name = match e {
-            Expectation::Fails { .. } => continue,
+            Expectation::Fails { .. } | Expectation::Warns { .. } => continue,
             Expectation::Count { body, .. }
             | Expectation::Genus { body, .. }
             | Expectation::FaceNames { body, .. }
             | Expectation::Volume { body, .. }
             | Expectation::Area { body, .. }
-            | Expectation::Centroid { body, .. } => body,
+            | Expectation::Centroid { body, .. }
+            | Expectation::CurvatureSwings { body, .. } => body,
         };
         let Some(b) = bodies.iter().find(|b| &b.name == body_name) else {
             failures.push(failure(format!("there is no body {body_name}")));
@@ -1292,6 +1346,41 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
                 },
                 counter: false,
             });
+        }
+    }
+    failures
+}
+
+/// The failures of the expected fairness: the faces of the bodies of `state` whose mean curvature swings more often
+/// along one of the lines of their parameters than [`Expectation::CurvatureSwings`] allows. A body that does not exist
+/// fails among the other expectations.
+///
+/// # Cost
+/// That of [`most_curvature_swings`] per expectation and face.
+fn swinging(expectations: &[Expectation], state: &State) -> Vec<TestFailure> {
+    let bodies = || state.bodies().iter().map(|&b| state.world().body(b));
+    let mut failures = Vec::new();
+    for expectation in expectations {
+        let Expectation::CurvatureSwings {
+            body: name,
+            along,
+            most,
+        } = expectation
+        else {
+            continue;
+        };
+        for face in bodies()
+            .filter(|b| &b.name().to_text() == name)
+            .flat_map(BodyRef::faces)
+        {
+            let (swings, share) = most_curvature_swings(face, *along);
+            if swings > *most {
+                failures.push(failure(format!(
+                    "{name}: the curvature of {} swings {swings} times along {along:?} at {share} of the other \
+                     parameter, at most {most} expected",
+                    face.name().to_text()
+                )));
+            }
         }
     }
     failures
@@ -1323,7 +1412,8 @@ pub(crate) fn within_reach(p: [f64; 3], q: [f64; 3], size: f64, tolerance: f64) 
 pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<String> {
     let diagonal = Vec3::from(b.max).dist(Vec3::from(b.min));
     match expectation {
-        Expectation::Fails { .. } => None,
+        // (the fairness is that of the surfaces and not of the figures of a body, [`swinging`])
+        Expectation::Fails { .. } | Expectation::Warns { .. } | Expectation::CurvatureSwings { .. } => None,
         Expectation::Count { kind, count, .. } => {
             let got = kind.count(b);
             (got != *count).then(|| format!("{got} {} instead of {count}", kind.plural()))
@@ -1581,6 +1671,34 @@ mod tests {
             None,
         );
         assert!(!is_split_line(world.edge(unnamed)));
+    }
+
+    #[test]
+    fn images_of_the_pieces_of_a_split_line_may_lie_side_by_side_but_not_pieces_of_one_of_them() {
+        use pm_naming::{Evidence, Key, LinkKind};
+        let feature = |token, n| Name::numbered(None, token, n);
+        let piece = |name: &Name, by: Name, rank| {
+            let key = Key {
+                evidence: Evidence::around(Vec::new()),
+                rank,
+                ambiguous: false,
+            };
+            Name::linked(name.clone(), Link::new(LinkKind::Piece, by, key, None))
+        };
+        let image = |name: Name| Name::created(feature(Token::Thicken, 1), Token::Back, vec![name]);
+        let side = Name::created(feature(Token::Extrude, 1), Token::Side, vec![]);
+        let end = Name::created(feature(Token::Extrude, 1), Token::End, vec![]);
+        let split = |name: &Name, rank| piece(name, feature(Token::SplitLine, 1), rank);
+        let cut = |name: &Name, rank| piece(name, feature(Token::Extrude, 2), rank);
+        // One piece may keep the name of the whole.
+        assert!(are_split_apart(&image(side.clone()), &image(split(&side, 1))));
+        assert!(are_split_apart(&image(split(&side, 1)), &image(split(&side, 2))));
+        assert!(are_split_apart(&split(&side, 1), &split(&side, 2)));
+        // Pieces another feature made, of the whole or of one piece of the Split Line.
+        assert!(!are_split_apart(&image(cut(&side, 1)), &image(cut(&side, 2))));
+        assert!(!are_split_apart(&cut(&split(&side, 1), 1), &cut(&split(&side, 1), 2)));
+        // Another face.
+        assert!(!are_split_apart(&image(end), &image(split(&side, 1))));
     }
 
     #[test]
@@ -2008,6 +2126,20 @@ mod tests {
     }
 
     #[test]
+    fn an_expected_warning_must_be_said_by_its_feature() {
+        let warns = [Expectation::Warns {
+            feature: "MeowNURBS 1".to_string(),
+            warning: "Meow.GapClosedByLine".to_string(),
+        }];
+        let said = |feature: &str, code: &str| [(feature.to_string(), code.to_string())];
+        assert!(unsaid(&warns, &said("MeowNURBS 1", "Meow.GapClosedByLine")).is_empty());
+        assert_eq!(unsaid(&warns, &said("MeowNURBS 2", "Meow.GapClosedByLine")).len(), 1);
+        assert_eq!(unsaid(&warns, &said("MeowNURBS 1", "Meow.GapClosedAlongRim")).len(), 1);
+        assert_eq!(unsaid(&warns, &[]).len(), 1);
+        assert!(unsaid(&[], &said("MeowNURBS 1", "X")).is_empty(), "not looked at");
+    }
+
+    #[test]
     fn the_comparison_lists_what_left_its_tolerance_and_fails_on_counters_that_did() {
         let old = snapshot();
         assert_eq!(compare(&old, None), (vec!["new".to_string()], vec![]));
@@ -2071,8 +2203,8 @@ mod tests {
         }
         let (_, fillet) = phases.iter().find(|(f, _)| f == "Fillet 1").expect("the fillet");
         for path in [
-            &["Feature", "Blend", "BlendGeometry", "BlendOfEdge"][..],
-            &["Feature", "Blend", "BlendGeometry", "BlendPiece"],
+            &["Feature", "Blend", "BlendGeometry", "Slot", "BlendOfEdge"][..],
+            &["Feature", "Blend", "BlendGeometry", "Slot", "BlendPiece"],
             &["Feature", "Blend", "BlendGeometry", "BlendChangeSupports"],
             &["Feature", "FeatureCheck"],
         ] {

@@ -15,7 +15,7 @@
 use pm_geometry::{JointKind, Line2, PCurve, SQUARE_SIDES, SidePiece, SurfaceEval, is_corner, square_corners};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2};
 use pm_oriented_geometry::OrientedLaneRef;
-use pm_topology::{FaceRef, LaneId, LaneRef, LoopRef};
+use pm_topology::{FaceRef, LaneId, LaneRef, LoopRef, VertexId};
 
 use crate::chains;
 
@@ -70,6 +70,36 @@ pub(crate) fn side_lanes(face: FaceRef<'_>) -> Vec<Vec<LaneId>> {
     }
 }
 
+/// See [`crate::FaceAlgorithmsFaceRef::side_lanes_at`].
+pub(crate) fn side_lanes_at(face: FaceRef<'_>, corners: [VertexId; SQUARE_SIDES]) -> Vec<Vec<LaneId>> {
+    let loops: Vec<_> = face.loops().collect();
+    let [outer] = loops[..] else {
+        return Vec::new();
+    };
+    let lanes: Vec<LaneRef<'_>> = outer.lanes().collect();
+    let ends: Vec<usize> = (0..lanes.len())
+        .filter(|&k| {
+            lanes[k]
+                .end_vertex()
+                .is_some_and(|vertex| corners.contains(&vertex.id()))
+        })
+        .collect();
+    <[usize; SQUARE_SIDES]>::try_from(ends).map_or_else(|_| Vec::new(), |ends| cut_at(&lanes, ends, |lane| lane.id()))
+}
+
+/// The Lanes of a Loop cut behind the four Lanes `corners`, each side as `of` makes it of its Lanes in the order they
+/// run; the first side begins behind the first corner.
+fn cut_at<'a, T>(lanes: &[LaneRef<'a>], corners: [usize; SQUARE_SIDES], of: impl Fn(LaneRef<'a>) -> T) -> Vec<Vec<T>> {
+    let count = lanes.len();
+    (0..SQUARE_SIDES)
+        .map(|side| {
+            let from = corners[side] + 1;
+            let length = (corners[(side + 1) % SQUARE_SIDES] + count - corners[side]) % count;
+            (from..from + length).map(|k| of(lanes[k % count])).collect()
+        })
+        .collect()
+}
+
 /// How far a Loop turns at the end of the Lane `k` of its `lanes`; none where the next Lane continues it tangentially
 /// within the tolerance of the Vertex, where the turn is not `counted`, and where a closed Edge without a Vertex ends.
 ///
@@ -108,13 +138,7 @@ fn per_side<'a, T>(outline: LoopRef<'a>, of: impl Fn(LaneRef<'a>) -> T) -> Resul
     // The lane k ends a side where the outline has a corner at its end.
     let turns: Vec<Option<f64>> = (0..count).map(|k| turn_after(&lanes, k, |_| true)).collect();
     let corners = square_corners(&turns).map_err(NoSides::Corners)?;
-    Ok((0..SQUARE_SIDES)
-        .map(|side| {
-            let from = corners[side] + 1;
-            let length = (corners[(side + 1) % SQUARE_SIDES] + count - corners[side]) % count;
-            (from..from + length).map(|k| of(lanes[k % count])).collect()
-        })
-        .collect())
+    Ok(cut_at(&lanes, corners, of))
 }
 
 /// The sides of a Face bounded by two rings.

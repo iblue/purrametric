@@ -30,29 +30,32 @@ use serde::Deserialize;
 use crate::debug::{inspection, inspection_fields};
 use crate::errors::{Refusal, error_view, request_error};
 use crate::evaluate::{
-    comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view,
+    comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view, normal_map_view,
     open_tangent_chain_view, smooth_neighbours_view, tangent_chain_view,
 };
 use crate::export::{step_file, stl_file};
 use crate::features::{
     Input, apply_edit, base_plane_views, connector_views, curve_preview_view, feature_at, fillet_preview_view,
-    freeform_preview_view, manipulator_view, marker_views, names_in_edit, parameter_views, part_view, plane_ways,
-    seed_parameter_views, shown_in_edit, sketch_feature,
+    freeform_edge_views, freeform_preview_view, lightest_freeform_view, manipulator_view, marker_views, names_in_edit,
+    parameter_views, part_view, plane_ways, seed_parameter_views, shown_in_edit, sketch_feature, trim_piece_views,
 };
 use crate::file::{FileFormat, open_part, write_part};
 use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, pointer, sketch_edits,
-    sketch_view, snap_point_views, unwrap_stage_view,
+    BesidePlane, SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, curve_image_views,
+    dimension_candidates, known, measure_beside, pointer, sketch_edits, sketch_view, snap_point_views,
+    unwrap_stage_view,
 };
 use crate::translation::{TranslationReport, translated_part, translation_view};
 use crate::views::{ViewCache, mesh_quality};
+use crate::xray::xray_view;
 use pm_font::FontSet;
 use pm_operations::InterferenceCache;
 
 mod assembly;
+mod optimization;
 mod previews;
 mod subd;
 use assembly::{AssemblyState, occurrence_path};
@@ -202,6 +205,9 @@ struct OpenSketch {
     around: Option<Surroundings>,
     /// The edges of the components around as the sketch takes them, as `snap_curves`, of those asked for so far.
     snap_curves_around: BTreeMap<OccurrencePath, Arc<Vec<SnapCurve>>>,
+    /// How far what the derivations of the sketch take lies beside its plane, measured once per derivation: neither the
+    /// input nor the frame nor the components around change while a sketch is open.
+    beside: BesidePlane,
     /// The turns of the flat of a Surface Sketch that the last view of the sketch showed, on which the points to snap to
     /// are offered, so that they lie on the turns the pointer sees; turn 0 alone for a sketch in a plane or in space.
     turns_shown: RangeInclusive<i32>,
@@ -312,6 +318,8 @@ struct SessionState {
     /// What the last previews computed, for the edit that confirms one of them; also after the end of the preview, which
     /// comes before the edit.
     previews: Previews,
+    /// Partial work of one interactive optimization, dropped when the input or edit changes.
+    optimizing: Option<Arc<optimization::Pending>>,
     /// The fonts the UI gave the session: the outline of a text is set from them when a request adds or changes it and
     /// when a part file is read.
     fonts: Arc<FontSet>,
@@ -350,6 +358,7 @@ impl Session {
                 base: ViewCache::new(ViewKind::Base),
                 previewed: None,
                 previews: Previews::default(),
+                optimizing: None,
                 fonts: Arc::default(),
                 interference: Arc::default(),
             },
@@ -575,6 +584,20 @@ impl SessionState {
                 self.closed()?;
                 self.preview(edit, quality, writer)
             }
+            RequestBody::OptimizationGuides { edit } => {
+                self.closed()?;
+                self.optimization_guides(edit)
+            }
+            RequestBody::AdvanceOptimization { edit, quality, section } => {
+                self.closed()?;
+                self.advance_optimization(
+                    edit,
+                    mesh_quality(*quality)?,
+                    crate::optimization::section(*section)?,
+                    writer,
+                )
+            }
+            RequestBody::OptimizationMap { view, feature } => self.optimization_map(*view, *feature, writer),
             RequestBody::FeatureInput { feature, quality } => {
                 self.closed()?;
                 let quality = mesh_quality(*quality)?;
@@ -597,6 +620,7 @@ impl SessionState {
                 })
             }
             RequestBody::EndPreview => {
+                self.optimizing = None;
                 self.previewed = None;
                 Ok(self.part_body(Vec::new()))
             }
@@ -633,12 +657,18 @@ impl SessionState {
                 let quality = mesh_quality(*quality)?;
                 self.open_sketch(*feature, quality, writer)
             }
-            RequestBody::OpenSubd { feature, quality } => self.open_subd(*feature, *quality, writer),
+            RequestBody::OpenSubd {
+                feature,
+                thickness,
+                quality,
+            } => self.open_subd(*feature, thickness.unwrap_or(false), *quality, writer),
             RequestBody::EditSubd { ops, quality } => self.edit_subd(ops, *quality, writer),
+            RequestBody::ReplaceSubdEdit { ops, quality } => self.replace_subd_edit(ops, *quality, writer),
             RequestBody::PreviewSubd { ops } => self.preview_subd(ops, writer),
             RequestBody::EndSubdPreview => self.end_subd_preview(writer),
             RequestBody::SelectSubd { query } => self.select_subd(query),
             RequestBody::SubdFrame { elements } => self.subd_frame(elements),
+            RequestBody::SubdInfluence { elements, soft } => self.subd_influence(elements, soft, writer),
             RequestBody::RemoveSubdMatch { index, quality } => self.remove_subd_match(*index, *quality, writer),
             RequestBody::UndoSubd { quality } => self.step_subd(true, *quality, writer),
             RequestBody::RedoSubd { quality } => self.step_subd(false, *quality, writer),
@@ -727,6 +757,12 @@ impl SessionState {
                 let state = step.part.current();
                 let properties = mass_properties_view(state, bodies, *density, &mut self.names)?;
                 Ok(ReplyBody::MassProperties { properties })
+            }
+            RequestBody::LightestFreeform { edit, face, tolerance } => {
+                let mut part = self.step().part;
+                apply_edit(&mut part, edit, &self.names)?;
+                let net = lightest_freeform_view(&part, edit, *face, *tolerance, &mut self.names)?;
+                Ok(ReplyBody::LightestFreeform { net })
             }
             RequestBody::Interference { bodies, contacts } => {
                 let step = self.step();
@@ -834,11 +870,23 @@ impl SessionState {
                 )?;
                 Ok(ReplyBody::Comb { combs })
             }
-            RequestBody::CurvatureMap { view, faces } => {
+            RequestBody::CurvatureMap { view, faces, scale } => {
                 let (state, cache) = self.shown(*view)?;
                 let held = cache.held(state.world());
-                let map = curvature_map_view(&state, held, faces, &mut self.names, writer)?;
+                let map = curvature_map_view(&state, held, faces, *scale, &mut self.names, writer)?;
                 Ok(ReplyBody::CurvatureMap { map })
+            }
+            RequestBody::NormalMap { view, faces } => {
+                let (state, cache) = self.shown(*view)?;
+                let held = cache.held(state.world());
+                let map = normal_map_view(&state, held, faces, &mut self.names, writer)?;
+                Ok(ReplyBody::NormalMap { map })
+            }
+            RequestBody::Xray { view, object, mesh } => {
+                let (state, cache) = self.shown(*view)?;
+                let held = cache.held(state.world());
+                let xray = xray_view(&state, held, *object, *mesh, &mut self.names, writer)?;
+                Ok(ReplyBody::Xray { xray })
             }
             RequestBody::CurvatureAt { view, face, point } => {
                 let (state, _) = self.shown(*view)?;
@@ -879,7 +927,8 @@ impl SessionState {
                 let outside = open.curves_outside(&step.part.hidden(), &around)?;
                 let (sketch, turns) = (open.history.current(), open.turns_shown.clone());
                 let points = snap_point_views(sketch, &outside, *anchor, turns, &mut self.names)?;
-                Ok(ReplyBody::SnapPoints { points })
+                let images = curve_image_views(&outside, &mut self.names);
+                Ok(ReplyBody::SnapPoints { points, images })
             }
             RequestBody::SketchSurroundings { path } => {
                 let path = occurrence_path(path, &self.names)?;
@@ -1039,16 +1088,13 @@ impl SessionState {
                 RegenerationScope::Part => preview.applied(),
             });
         }
-        let mut part = applied.clone();
-        apply_edit(&mut part, edit, &self.names)?;
-        let marker = part.rollback();
-        if let RegenerationScope::EditedFeature = scope
-            && let FeatureEdit::Replace { feature, .. } = edit
-        {
-            let at = feature_at(&part, *feature, &self.names)?;
-            part.set_rollback(at + 1);
-        }
-        let failure = part.update().err();
+        let (mut part, marker) = self.prepare_edit(&applied, edit, scope)?;
+        let solve = self
+            .optimizing
+            .take()
+            .filter(|p| p.matches(&applied, edit))
+            .map(|p| Arc::unwrap_or_clone(p).into_run());
+        let failure = part.update_with_optimization(solve).err();
         let step = Step { part, failure };
         match scope {
             RegenerationScope::EditedFeature => self.previews.keep(
@@ -1062,6 +1108,26 @@ impl SessionState {
             RegenerationScope::Part => {}
         }
         Ok(step)
+    }
+
+    /// Updates the feature list and stops a preview at the edited feature. Returns the
+    /// original marker so confirming the edit can regenerate the remaining features.
+    fn prepare_edit(
+        &self,
+        applied: &Part,
+        edit: &FeatureEdit,
+        scope: RegenerationScope,
+    ) -> Result<(Part, usize), Refusal> {
+        let mut part = applied.clone();
+        apply_edit(&mut part, edit, &self.names)?;
+        let marker = part.rollback();
+        if let RegenerationScope::EditedFeature = scope
+            && let FeatureEdit::Replace { feature, .. } = edit
+        {
+            let at = feature_at(&part, *feature, &self.names)?;
+            part.set_rollback(at + 1);
+        }
+        Ok((part, marker))
     }
 
     /// `reply` with the report of the translation of the file of the earlier application that the request opened or
@@ -1102,6 +1168,7 @@ impl SessionState {
     /// the part before the change are dropped.
     fn part_changed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
         self.previews = Previews::default();
+        self.optimizing = None;
         let main = self.main_view(quality, writer);
         ReplyBody::Part {
             part: self.part_view(),
@@ -1304,12 +1371,14 @@ impl SessionState {
             views,
             parameters: parameter_views(&step.part, edit, &self.names),
             manipulator: manipulator_view(&step.part, edit, &self.names).map(Box::new),
-            connectors: connector_views(&step.part, edit, &mut self.names),
+            connectors: connector_views(&step.part, edit, &mut self.names).map(Box::new),
             instances: marker_views(&step.part, edit, &self.names),
+            pieces: trim_piece_views(&step.part, edit, &mut self.names),
             seed_parameters: seed_parameter_views(&step.part, edit, &mut self.names),
             fillet: fillet_preview_view(&step.part, edit, &mut self.names),
             curve: curve_preview_view(&step.part, edit, &self.names).map(Box::new),
             freeform: freeform_preview_view(&step.part, edit, &mut self.names).map(Box::new),
+            freeform_edges: freeform_edge_views(&step.part, edit, &mut self.names),
         })
     }
 
@@ -1365,6 +1434,7 @@ impl SessionState {
             snap_curves: None,
             around,
             snap_curves_around: BTreeMap::new(),
+            beside: BesidePlane::new(),
             turns_shown: 0..=0,
         });
         let base = self.base.update_using(
@@ -1391,7 +1461,18 @@ impl SessionState {
         views: Vec<ModelView>,
         writer: &mut EnvelopeWriter,
     ) -> ReplyBody {
+        let mut beside = std::mem::take(&mut self.sketch.as_mut().expect("a sketch is open").beside);
         let open = self.sketch.as_ref().expect("a sketch is open");
+        let applied = self.step();
+        let scope = SketchScope {
+            sketch: open.shown(),
+            input: &open.input,
+            around: open.around.as_ref(),
+            faces: open.faces.as_ref().map(|faces| &*faces.placement),
+            fonts: self.fonts.as_ref(),
+            values: applied.part.variable_values(),
+        };
+        measure_beside(scope, &mut beside);
         let feature = self.names.id(&open.feature);
         let parts = SketchViewParts {
             feature,
@@ -1409,15 +1490,17 @@ impl SessionState {
                 quality: faces.quality,
                 send_laid: laid,
             }),
+            beside: &beside,
         };
         let sketch = sketch_view(open.shown(), parts, &mut self.names, writer);
         // The view lists the turns it shows in order, a range of them.
         let shown = sketch.surface.as_ref().map(|surface| &surface.turns);
-        self.sketch.as_mut().expect("a sketch is open").turns_shown =
-            match shown.map(|turns| (turns.first(), turns.last())) {
-                Some((Some(first), Some(last))) => first.turn..=last.turn,
-                _ => 0..=0,
-            };
+        let open = self.sketch.as_mut().expect("a sketch is open");
+        open.beside = beside;
+        open.turns_shown = match shown.map(|turns| (turns.first(), turns.last())) {
+            Some((Some(first), Some(last))) => first.turn..=last.turn,
+            _ => 0..=0,
+        };
         ReplyBody::Sketch {
             sketch: Box::new(sketch),
             views,

@@ -1225,7 +1225,7 @@ fn one_image_each(before: &[(Surface, Facing, Name)], images_of: &[ImageSide], s
 enum SideAfter<'a> {
     /// The face has no image to ask: it kept no region in a skin.
     NotAsked,
-    /// The distance has used the surface of the face up ([`FaceImage::inverts`]).
+    /// The distance has used the surface of the face up ([`FaceImage::uses_up`]).
     UsedUp,
     /// The side of this surface, faced so.
     On(&'a Surface, Facing),
@@ -1941,7 +1941,7 @@ fn sides_of_faces(
 enum ImageSide {
     /// The side of this surface, with how the image faces it and the name its face gets.
     On(Surface, Facing, Name),
-    /// The distance has used the surface up ([`FaceImage::inverts`]), and the side was the inside of it: the inside of
+    /// The distance has used the surface up ([`FaceImage::uses_up`]), and the side was the inside of it: the inside of
     /// nothing, which holds nothing.
     Nothing,
     /// The same where the side was the outside of it: the outside of nothing, which holds the whole space.
@@ -1960,7 +1960,7 @@ impl ImageSide {
 
 /// The sides of the images of the faces `faces` under `images`, per face and in their order: the surface of the image
 /// and how the image faces it ([`FaceImage::surface_of`]), named as `name` gives it to the face; or, where the
-/// distance uses the surface of the face up ([`FaceImage::inverts`]: a column offset inwards by its radius or more),
+/// distance uses the surface of the face up ([`FaceImage::uses_up`]: a column offset inwards by its radius or more),
 /// what is left of its side: nothing of an inside, the whole space of an outside. With `turned`, each side faces the
 /// other way, as for [`sides_of_faces`]. None where an image has no surface in closed form otherwise.
 ///
@@ -1982,7 +1982,7 @@ fn sides_of_images(
             let face = world.face(face);
             let image = &images[&face.id()];
             let turned_if = |facing: Facing| if turned { facing.reversed() } else { facing };
-            if image.inverts(face) {
+            if image.uses_up(face) {
                 // The side of a face that faces away from the axis or the centre is the inside of its surface.
                 return Some(match turned_if(face.facing()) {
                     Facing::Outward => ImageSide::Nothing,

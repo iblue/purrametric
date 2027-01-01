@@ -7,6 +7,7 @@
 //! shape both need is written once. What only the tests of this crate need stays visible to the crate alone.
 
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 use pm_numerics::{Box2, Box3, InnerProductSpace, OrientedBox, Range, Transform, Vec2, Vec3, sqrt, tan};
 #[cfg(test)]
@@ -16,13 +17,39 @@ use pm_numerics::{JetScalar, UpperBound, cos};
 use crate::eval::{AnalyticSurface, PCurveEval};
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::{
-    ChainPiece, Circle, Curve, CurveChain, FirstOrderEnclosures, Frame, HigherDerivativeBounds, Line,
-    MAX_DERIVATIVE_ORDER, NormalCone, Nurbs, NurbsCurve, NurbsCurve2, PCurve, Plane, Surface, SurfaceDerivatives,
+    ChainPiece, Circle, Curve, CurveChain, ExtrusionSurface, FirstOrderEnclosures, Frame, HigherDerivativeBounds, Line,
+    MAX_DERIVATIVE_ORDER, NormalCone, Nurbs, NurbsCurve, NurbsCurve2, OffsetSurface, PCurve, Plane, Surface,
+    SurfaceDerivatives,
 };
 
 pub use crate::blend_curvature::moving::{PolynomialSections, rim_section_error};
 
 pub mod blend_fixtures;
+
+/// The offset by 0.5 of the circle of radius 2 about z extruded along z: a procedural surface, the cylinder of radius
+/// 2.5, parametrized by the angle and the height. An offset has no partial derivatives of the fourth order, so a curve
+/// drawn on it has no derivative of that order in closed form either.
+///
+/// # Preconditions
+/// None.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{SurfaceEval, test_support::{offset_cylinder, same_vector}};
+/// use pm_numerics::Vec3;
+///
+/// assert!(same_vector(offset_cylinder().eval(0.0, 2.0), Vec3::new(2.5, 0.0, 2.0)));
+/// ```
+pub fn offset_cylinder() -> Surface {
+    let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let base = Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+        Curve::Circle(Circle::new(ground, 2.0)),
+        Vec3::Z,
+    )));
+    Surface::Offset(Arc::new(
+        OffsetSurface::on(base, 0.5).expect("an extrusion of a circle carries an offset"),
+    ))
+}
 
 /// A guided loft of the radial segment from 1 to 3 through a
 /// quarter turn about z. Radius 1 + 2u, angle πv/4 and height 0.

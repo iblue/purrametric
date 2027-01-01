@@ -4,7 +4,10 @@ use std::sync::Arc;
 use pm_numerics::{LINEAR_RESOLUTION, TENTH, Vec2, Vec3, sin_cos};
 
 use super::*;
-use crate::{Circle, Cylinder, Frame, KnotVector, Line2, NurbsCurve, PCurve, Surface, SurfaceCurve};
+use crate::{
+    Circle, Cylinder, ExtrusionSurface, Frame, KnotVector, Line2, NurbsCurve, NurbsSurface, PCurve, Surface,
+    SurfaceCurve,
+};
 
 /// The plane through `origin` with the normal `normal`.
 fn plane(origin: Vec3, normal: Vec3) -> Plane {
@@ -265,6 +268,62 @@ fn a_curve_on_a_surface_is_bounded_by_its_boxes() {
         panic!("the circle lies within its tolerance of the plane");
     };
     assert!((LINEAR_RESOLUTION / 2.0..LINEAR_RESOLUTION).contains(&bound), "{bound}");
+}
+
+/// A curve along a row of a Surface whose own box is grown by the linear resolution lies in the plane of that row at
+/// the same tolerance as the row itself: the growth is no distance of the curve.
+#[test]
+fn a_flat_row_of_a_net_and_of_an_extruded_net_curve_lies_in_its_plane_at_the_linear_resolution() {
+    // The row v = 0 is an arc in the plane y = 0; across it the net rises and curves away from that plane.
+    let rows = [(0.0, 0.0, 0.0), (0.0, 4.0, 1.0), (0.0, 8.0, 4.0)];
+    let points: Vec<Vec3> = [(0.0, 0.0), (5.0, 6.0), (10.0, 0.0)]
+        .iter()
+        .flat_map(|&(x, z)| rows.iter().map(move |&(dx, y, dz)| Vec3::new(x + dx, y, z + dz)))
+        .collect();
+    let knots = || KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots of a parabola");
+    let net = Surface::Nurbs(Arc::new(
+        NurbsSurface::new(knots().into(), knots().into(), points, vec![1.0; 9]).expect("a net"),
+    ));
+    let arc =
+        NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::new(5.0, 0.0, 6.0), Vec3::new(10.0, 0.0, 0.0)]).expect("an arc");
+    let wall = Surface::Extrusion(Arc::new(ExtrusionSurface::new(Curve::Nurbs(Arc::new(arc)), Vec3::Y)));
+    let row = |surface: &Surface| {
+        let along = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), along)))
+    };
+    let at = |y: f64| plane(Vec3::new(0.0, y, 0.0), Vec3::Y);
+    for surface in [&net, &wall] {
+        let row = row(surface);
+        assert!(matches!(
+            row.height_against(&at(0.0), (0.0, 1.0), LINEAR_RESOLUTION),
+            PlaneHeight::In(bound) if bound < LINEAR_RESOLUTION / 1e3
+        ));
+        let sides = [
+            CurvePart {
+                curve: &row,
+                t0: 0.0,
+                t1: 1.0,
+                tol: LINEAR_RESOLUTION,
+            },
+            CurvePart {
+                curve: &Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+                t0: 0.0,
+                t1: 10.0,
+                tol: LINEAR_RESOLUTION,
+            },
+        ];
+        assert!(matches!(Plane::of_curves(&sides, &[]), CurvesPlane::In(_)));
+        // Beside the plane the answers stay what they are: half a tolerance is within, two are not.
+        let PlaneHeight::In(bound) = row.height_against(&at(LINEAR_RESOLUTION / 2.0), (0.0, 1.0), LINEAR_RESOLUTION)
+        else {
+            panic!("the row lies within its tolerance of the plane");
+        };
+        assert!((LINEAR_RESOLUTION / 2.0..LINEAR_RESOLUTION).contains(&bound), "{bound}");
+        assert_eq!(
+            row.height_against(&at(2.0 * LINEAR_RESOLUTION), (0.0, 1.0), LINEAR_RESOLUTION),
+            PlaneHeight::Off
+        );
+    }
 }
 
 #[test]

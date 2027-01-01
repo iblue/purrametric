@@ -1,0 +1,15 @@
+description = "A disc of radius 23.25 and 32 high united with a copy turned by 180.018 degrees about a line across its end, so that a slit of 0.018 degrees goes up to the middle between the two, open at one end, with a wall of 3. The walls of the two sides of the slit go on past its end, and each disc has a cavity of its own."
+
+# Checked by hand: the discs have 2 · π · 23.25² · 32, less what they share, 2 / 3 · 23.25³ · tan 0.018° = 2.632, and
+# the cavities, both of radius 20.25, are 29 and 26 high: 37,830.194.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 2
+faces = 11
+edges = 10
+vertices = 2
+genus = 0
+volume = 37830.19363022443
+area = 24018.11793921446
+centroid = [-0.0000000000000006099041207558207, 0.0018172718353172928, -3.1158921557665797]

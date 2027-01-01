@@ -305,6 +305,40 @@ fn the_mesh_of_a_solid_whose_caps_turn_over_at_the_chord_is_closed() {
 }
 
 #[test]
+fn matching_a_narrow_cap_keeps_its_nearby_vertices_as_distinct_mesh_points() {
+    use pm_geometry::Curve;
+    use pm_numerics::LINEAR_RESOLUTION;
+
+    // The two arcs leave their common end at an angle of about 0.008 radians.
+    // Five thousandths of a millimeter along them the gap is four resolutions.
+    // Staggering their splits by 1.5 resolutions puts each projected split
+    // inside the tolerance of the opposite Vertex and its incident Edge.
+    let mut world = World::new();
+    let (body, cap) = crescent_prism(&mut world, true);
+    let at_tip: Vec<_> = world
+        .face(cap)
+        .edges()
+        .filter(|e| e.start().unwrap().point().x > 0.5)
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(at_tip.len(), 2);
+    for edge in at_tip {
+        let arc = world.edge(edge);
+        let Curve::Circle(circle) = arc.curve() else {
+            panic!("the cap has circular arcs");
+        };
+        let far = arc.end().unwrap().point().x < -0.5;
+        let length = 0.005 + if far { 1.5 * LINEAR_RESOLUTION } else { 0.0 };
+        let t = arc.t0() + length / circle.radius();
+        let point = arc.curve().eval(t);
+        let vertex = world.add_vertex(point, None, None);
+        world.split_edge(edge, t, vertex).unwrap();
+    }
+    let mesh = checked_mesh(&world, body, MeshQuality::new(0.05, 0.2));
+    assert_eq!(mesh.faces().len(), 4);
+}
+
+#[test]
 fn the_chords_of_a_convex_solid_lie_inside_it() {
     let mut world = World::new();
     for body in [

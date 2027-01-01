@@ -34,6 +34,7 @@ The choice is kept across reloads under `purrametric.theme`. A change of the sys
 - **Emphasis does not change.** Hover, selection and error are the same colors in both themes.
 - **A plain color is light where it was dark, in the same hue.** Black for "fully defined" becomes white.
 - **What is drawn over the model must read on a light face and on the dark background.** In the dark theme a sketch curve crosses both. A color of middle lightness (blue) is enough for marks and for the curves of closed sketches. The lines of the open sketch, some of which are white, lie on a casing: a translucent dark line, one pixel wider on each side, drawn under all lines before the first of them (`casing.ts`). In the light theme the lines are dark, read on both grounds by themselves and have no casing.
+- **The control points of a net keep their dark color where a light rim sets them off**, as the knobs do. Where they have no rim (the small dots of a net of many, the ring at its corner), the dark theme draws them in a slate of middle lightness, as the lines of the net are in their hues.
 - **Contrast on the background of the view:** thin lines at least 3 : 1, what must read clearly at least 4.5 : 1. The test of the palette checks both for each theme.
 
 ## Decisions

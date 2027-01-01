@@ -48,7 +48,7 @@ struct Level {
 }
 
 /// The meshes the UI holds of a view, per face by name: the mesh and the body it was sent with.
-type Held = BTreeMap<NameId, (Arc<KernelMesh>, NameId)>;
+type Held = BTreeMap<NameId, (Vec<Arc<KernelMesh>>, NameId)>;
 
 /// The views of one kind as the UI last received them, and the tessellations of the qualities used last.
 ///
@@ -152,17 +152,29 @@ impl ViewCache {
             let body = world.body(b);
             let body_id = names.id(body.name());
             let mut face_ids = Vec::new();
-            for face in body.faces() {
-                let mesh = tessellation
-                    .face(face.id())
-                    .expect("the tessellation has a mesh of every face of its world");
-                let face_id = names.id(face.name());
+            for face in body.model_faces() {
+                let meshes: Vec<_> = face
+                    .charts()
+                    .map(|chart| {
+                        Arc::clone(
+                            tessellation
+                                .face(chart.id())
+                                .expect("the tessellation covers every chart"),
+                        )
+                    })
+                    .collect();
+                let name = face.name();
+                let face_id = names.id(&name);
                 face_ids.push(face_id);
                 let held = self.held.as_ref().and_then(|h| h.get(&face_id));
-                if !held.is_some_and(|(m, held_body)| Arc::ptr_eq(m, mesh) && *held_body == body_id) {
-                    changed.push(face_mesh(mesh, world, body_id, names, writer));
+                if !held.is_some_and(|(previous, held_body)| {
+                    *held_body == body_id
+                        && previous.len() == meshes.len()
+                        && previous.iter().zip(&meshes).all(|(a, b)| Arc::ptr_eq(a, b))
+                }) {
+                    changed.push(face_mesh(&name, &meshes, world, body_id, names, writer));
                 }
-                faces.insert(face_id, (mesh.clone(), body_id));
+                faces.insert(face_id, (meshes, body_id));
             }
             bodies.push(BodyView {
                 name: body_id,
@@ -173,10 +185,10 @@ impl ViewCache {
         let removed_faces = self.held.as_ref().map_or_else(Vec::new, |h| {
             h.keys().filter(|f| !faces.contains_key(f)).copied().collect()
         });
-        let sketches = state
-            .sketches()
-            .filter(|s| !hidden.contains(&&s.name))
-            .map(|s| sketch_display(s, quality, names, writer))
+        let sketches = (0..)
+            .zip(state.sketches())
+            .filter(|(_, s)| !hidden.contains(&&s.name))
+            .map(|(sketch, _)| sketch_display(state, sketch, quality, names, writer))
             .collect();
         let planes = state
             .planes()
@@ -294,6 +306,20 @@ pub fn mesh_quality(quality: Option<MeshQualityView>) -> Result<MeshQuality, Ref
     })
 }
 
+/// Packs one shaded triangle set into the reply, with the supplied positions and normals in World coordinates.
+pub(crate) fn region_mesh(
+    points: &[Vec3],
+    normals: &[Vec3],
+    triangles: &[u32],
+    writer: &mut EnvelopeWriter,
+) -> pm_protocol::interference::RegionMeshView {
+    pm_protocol::interference::RegionMeshView {
+        positions: writer.push_f32(&flat(points, None)),
+        normals: writer.push_f32(&flat(normals, None)),
+        triangles: writer.push_u32(triangles),
+    }
+}
+
 /// The wire form of the mesh of a face of the body `body`, with the names of its face, edges and vertices in `world`,
 /// the world the mesh was made for, and whether the face's surface is a plane.
 ///
@@ -304,48 +330,62 @@ pub fn mesh_quality(quality: Option<MeshQualityView>) -> Result<MeshQuality, Ref
 /// The copy of the mesh into the envelope, one conversion to `f32` per coordinate, one evaluation of the curve of each
 /// edge for its middle.
 fn face_mesh(
-    mesh: &KernelMesh,
+    name: &Name,
+    meshes: &[Arc<KernelMesh>],
     world: &World,
     body: NameId,
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> FaceMesh {
-    let face = world.face(mesh.face);
-    FaceMesh {
-        face: names.id(face.name()),
-        body,
-        feature: face.name().owning_feature().map(|feature| names.id(&feature)),
-        planar: matches!(face.surface(), Surface::Plane(_)),
-        positions: writer.push_f32(&flat(&mesh.points, None)),
-        normals: writer.push_f32(&flat(&mesh.normals, None)),
-        side_normals: writer.push_f32(&flat(&mesh.side_normals, None)),
-        triangles: writer.push_u32(&mesh.triangles),
-        edges: mesh
-            .edges
-            .iter()
-            .map(|e| MeshEdge {
-                edge: names.id(world
-                    .edge(e.edge)
-                    .name()
-                    .expect("the edges of a state after a feature are named")),
-                curve: curve_kind(world.edge(e.edge).curve()),
-                indices: writer.push_u32(&e.indices),
+    let points = |get: fn(&KernelMesh) -> &[Vec3]| {
+        let values = meshes.iter().flat_map(|mesh| get(mesh).iter().copied());
+        crate::sketch::single(&Vec3::flatten(values))
+    };
+    let mut triangles = Vec::new();
+    let mut edges = Vec::new();
+    let mut vertices = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut base = 0;
+    for mesh in meshes {
+        let next = base + u32::try_from(mesh.points.len()).expect("a chart fits the mesh index range");
+        triangles.extend(mesh.triangles.iter().map(|i| base + i));
+        for e in &mesh.edges {
+            let edge = world.edge(e.edge);
+            if edge.is_chart_joint() {
+                continue;
+            }
+            let indices: Vec<_> = e.indices.iter().map(|i| base + i).collect();
+            edges.push(MeshEdge {
+                edge: names.id(edge.name().expect("an Edge in a feature state has a name")),
+                curve: curve_kind(edge.curve()),
+                indices: writer.push_u32(&indices),
                 tangents: writer.push_f32(&flat(&e.tangents, None)),
                 curvatures: writer.push_f32(&flat(&e.curvatures, None)),
-                middle: world.edge(e.edge).middle().into(),
-            })
-            .collect(),
-        vertices: mesh
-            .vertices
-            .iter()
-            .map(|v| MeshVertex {
-                vertex: names.id(world
-                    .vertex(v.vertex)
-                    .name()
-                    .expect("the vertices of a state after a feature are named")),
-                index: v.index,
-            })
-            .collect(),
+                middle: edge.middle().into(),
+            });
+        }
+        for v in &mesh.vertices {
+            let vertex = world.vertex(v.vertex);
+            if seen.insert(v.vertex) && vertex.edges().any(|e| !e.is_chart_joint()) {
+                vertices.push(MeshVertex {
+                    vertex: names.id(vertex.name().expect("a Vertex in a feature state has a name")),
+                    index: base + v.index,
+                });
+            }
+        }
+        base = next;
+    }
+    FaceMesh {
+        face: names.id(name),
+        body,
+        feature: name.owning_feature().map(|feature| names.id(&feature)),
+        planar: matches!(world.face(meshes[0].face).surface(), Surface::Plane(_)),
+        positions: writer.push_f32(&points(|m| &m.points)),
+        normals: writer.push_f32(&points(|m| &m.normals)),
+        side_normals: writer.push_f32(&points(|m| &m.side_normals)),
+        triangles: writer.push_u32(&triangles),
+        edges,
+        vertices,
     }
 }
 
@@ -372,10 +412,7 @@ pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: 
     } else {
         world.faces().iter().map(|(face, _)| face).collect()
     };
-    let mut changed: BTreeSet<_> = faces
-        .into_iter()
-        .map(|face| names.id(world.face(face).name()))
-        .collect();
+    let mut changed: BTreeSet<_> = world.model_faces_of(faces).map(|face| names.id(&face.name())).collect();
     // A feature after a sketch leaves its geometry as it is and changes at most its frame.
     for sketch in current.sketches() {
         let before = previous.sketch(&sketch.name);
@@ -420,9 +457,9 @@ pub(crate) fn reference_view(
         bodies: Vec::new(),
         faces: Vec::new(),
         removed_faces: Vec::new(),
-        sketches: state
-            .sketches()
-            .map(|sketch| sketch_display(sketch, quality, names, writer))
+        sketches: (0..)
+            .zip(state.sketches())
+            .map(|(sketch, _)| sketch_display(state, sketch, quality, names, writer))
             .collect(),
         planes: state.planes().map(|plane| plane_display(plane, names)).collect(),
         points: state.points().map(|point| point_display(point, names)).collect(),
@@ -510,7 +547,7 @@ fn curve_display(
 /// sampled over its range at `quality`, with the middle of its range, by edge and along it.
 ///
 /// # Cost
-/// The pieces of every cut edge and the samples of every piece, one buffer per piece.
+/// The forming of the pieces on first use and the samples of every piece, one buffer per piece.
 pub fn edge_piece_views(
     state: &State,
     quality: MeshQuality,

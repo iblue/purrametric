@@ -1,0 +1,17 @@
+# Checked by hand: the share 0 along the axis is the lower rim, so the cylinder of the volume 1000π stays as it is.
+description = "The mantle of a cylinder cut along the line at the place 0, which is its rim: nothing is split."
+
+[fails]
+feature = "SplitLine 1"
+error = "Parameter.LineCutsNothing"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 3141.5926535897934
+area = 1256.6370614359175
+centroid = [0.0, 0.0, 5.0]

@@ -7,6 +7,7 @@ use super::*;
 mod graph;
 mod loft;
 use crate::blend_build::curvature::CurvatureBounds;
+use crate::blend_build::curvature_fit::StationDemand;
 use pm_geometry::test_support::PolynomialSections;
 
 impl Net {
@@ -85,7 +86,17 @@ fn fit_with_check(
         assert_eq!(support, build.definition.support_at(i).surface());
     }
     let (nets, _) = build
-        .curvature_fit(shape, limits, ends, &Arc::default(), check)
+        .curvature_fit(
+            shape,
+            limits,
+            ends,
+            &Arc::default(),
+            StationDemand::Position,
+            |net, interval| {
+                net.check_contacts(interval)?;
+                check(net, interval)
+            },
+        )
         .unwrap();
     for net in &nets {
         net.verify().expect("both contacts on the final net");
@@ -409,8 +420,8 @@ fn the_last_resolved_grid_supplies_the_spring_failure() {
 }
 
 /// The stations shape the fit and the interval checks decide only a fit they accept: coarsening merges every span
-/// of zero residual without a check, and the checks that reject the merged spans halve them again, at the breaks they
-/// hold, until every span passes.
+/// of zero residual without a check, and the check that rejects the merged span halves it again, at the break it holds,
+/// where both halves pass.
 #[test]
 fn the_checks_decide_only_a_fit_its_stations_accept() {
     use crate::blend_build::longitudinal::{Residual, Stations};
@@ -437,7 +448,7 @@ fn the_checks_decide_only_a_fit_its_stations_accept() {
                 intervals
                     .iter()
                     .map(|&(a, b)| {
-                        if b - a > 0.5 {
+                        if b - a > 1.0 {
                             Err(SectionRejection::Fit {
                                 interval: (a, b),
                                 error: pm_numerics::SolveError::NotConverged,
@@ -451,12 +462,9 @@ fn the_checks_decide_only_a_fit_its_stations_accept() {
             },
         )
         .unwrap();
-    assert_eq!(
-        checked,
-        [vec![-1.0, 1.0], vec![-1.0, 0.0, 1.0], vec![-1.0, -0.5, 0.0, 0.5, 1.0]]
-    );
-    assert_eq!(fit, [-1.0, -0.5, 0.0, 0.5, 1.0]);
-    assert_eq!(checks, [(-1.0, -0.5), (-0.5, 0.0), (0.0, 0.5), (0.5, 1.0)]);
+    assert_eq!(checked, [vec![-1.0, 1.0], vec![-1.0, 0.0, 1.0]]);
+    assert_eq!(fit, [-1.0, 0.0, 1.0]);
+    assert_eq!(checks, [(-1.0, 0.0), (0.0, 1.0)]);
 }
 
 /// Substituting the other spring separates the first Lane image from
@@ -782,11 +790,8 @@ fn the_band_of_a_curvature_fit_uses_the_delivered_surface() {
     }
 }
 
-/// Both ends follow the original radius law and the original chunk
-/// grid, independently of the order in which the cap searches grow.
-#[test]
-fn the_curvature_window_keeps_the_selected_course_and_the_end_jets() {
-    use crate::GeometricAlgorithmsBlended;
+/// A band on the Edge from −1 to 1 whose radius grows from 1 to 2 mm, with its definition.
+fn growing_band() -> (pm_geometry::Blended, BlendDefinition) {
     use pm_geometry::{Blended, Line};
     let radius = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
     let (blend, _, _, _) = graphs(0.0, 0.0, BallSize::Radius(radius));
@@ -804,29 +809,165 @@ fn the_curvature_window_keeps_the_selected_course_and_the_end_jets() {
     let fit = initial.fitted_curvature_strips(0.5, &[]).unwrap().pop().unwrap();
     let reference = fit.reference;
     let core = Blended::with_curvature(definition.clone(), fit.into_data(), reference).unwrap();
+    (core, definition)
+}
+
+/// The strip of a band and the range of its knots along the Edge.
+fn strip_of(band: &pm_geometry::Blended) -> (&CurvatureStrip, Range) {
+    let (_, strip, _) = band.curvature().unwrap();
+    let (lo, hi) = strip.net.u_knots().range();
+    (strip, Range::new(lo, hi))
+}
+
+/// Both ends follow the original radius law and the original chunk
+/// grid, independently of the order in which the cap searches grow
+/// and of what the rows beyond the Edge rest on.
+#[test]
+fn the_curvature_window_keeps_the_selected_course_and_the_end_jets() {
+    use crate::{GeometricAlgorithmsBlended, RowsBeyond};
+    let (core, definition) = growing_band();
     let left = definition.chunk_end(false, 1);
     let right = definition.chunk_end(true, 1);
-    let forward = core.extended(left, right);
-    let backward = core.extended(0.0, right).extended(left, 0.0);
-    for band in [&forward, &backward] {
-        let (_, strip, _) = band.curvature().unwrap();
-        assert_eq!(strip.net.u_knots().range(), (left, right));
-        for u in part_bounds(left, right, INTERVALS) {
-            let (centre, pair) = band.ball_and_contacts(u).unwrap();
-            let radius = 1.0 + (u + 1.0) / 2.0;
-            assert!((centre.dist(pair[0]) - radius).abs() <= LINEAR_RESOLUTION);
-            assert!(centre.dist(forward.centre_at(u)) <= LINEAR_RESOLUTION);
-            assert!((band.ball_through(centre, 0.0).unwrap() - u).abs() <= LINEAR_RESOLUTION);
-            for v in [-1.0, 0.0, 1.0] {
-                let p = band.surface.eval(u, v);
-                assert!(p.dist(forward.surface.eval(u, v)) <= LINEAR_RESOLUTION);
-                assert!((band.section_through(p, 0.0).unwrap() - u).abs() <= LINEAR_RESOLUTION);
+    let forward = core.extended(left, right, RowsBeyond::Proven);
+    let bands = [RowsBeyond::Proven, RowsBeyond::Owed].map(|rows| {
+        let backward = core.extended(0.0, right, rows).extended(left, 0.0, rows);
+        (rows, [core.extended(left, right, rows), backward])
+    });
+    for (rows, bands) in &bands {
+        for band in bands {
+            let (strip, whole) = strip_of(band);
+            assert_eq!(whole, Range::new(left, right));
+            let proven = strip.proven.unwrap();
+            match rows {
+                RowsBeyond::Proven => assert_eq!(proven.rows, whole),
+                RowsBeyond::Owed => assert_eq!(proven.rows.ends(), (definition.t0(), definition.t1())),
             }
+            assert!(proven.motion.position.value() <= FIT_ACCURACY);
+            for u in part_bounds(left, right, INTERVALS) {
+                let (centre, pair) = band.ball_and_contacts(u).unwrap();
+                let radius = 1.0 + (u + 1.0) / 2.0;
+                assert!((centre.dist(pair[0]) - radius).abs() <= LINEAR_RESOLUTION);
+                assert!(centre.dist(forward.centre_at(u)) <= LINEAR_RESOLUTION);
+                assert!((band.ball_through(centre, 0.0).unwrap() - u).abs() <= LINEAR_RESOLUTION);
+                for v in [-1.0, 0.0, 1.0] {
+                    let p = band.surface.eval(u, v);
+                    assert!(p.dist(forward.surface.eval(u, v)) <= LINEAR_RESOLUTION);
+                    assert!((band.section_through(p, 0.0).unwrap() - u).abs() <= LINEAR_RESOLUTION);
+                }
+            }
+            let same = band.extended(left, right, *rows);
+            assert!(Arc::ptr_eq(&strip.net, &same.curvature().unwrap().1.net));
         }
-        let same = band.extended(left, right);
-        assert!(Arc::ptr_eq(&strip.net, &same.curvature().unwrap().1.net));
     }
-    assert_eq!(core.curvature().unwrap().1.net.u_knots().range(), blend.range());
+    assert_eq!(strip_of(&core).1.ends(), (definition.t0(), definition.t1()));
+}
+
+/// What a Face keeps of a strip whose rows beyond the Edge owe their proof: the rows under it and those of its room,
+/// each proven, on the polynomials as they were fitted. The Surface ends there.
+#[test]
+fn a_face_keeps_the_rows_of_a_strip_that_are_proven() {
+    use crate::{GeometricAlgorithmsBlended, RowsBeyond};
+    use pm_geometry::{DomainLimit, SurfaceSide};
+    use pm_numerics::Box2;
+    let (core, definition) = growing_band();
+    let edge = Range::new(definition.t0(), definition.t1());
+    let band = core.extended(-3.0, 3.0, RowsBeyond::Owed);
+    let (strip, whole) = strip_of(&band);
+    let knots: Vec<f64> = [whole.lo()]
+        .into_iter()
+        .chain(strip.net.u_knots().intervals().map(|(_, _, b)| b))
+        .collect();
+    let past = knots.iter().position(|&u| u > edge.hi()).unwrap();
+    assert!(
+        past + 2 < knots.len() && knots[1] < edge.lo(),
+        "rows beyond both ends: {knots:?}"
+    );
+    let into = |i: usize| Range::new(knots[i], knots[i + 1]).middle();
+    // The Face and its room, and the rows that stay: whole rows, on the Edge at least the fit itself.
+    let cases = [
+        (edge, edge, edge),
+        (
+            Range::new(0.0, into(past)),
+            edge,
+            Range::new(edge.lo(), knots[past + 1]),
+        ),
+        (
+            edge,
+            Range::new(0.0, into(past)),
+            Range::new(edge.lo(), knots[past + 1]),
+        ),
+        (
+            Range::new(into(0), 0.0),
+            Range::new(-10.0, 0.0),
+            Range::new(knots[0], edge.hi()),
+        ),
+        (edge, whole, whole),
+    ];
+    for (needed, room, kept) in cases {
+        let face = band.proven_over(needed, room).unwrap();
+        let (own, _) = strip_of(&face);
+        let proven = own.proven.unwrap();
+        assert_eq!(proven.rows, kept, "a Face over {needed:?} with the room {room:?}");
+        assert!(proven.motion.position.value() <= FIT_ACCURACY);
+        let domain = face.surface.domain(Box2::unbounded());
+        assert_eq!((domain.range.min.x, domain.range.max.x), kept.ends());
+        let ends = [SurfaceSide::UMin, SurfaceSide::UMax].map(|side| domain.limit(side));
+        assert_eq!(ends, [Some(DomainLimit::EndOfData); 2]);
+        assert_eq!(own.net.points(), strip.net.points());
+        assert_eq!(face.contact_ref, band.contact_ref);
+        // Nothing is left to prove for a Face that shrinks.
+        let again = face.proven_over(edge, edge).unwrap();
+        assert_eq!(strip_of(&again).0.proven, own.proven);
+    }
+    // A band that owes nothing stays as it is.
+    let proven = core.extended(-3.0, 3.0, RowsBeyond::Proven);
+    let same = proven.proven_over(edge, edge).unwrap();
+    assert!(Arc::ptr_eq(&strip_of(&same).0.net, &strip_of(&proven).0.net));
+}
+
+/// A row beyond the Edge that lies off the prescribed section ends the room of a Face before it, and leaves a Face on
+/// it without its band.
+#[test]
+fn a_face_on_a_row_without_a_proof_is_refused() {
+    use crate::{GeometricAlgorithmsBlended, RowsBeyond};
+    use pm_geometry::{Blended, SectionStop};
+    use pm_numerics::Box2;
+    let (core, definition) = growing_band();
+    let edge = Range::new(definition.t0(), definition.t1());
+    let band = core.extended(-1.0, 3.0, RowsBeyond::Owed);
+    let arc = *band.curvature().unwrap().2;
+    let (strip, whole) = strip_of(&band);
+    // The outermost rows of controls move: only the last row of the strip reads them.
+    let columns = strip.net.v_knots().count();
+    let mut points = strip.net.points().to_vec();
+    let last = points.len() - columns;
+    for p in &mut points[last..] {
+        *p = *p + Vec3::Z * LINEAR_RESOLUTION;
+    }
+    let (u, v) = (strip.net.u_knots().clone(), strip.net.v_knots().clone());
+    let domain = strip.net.domain(Box2::unbounded()).range;
+    let net = NurbsSurface::new(u, v, points, Vec::new())
+        .unwrap()
+        .limited_to_data(domain);
+    let moved = CurvatureStrip {
+        net: Arc::new(net),
+        ..strip.clone()
+    };
+    let (_, before, _) = strip.net.u_knots().intervals().last().unwrap();
+    let band = Blended::with_curvature(definition, moved, arc).unwrap();
+    let kept = band.proven_over(edge, whole).unwrap();
+    assert_eq!(strip_of(&kept).0.proven.unwrap().rows, Range::new(edge.lo(), before));
+    let refused = band.proven_over(whole, whole);
+    assert!(
+        matches!(
+            refused,
+            Err(BlendSurfaceError::NoSection(SectionStop {
+                rejection: Some(SectionRejection::Fit { interval, .. }),
+                ..
+            })) if interval.0 >= before
+        ),
+        "{refused:?}"
+    );
 }
 
 /// Without symmetry the selected profile reaches the same verified
@@ -1175,7 +1316,7 @@ fn check_extension(old: &Net, new: &Net, u: f64) {
             let at = |b: &Boundary, i| Segment::extracted(&b.basis, i, |j| b.rows[k][j as usize], |_| 1.0, false);
             let left = at(&previous, original);
             let right = at(&next, span);
-            let gaps = left.compare_polynomial_controls_over::<JET>(&right, (l, h), |_, _, _| {});
+            let gaps = left.compare_polynomial_controls_over::<JET>(&right, (l, h), |_, _| {});
             for (bound, gap) in largest[k..].iter_mut().zip(gaps) {
                 *bound = bound.max(gap.value());
             }
@@ -1215,7 +1356,7 @@ fn extend(
         .pop()
         .unwrap();
         let mut row = Vec::new();
-        net.strip.motion = net
+        let motion = net
             .stations
             .windows(2)
             .map(|pair| {
@@ -1223,6 +1364,10 @@ fn extend(
                     .unwrap()
             })
             .reduce(CurvatureBounds::combined);
+        net.strip.proven = motion.map(|motion| ProvenRows {
+            rows: Range::new(span[0], span[1]),
+            motion,
+        });
         net
     };
     let (a, b) = blend.range();
@@ -1235,8 +1380,12 @@ fn extend(
     check_extension(&core, &right, h);
     for (end, extension) in [&left, &right].into_iter().enumerate() {
         let combined = core.strip.continued_by(&extension.strip, end).unwrap();
-        let motion = combined.motion.expect("a common refinement preserves forward motion");
-        let before = core.strip.motion.unwrap().combined(extension.strip.motion.unwrap());
+        let proven = combined.proven.expect("a common refinement preserves forward motion");
+        let (lo, hi) = combined.net.u_knots().range();
+        assert_eq!(proven.rows, Range::new(lo, hi));
+        let motion = proven.motion;
+        let before = [&core.strip, &extension.strip].map(|strip| strip.proven.unwrap().motion);
+        let before = before[0].combined(before[1]);
         assert_eq!(motion.intervals, before.intervals);
         assert!(motion.position.value() >= before.position.value());
         assert!(motion.position.value() <= FIT_ACCURACY);

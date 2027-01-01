@@ -216,17 +216,6 @@ fn fit_points_within_the_linear_resolution_give_no_curve() {
     assert_eq!(s.entity_curve(id), Err(SketchError::Degenerate(c[3][0].clone())));
 }
 
-#[test]
-fn a_spline_takes_no_point_on_it() {
-    let (s, c) = build(&spline_edits(0, &[(0.0, 0.0), (5.0, 3.0), (10.0, 0.0)], NATURAL));
-    let spline = c[3][0].clone();
-    let on = s.edit(&[condition(GeometricConstraint::PointOnCurve {
-        point: named(&c[0][0]),
-        curve: named(&spline),
-    })]);
-    assert_eq!(on.err(), Some(SketchError::WrongEntityKind(spline)));
-}
-
 /// The spline the tests of pieces cut: open, with a handle at its start that gives the derivative (3, 20) there. Its
 /// fit points are the edits 0 to 3, the handle 4, the spline 5.
 fn bent() -> (Sketch, Vec<Vec<Name>>) {
@@ -525,7 +514,7 @@ fn a_point_of_a_spline_and_a_line_takes_the_line_and_not_the_spline() {
 }
 
 #[test]
-fn a_line_is_extended_to_a_spline_and_its_end_is_free_there() {
+fn a_line_is_extended_to_a_spline_and_its_end_is_held_there() {
     let mut edits = spline_edits(0, &[(5.0, -3.0), (6.0, 0.0), (5.0, 3.0)], NATURAL);
     edits.extend(line_edits(4, 0.0, 0.0, 2.0, 0.0));
     let (s, c) = build(&edits);
@@ -537,9 +526,8 @@ fn a_line_is_extended_to_a_spline_and_its_end_is_free_there() {
         }])
         .expect("extends");
     assert!(position(&extended, &c[5][0]).dist(Vec3::new(6.0, 0.0, 0.0)) < SOLVED);
-    // No constraint holds a point on a spline, so none is created.
-    assert!(created[0].is_empty());
-    assert_eq!(extended.constraints().count(), s.constraints().count());
+    assert_eq!(created[0].len(), 1, "what holds the end on the spline");
+    assert_eq!(extended.constraints().count(), s.constraints().count() + 1);
 }
 
 #[test]

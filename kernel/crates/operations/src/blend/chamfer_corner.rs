@@ -25,6 +25,7 @@ use pm_geometry::{Curve, CurveEval, Frame, Line, PCurve, PCurveEval, Plane, Surf
 use pm_naming::Name;
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, floored_tolerance, larger_tolerance,
+    largest_exact,
 };
 use pm_topology::{
     BlendKind, BlendSide, BodyId, Direction, EdgeId, FaceId, Facing, LaneId, LaneRef, LaneSpec, LoopReroute, LoopSpec,
@@ -83,8 +84,13 @@ pub(super) fn chamfer_corners(world: &World, rounds: &[Round]) -> Result<Vec<Cha
             }
         }
         let blended: Vec<EdgeId> = chords().flat_map(|c| c.edges.iter().copied()).collect();
+        let size = largest_exact(
+            chords().map(|chain| chain.radius),
+            0.0,
+            "the levers of the chamfers of one call, the largest of which counts",
+        );
         for (v, count) in ends {
-            if count < CORNER_CHAINS || !all_sharp_blended(world, v, &blended) {
+            if count < CORNER_CHAINS || !all_sharp_blended(world, v, &blended, size) {
                 continue;
             }
             let refused = BlendError::Unsupported(BlendUnsupported::Vertex(v));

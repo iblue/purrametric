@@ -7,6 +7,7 @@ import {
   FINE_PIXELS,
   FINEST_CHORD,
   fineQuality,
+  JUDGED_REFINEMENT,
   LADDER_FACTOR,
   ladderChord,
   MESH_ANGLE,
@@ -57,5 +58,12 @@ describe('fineQuality and dragQuality', () => {
     expect(fineQuality(pixel)).toEqual({ chord: ladderChord(pixel * FINE_PIXELS), angle: MESH_ANGLE });
     expect(dragQuality(pixel)).toEqual({ chord: ladderChord(pixel * DRAG_PIXELS), angle: DRAG_MESH_ANGLE });
     expect(dragQuality(pixel).chord).toBeGreaterThan(fineQuality(pixel).chord);
+  });
+
+  it('are finer by the refinement while the surfaces are judged, at the same angles', () => {
+    for (const quality of [fineQuality, dragQuality]) {
+      expect(quality(0.3, true).chord).toBe(quality(0.3).chord / JUDGED_REFINEMENT);
+      expect(quality(0.3, true).angle).toBe(quality(0.3).angle);
+    }
   });
 });

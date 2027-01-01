@@ -27,8 +27,9 @@
 //! The refinement is generic over the point type, so that one code computes positions, and stencils that say which
 //! vertices of the cage a refined point is a weighted sum of.
 
+use crate::builder::CageBuilder;
 use crate::cage::Cage;
-use crate::ids::{CageVertexId, EdgeIndex, FaceIndex, VertexIndex};
+use crate::ids::{CageFaceId, CageVertexId, EdgeIndex, FaceIndex, VertexIndex};
 use crate::sharpness::{EdgePointRule, Sharpness};
 use crate::stencil::RefinePoint;
 
@@ -93,6 +94,64 @@ pub struct FaceParent {
     pub face: usize,
     /// The corner of that face the refined quad is the quarter at.
     pub corner: usize,
+}
+
+impl Cage {
+    /// The cage after one Catmull-Clark step. Its limit surface is the one of this cage.
+    /// Every face becomes one quad per corner, all added interior vertices are regular
+    /// except the centres of faces with other than four corners. Creases stay creases,
+    /// and corners stay corners. Vertices keep neither names nor the frozen tag.
+    ///
+    /// Returns the cage and for each of its faces, in the order of its topology, the face
+    /// of this cage it lies in.
+    ///
+    /// # Preconditions
+    /// The cage is valid ([`Cage::check`]).
+    ///
+    /// # Cost
+    /// O(elements · valence). The result has as many faces as this cage has face corners.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let v = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// let face = builder.add_face(&v);
+    /// let (fine, parents) = builder.finish().cage.subdivided();
+    /// assert_eq!((fine.vertex_count(), fine.face_count()), (7, 3));
+    /// assert_eq!(parents, [face; 3]);
+    /// ```
+    pub fn subdivided(&self) -> (Cage, Vec<CageFaceId>) {
+        let refined = Mesh::from_tagged_cage(self, |id, _| self.vertex(id).position()).refine();
+        let mesh = &refined.mesh;
+        let mut builder = CageBuilder::new(&Cage::new());
+        let ids: Vec<_> = mesh.points().iter().map(|&p| builder.add_vertex(p)).collect();
+        for face in 0..mesh.face_count() {
+            let corners: Vec<_> = mesh.face_vertices(face).iter().map(|&v| ids[v as usize]).collect();
+            builder.add_face(&corners);
+        }
+        for (v, &id) in ids.iter().enumerate() {
+            if mesh.is_corner(v) {
+                builder.set_corner(id, true);
+            }
+        }
+        for edge in 0..mesh.edge_count() {
+            if let (_, Some(_)) = mesh.edge_faces(edge)
+                && mesh.edge_sharpness(edge).is_sharp()
+            {
+                let [a, b] = mesh.edge_ends(edge).map(|v| ids[v]);
+                let id = builder
+                    .edge_between(a, b)
+                    .expect("the faces of the mesh created every edge");
+                builder.set_sharpness(id, mesh.edge_sharpness(edge));
+            }
+        }
+        let faces = self.topology().face_ids();
+        let parents = refined.parents.iter().map(|parent| faces[parent.face]).collect();
+        (builder.finish().cage, parents)
+    }
 }
 
 /// One level of refinement: points, faces, edges with their sharpness and the vertices that are corners.
@@ -170,7 +229,47 @@ impl<P> Mesh<P> {
     /// // A single quad is a sheet whose four corners are automatic corners.
     /// assert!((0..4).all(|v| mesh.is_corner(v)));
     /// ```
-    pub fn from_cage(cage: &Cage, mut position: impl FnMut(CageVertexId, usize) -> P) -> Mesh<P> {
+    pub fn from_cage(cage: &Cage, position: impl FnMut(CageVertexId, usize) -> P) -> Mesh<P> {
+        Self::from_cage_with(cage, position, crate::VertexKind::is_corner)
+    }
+
+    /// Level zero with continuous creases through untagged turns. A crease
+    /// that borders a single face at a vertex uses the cubic crease rule there.
+    /// Tagged corners and intersections of at least three hard creases stay fixed.
+    ///
+    /// # Parameters
+    /// - `cage` supplies the topology and tags.
+    /// - `position` supplies each position or stencil by id and dense index.
+    ///
+    /// # Preconditions
+    /// The cage is valid ([`Cage::check`]).
+    ///
+    /// # Cost
+    /// Linear in the size of the cage plus one call to `position` per vertex.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, Mesh};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let v = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&v);
+    /// builder.set_corner(v[1], true);
+    /// let cage = builder.finish().cage;
+    /// let mesh = Mesh::from_tagged_cage(&cage, |id, _| cage.vertex(id).position());
+    /// assert!(!mesh.is_corner(0));
+    /// assert!(mesh.is_corner(1));
+    /// ```
+    pub fn from_tagged_cage(cage: &Cage, position: impl FnMut(CageVertexId, usize) -> P) -> Mesh<P> {
+        Self::from_cage_with(cage, position, |kind| kind == crate::VertexKind::Corner)
+    }
+
+    fn from_cage_with(
+        cage: &Cage,
+        mut position: impl FnMut(CageVertexId, usize) -> P,
+        corner_at: impl Fn(crate::VertexKind) -> bool,
+    ) -> Mesh<P> {
         let topology = cage.topology();
         let points: Vec<P> = topology
             .vertex_ids()
@@ -179,7 +278,7 @@ impl<P> Mesh<P> {
             .map(|(rank, &id)| position(id, rank))
             .collect();
         let corner: Vec<bool> = (0..topology.vertex_count())
-            .map(|v| cage.vertex_kind(VertexIndex::from_at(v)).is_corner())
+            .map(|v| corner_at(cage.vertex_kind(VertexIndex::from_at(v))))
             .collect();
         let mut edge_ends = Vec::with_capacity(topology.edge_count());
         let mut sharpness = Vec::with_capacity(topology.edge_count());
@@ -262,7 +361,8 @@ impl<P> Mesh<P> {
         &self.points
     }
 
-    /// True if the vertex is a corner: tagged, a crease turning around one face, or three sharp edges meeting.
+    /// True if refinement keeps this vertex fixed as a corner. An untagged
+    /// crease turning around one face is a corner only with [`Self::from_cage`].
     ///
     /// # Preconditions
     /// `vertex` < [`Mesh::point_count`].

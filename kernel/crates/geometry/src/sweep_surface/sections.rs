@@ -128,7 +128,8 @@ impl CarriedProfile {
     /// - `forward`: 1 where the run goes along the parameter of the spine, −1 against it.
     ///
     /// # Preconditions
-    /// At least one curve; the invariant of the type.
+    /// At least one curve; the invariant of the type; the frame of the motion follows the spine
+    /// ([`SweepMotion::follows`]).
     ///
     /// # Cost
     /// The image of every curve and its box.
@@ -137,6 +138,10 @@ impl CarriedProfile {
     /// See [`CarriedProfile::follows`].
     pub fn new(motion: SweepMotion, curves: &[(Curve, f64, f64)], normal: Vec3, forward: f64) -> CarriedProfile {
         assert!(!curves.is_empty(), "a profile has a curve");
+        assert!(
+            motion.follows(),
+            "sections are told apart by a frame that follows the spine"
+        );
         let local = motion.start().to_world().inverse();
         let placed: Vec<(Curve, f64, f64)> = curves
             .iter()
@@ -211,7 +216,7 @@ impl CarriedProfile {
             range,
             reach,
             turning,
-            frame: [at.c1, at.c2, at.tangent],
+            frame: [at.c1, at.c2, at.c3],
             angle: smaller_exact(
                 angle,
                 PI,
@@ -327,7 +332,7 @@ impl CarriedProfile {
     /// See [`CarriedProfile::lies_off`].
     pub fn plane_at(&self, v: f64) -> SectionPlane {
         let at = self.motion.moving(v, 0);
-        let turned = |p: Vec3| at.c1 * p.x + at.c2 * p.y + at.tangent * p.z;
+        let turned = |p: Vec3| at.c1 * p.x + at.c2 * p.y + at.c3 * p.z;
         let (curve, t0, _) = &self.curves[0];
         SectionPlane {
             point: at.point[0] + turned(curve.eval(*t0)),
@@ -399,7 +404,7 @@ impl CarriedProfile {
             PlaneSide::Ahead => (plane.normal, if forward { first } else { last }),
         };
         let at = self.motion.moving(nearest, 0);
-        let local = Vec3::new(away.dot(at.c1), away.dot(at.c2), away.dot(at.tangent));
+        let local = Vec3::new(away.dot(at.c1), away.dot(at.c2), away.dot(at.c3));
         let from = (at.point[0] - plane.point).dot(away);
         let off = UpperBound::length(Vec3::new(x - ratio * n.x, y - ratio * n.y, 0.0))
             + UpperBound::new(sections.angle) * (UpperBound::new(1.0) + slope);

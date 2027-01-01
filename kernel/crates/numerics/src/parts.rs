@@ -42,6 +42,26 @@ pub fn part_bounds(a: f64, b: f64, parts: usize) -> impl DoubleEndedIterator<Ite
     (0..parts + 1).map(move |k| part_bound(a, b, parts, k))
 }
 
+/// The middles of the `parts` equal parts of [a, b], in order: stations of a sampling that takes neither end, where a
+/// value at the end itself says nothing about the range.
+///
+/// # Preconditions
+/// `parts` ≥ 1.
+///
+/// # Cost
+/// O(1) per station; no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::part_middles;
+///
+/// assert!(part_middles(1.0, 5.0, 4).eq([1.5, 2.5, 3.5, 4.5]));
+/// ```
+pub fn part_middles(a: f64, b: f64, parts: usize) -> impl DoubleEndedIterator<Item = f64> + ExactSizeIterator {
+    assert!(parts >= 1, "a division into {parts} parts");
+    (0..parts).map(move |k| a + (b - a) * (k as f64 + 0.5) / parts as f64)
+}
+
 /// The part of the division of [a, b] into `parts` equal parts that holds t, as its bounds ([`part_bound`]); on the
 /// boundary of two the one that begins there, the first before a and the last from b on.
 ///
@@ -106,6 +126,18 @@ mod tests {
         let (a, b) = (0.1, 0.7);
         assert_eq!(part_bound(a, b, 7, 7), b);
         assert_eq!(part_bound(a, b, 1, 1), b);
+    }
+
+    #[test]
+    fn the_middles_lie_halfway_between_the_boundaries_of_the_parts() {
+        assert_eq!(part_middles(1.0, 4.0, 1).collect::<Vec<_>>(), [2.5]);
+        assert_eq!(part_middles(1.0, 5.0, 4).collect::<Vec<_>>(), [1.5, 2.5, 3.5, 4.5]);
+        assert_eq!(part_middles(5.0, 1.0, 2).collect::<Vec<_>>(), [4.0, 2.0]);
+        assert_eq!(part_middles(-1.0, 1.0, 2).rev().collect::<Vec<_>>(), [0.5, -0.5]);
+        for (middle, k) in part_middles(0.1, 0.7, 7).zip(0..) {
+            let half = (part_bound(0.1, 0.7, 7, k) + part_bound(0.1, 0.7, 7, k + 1)) / 2.0;
+            assert!((middle - half).abs() < 1e-15);
+        }
     }
 
     #[test]

@@ -360,7 +360,13 @@ const RELATIONS: &[Relation] = &[
     }),
     relation!("a line perpendicular to a held one", true, true, |c| {
         let (line_a, line_b) = (c.line(false), c.line(true));
-        geometric(c, G::Perpendicular { line_a, line_b });
+        geometric(
+            c,
+            G::Perpendicular {
+                curve_a: line_a,
+                curve_b: line_b,
+            },
+        );
         Box::new(move |m| zero("the cosine", m.along(line_a)?.dot(m.along(line_b)?)))
     }),
     relation!("a line collinear with a held one", true, true, |c| {
@@ -397,6 +403,19 @@ const RELATIONS: &[Relation] = &[
             let (center, radius, _) = m.round(curve_b)?;
             zero("the distance", m.off(center, curve_a)? - radius)
         })
+    }),
+    relation!("a line perpendicular to a held circle", true, false, |c| {
+        let (curve_a, curve_b) = (c.line(false), c.circle(true));
+        geometric(c, G::Perpendicular { curve_a, curve_b });
+        Box::new(move |m| {
+            m.along(curve_a)?;
+            zero("the centre", m.off(m.round(curve_b)?.0, curve_a)?)
+        })
+    }),
+    relation!("an arc perpendicular to a held line", true, false, |c| {
+        let (curve_a, curve_b) = (c.arc(false), c.line(true));
+        geometric(c, G::Perpendicular { curve_a, curve_b });
+        Box::new(move |m| zero("the centre", m.off(m.round(curve_a)?.0, curve_b)?))
     }),
     relation!("a circle touching a held line", true, false, |c| {
         let (curve_a, curve_b) = (c.circle(false), c.line(true));
@@ -675,7 +694,10 @@ impl RightAngle {
         }
         let relation = match self.parallel {
             true => G::Parallel { line_a, line_b },
-            false => G::Perpendicular { line_a, line_b },
+            false => G::Perpendicular {
+                curve_a: line_a,
+                curve_b: line_b,
+            },
         };
         constrain(&mut s, Constraint::Geometric(relation));
         let (solved, _) = s.edit(&[]).map_err(|e| format!("{e:?}"))?;

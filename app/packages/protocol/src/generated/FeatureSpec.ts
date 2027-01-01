@@ -21,7 +21,9 @@ import type { FilletSizeKind } from "./FilletSizeKind";
 import type { FilletTransition } from "./FilletTransition";
 import type { FreeformEdgeSpec } from "./FreeformEdgeSpec";
 import type { FreeformEntrySpec } from "./FreeformEntrySpec";
+import type { FreeformLayerSpec } from "./FreeformLayerSpec";
 import type { FreeformSpans } from "./FreeformSpans";
+import type { FreeformStrokeSpec } from "./FreeformStrokeSpec";
 import type { GuideInfluence } from "./GuideInfluence";
 import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
@@ -37,7 +39,10 @@ import type { MeowPieceSpec } from "./MeowPieceSpec";
 import type { Motion } from "./Motion";
 import type { MotionAxes } from "./MotionAxes";
 import type { NameId } from "./NameId";
+import type { NetSpace } from "./NetSpace";
+import type { OptimizationSpec } from "./OptimizationSpec";
 import type { Overflow } from "./Overflow";
+import type { PiecePick } from "./PiecePick";
 import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
 import type { PointChoice } from "./PointChoice";
@@ -51,7 +56,9 @@ import type { Seed } from "./Seed";
 import type { SketchMotion } from "./SketchMotion";
 import type { SketchResult } from "./SketchResult";
 import type { SubdFaces } from "./SubdFaces";
+import type { SurfaceLine } from "./SurfaceLine";
 import type { SurfaceOrigin } from "./SurfaceOrigin";
+import type { SweepOrientation } from "./SweepOrientation";
 import type { ThickenSide } from "./ThickenSide";
 import type { ThinWallSpec } from "./ThinWallSpec";
 import type { Thread } from "./Thread";
@@ -184,7 +191,12 @@ result: ProfileResult,
  * direction of their own (no plane, no helix): the binormal of their frame is that direction made
  * perpendicular to the tangent. None for the frame that does not turn about the path there.
  */
-direction: AxisChoice | null, } | { "type": "loft", 
+direction: AxisChoice | null, 
+/**
+ * Whether the profile turns with the path. One that keeps its direction takes no twist and no direction: both
+ * are dropped. A file without it holds a profile that turns with the path.
+ */
+orientation: SweepOrientation, } | { "type": "loft", 
 /**
  * The profile, grouped into sections: per planar face one, per sketch its regions, which form one profile, and
  * for a surface a section per chain the chosen curves of a sketch form at the points they share and per chain
@@ -558,9 +570,14 @@ strength: number,
 /**
  * What the fill is faired by.
  */
-fairing: Fairing, } | { "type": "freeform", 
+fairing: Fairing, 
 /**
- * The faces, each rebuilt on its own; at least one, exactly one with entries. Empty while a draft awaits them.
+ * The net the fill lies on, U along the first piece, for a boundary of four sides: what it misses of a
+ * continuity is a warning. Left out for the net the fill is solved on, which meets every continuity.
+ */
+net?: NetSpace, } | { "type": "freeform", 
+/**
+ * The faces, each rebuilt on its own; at least one. Empty while a draft awaits them.
  */
 faces: Array<NameId>, 
 /**
@@ -577,14 +594,40 @@ spans: FreeformSpans,
  */
 direction: NameId | null, 
 /**
+ * The four vertices between the sides of the net, in any order, for a face with more or fewer corners; empty
+ * for the corners the face has.
+ */
+corners?: Array<NameId>, 
+/**
+ * How far the nets may leave the faces to run more evenly, in millimetres; 0 for the nearest nets.
+ */
+softness?: number, 
+/**
  * The conditions asked per edge; the edges not named keep their defaults (free where open, G1 where smooth,
  * G0 otherwise).
  */
 edges: Array<FreeformEdgeSpec>, 
 /**
- * The entries, in the order they apply.
+ * The entries, in the order they apply: moves with numbers of their own.
  */
-edits: Array<FreeformEntrySpec>, } | { "type": "knit", 
+edits: Array<FreeformEntrySpec>, 
+/**
+ * The layers, at most one per face: everything shaped by hand.
+ */
+layers?: Array<FreeformLayerSpec>, 
+/**
+ * The plane the moves among the strokes are mirrored about where they name none; none for no mirror.
+ */
+symmetric?: PlaneChoice, 
+/**
+ * The strokes not yet summed into the layers, in the order they apply.
+ */
+strokes?: Array<FreeformStrokeSpec>, 
+/**
+ * Whether a face is cut into pieces with a net each where the curvature of its sides jumps so far that no net
+ * follows them. False where it is missing, and left out of a file where it is false.
+ */
+split?: boolean, } | { "type": "knit", 
 /**
  * The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
  */
@@ -709,7 +752,47 @@ faces: Array<NameId>,
 /**
  * The radius of the zone, in mm; above 0.
  */
-radius: number, } | { "type": "draft", 
+radius: number, } | { "type": "optimizeTopology", 
+/**
+ * Complete study definition, including the displayed units.
+ */
+study: OptimizationSpec, } | { "type": "mutualTrim", 
+/**
+ * The sheets; at least one, and two or more without a solid.
+ */
+sheets: Array<NameId>, 
+/**
+ * The solid that cuts the sheets.
+ */
+solid: NameId | null, 
+/**
+ * The picked pieces, by the names the preview gives them ([`TrimPieceView`]).
+ */
+picks: Array<NameId>, 
+/**
+ * What picking a piece means.
+ */
+meaning: PiecePick, 
+/**
+ * Whether the pieces that stay are joined where they meet; else every sheet stays one of its own.
+ */
+join: boolean, } | { "type": "enclose", 
+/**
+ * The sheets; at least one.
+ */
+sheets: Array<NameId>, 
+/**
+ * The solids whose faces take part.
+ */
+solids: Array<NameId>, 
+/**
+ * The picked regions, by the names the preview gives them ([`TrimPieceView`]).
+ */
+picks: Array<NameId>, 
+/**
+ * What picking a region means.
+ */
+meaning: PiecePick, } | { "type": "draft", 
 /**
  * The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
  * for a face (away from the material of the face).
@@ -732,9 +815,14 @@ flip: boolean,
  */
 propagate: boolean, } | { "type": "splitLine", 
 /**
- * The sketch, on Faces or in a plane. None while a draft awaits it.
+ * The sketch, on Faces or in a plane. None while a draft awaits it, and where the feature splits along `line`.
  */
-sketch: NameId | null, } | { "type": "subd", 
+sketch: NameId | null, 
+/**
+ * The line of the Surface of a Face to split along, instead of a sketch. Left out without one, as in files
+ * written before a Split Line could take one, so that a kernel that knows no such line reads the feature.
+ */
+line?: SurfaceLine, } | { "type": "subd", 
 /**
  * Whether a face of the result may reach across the edges of the cage.
  */

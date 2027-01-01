@@ -1,0 +1,27 @@
+description = "Bug report 2026-12-26-202502: Fillet 3, r = 5, curvature continuous with the shape 0.5, around the rectangular top rim of a loft whose foot is the outline of two overlapping circles. The round was right but took 43 s: its bands were fitted and proven several times over, far beyond the rows its faces lie on."
+
+# Checked by hand: 8 faces, 18 edges and 12 vertices before. Each of the 6 edges of the rim gives way to a face with a
+# contact on the top and one on its wall. At each of the 6 vertices of the rim two of these faces meet in an edge, and
+# their contacts on the walls reach the edge between the walls at two heights: 3 vertices and 2 edges there. With the
+# 6 vertices and edges of the foot and the 6 edges between the walls that makes 14 faces, 36 edges and 24 vertices.
+# The volume before is 676224.043115. A calculation of its own from the walls alone (the ball of 5 / 0.7061 between the
+# top and each wall, the lengths and the middle curvature of its section by Newton, the area between the walls and the
+# sections at each height, cut where the sections of two walls cross, integrated over the height) takes off
+# 6060.369692 and leaves 670163.673423. The kernel leaves 670163.673311.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 0
+volume = 670163.673310535
+area = 48079.43164463111
+centroid = [-1.3866695249433671, -0.002717360915049686, 29.66383018372895]
+
+# The sections solved, a fifth above what the six bands take when each is fitted once, and no second run of the round
+# with every row proven.
+[budget]
+blend_sections = 2200
+blend_proof_reruns = 0

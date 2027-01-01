@@ -16,8 +16,8 @@ use std::sync::Arc;
 use pm_numerics::{Transform, compare_exact};
 
 use super::{
-    BlendData, BlendDefinition, BlendFits, BlendStart, BlendSurface, BlendSurfaceError, ChunkEnds, PlacedValues,
-    RunOutSection, SectionFit, SectionPoint,
+    BlendData, BlendDefinition, BlendFits, BlendStart, BlendSurface, BlendSurfaceError, ChunkEnds, ContactError,
+    PlacedValues, RunOutSection, SectionFit, SectionPoint,
 };
 use crate::continued::ContinuedPieces;
 use crate::curve::Continuation;
@@ -110,7 +110,7 @@ impl BlendBuild {
     /// from these data (the build guarantees it).
     ///
     /// # Cost
-    /// A copy of 608 bytes.
+    /// A copy of 616 bytes.
     pub fn set_run_out(&mut self, k: usize, limit: RunOutSection) {
         let end = if k == 0 { self.definition.t0 } else { self.definition.t1 };
         assert!(
@@ -285,12 +285,13 @@ impl SectionFit {
         self.error
     }
 
-    /// Per side (left, right) the largest distance of the contact point the fit carries from the exact one, at the
-    /// places of all exact cross sections of the fit.
+    /// Per side (left, right) the errors of the contact points the fit carries: from the exact ones at the places of
+    /// all exact cross sections of the fit, and of their images from each other there and between the knots of the
+    /// supports.
     ///
     /// # Cost
     /// O(1).
-    pub fn contact_error(&self) -> [f64; 2] {
+    pub fn contact_error(&self) -> [ContactError; 2] {
         self.contact_error
     }
 }
@@ -421,7 +422,7 @@ mod tests {
 
     use super::*;
     use crate::blend::{BallCurve, BallSize, BlendSection, BlendSupport, Law, NormalSide, Sample};
-    use crate::blend_surface::{BlendRunOuts, RunOutEnd, RunOutStart, SectionSolution};
+    use crate::blend_surface::{BesideRunOut, BlendRunOuts, ModelledBall, RunOutEnd, RunOutStart, SectionSolution};
     use crate::eval::SurfaceEval;
     use crate::pieces::PIECE_POINTS;
     use crate::test_support::blend_fixtures::box_parts;
@@ -451,7 +452,15 @@ mod tests {
     /// do not read.
     fn zero_chunk(lo: f64, hi: f64) -> SectionFit {
         let spline = Pieces::from_bezier(vec![lo, hi], &[[SectionPoint::ZERO; PIECE_POINTS]]);
-        SectionFit::new(lo, hi, spline, SectionPoint::ZERO, 0.0, [0.0; 2], None)
+        SectionFit::new(
+            lo,
+            hi,
+            spline,
+            SectionPoint::ZERO,
+            0.0,
+            [ContactError::on_support(0.0); 2],
+            None,
+        )
     }
 
     /// A limit at u with nothing else in it.
@@ -470,8 +479,30 @@ mod tests {
         };
         RunOutSection {
             solution,
-            rate: SectionPoint::ZERO,
-            anchor: (solution, Vec3::ZERO),
+            beside: BesideRunOut::Solved {
+                rate: SectionPoint::ZERO,
+                anchor: (solution, Vec3::ZERO),
+            },
+        }
+    }
+
+    #[test]
+    fn the_part_of_the_way_to_a_run_out_runs_from_its_anchor_in_either_direction() {
+        for (anchor, end) in [(2.0, 4.0), (4.0, 2.0)] {
+            let ball = ModelledBall {
+                way: [anchor, end],
+                centre: [Vec3::ZERO; 4],
+                normals: [Vec3::Z; 2],
+                slip: [Vec3::ZERO; 2],
+            };
+            for (u, part) in [(anchor, 0.0), (3.0, 0.5), (end, 1.0), (2.0 * anchor - end, -1.0)] {
+                let expected = [part, 1.0 / (end - anchor), 0.0];
+                assert_eq!(
+                    ball.part(u).derivatives(),
+                    expected,
+                    "at {u} between {anchor} and {end}"
+                );
+            }
         }
     }
 
@@ -505,7 +536,7 @@ mod tests {
         assert_eq!((core.lo(), core.hi(), core.limit()), (0.0, 10.0, None));
         assert_eq!(
             (core.winding(), core.error(), core.contact_error()),
-            (SectionPoint::ZERO, 0.0, [0.0; 2])
+            (SectionPoint::ZERO, 0.0, [ContactError::on_support(0.0); 2])
         );
         assert_eq!(core.spline().range(), (0.0, 10.0));
         assert_eq!(surface.fitted_point(5.0), SectionPoint::ZERO);
@@ -544,7 +575,15 @@ mod tests {
     #[should_panic(expected = "a chunk holds a fit within the accuracy")]
     fn a_chunk_beyond_the_accuracy_is_a_violated_precondition() {
         let spline = Pieces::from_bezier(vec![0.0, 10.0], &[[SectionPoint::ZERO; PIECE_POINTS]]);
-        let _ = SectionFit::new(0.0, 10.0, spline, SectionPoint::ZERO, 1.0, [0.0; 2], None);
+        let _ = SectionFit::new(
+            0.0,
+            10.0,
+            spline,
+            SectionPoint::ZERO,
+            1.0,
+            [ContactError::on_support(0.0); 2],
+            None,
+        );
     }
 
     #[test]
@@ -565,7 +604,15 @@ mod tests {
     #[should_panic(expected = "a chunk over [0, 5] holds a fit over that range")]
     fn a_chunk_whose_fit_lies_elsewhere_is_a_violated_precondition() {
         let spline = Pieces::from_bezier(vec![0.0, 10.0], &[[SectionPoint::ZERO; PIECE_POINTS]]);
-        let _ = SectionFit::new(0.0, 5.0, spline, SectionPoint::ZERO, 0.0, [0.0; 2], None);
+        let _ = SectionFit::new(
+            0.0,
+            5.0,
+            spline,
+            SectionPoint::ZERO,
+            0.0,
+            [ContactError::on_support(0.0); 2],
+            None,
+        );
     }
 
     #[test]
@@ -584,7 +631,15 @@ mod tests {
     /// A chunk over [lo, hi] like [`zero_chunk`], ended with `limit`.
     fn limited_chunk(lo: f64, hi: f64, limit: DomainLimit) -> SectionFit {
         let spline = Pieces::from_bezier(vec![lo, hi], &[[SectionPoint::ZERO; PIECE_POINTS]]);
-        SectionFit::new(lo, hi, spline, SectionPoint::ZERO, 0.0, [0.0; 2], Some(limit))
+        SectionFit::new(
+            lo,
+            hi,
+            spline,
+            SectionPoint::ZERO,
+            0.0,
+            [ContactError::on_support(0.0); 2],
+            Some(limit),
+        )
     }
 
     #[test]
@@ -685,6 +740,14 @@ mod tests {
     #[should_panic(expected = "a chunk over [5, 5] holds a fit over that range")]
     fn a_chunk_over_an_empty_range_is_a_violated_precondition() {
         let spline = Pieces::from_bezier(vec![5.0, 10.0], &[[SectionPoint::ZERO; PIECE_POINTS]]);
-        let _ = SectionFit::new(5.0, 5.0, spline, SectionPoint::ZERO, 0.0, [0.0; 2], None);
+        let _ = SectionFit::new(
+            5.0,
+            5.0,
+            spline,
+            SectionPoint::ZERO,
+            0.0,
+            [ContactError::on_support(0.0); 2],
+            None,
+        );
     }
 }

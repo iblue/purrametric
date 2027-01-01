@@ -33,7 +33,7 @@ impl Interrupted {
     /// # Cost
     /// Linear in the number of Faces at the ends of the first Edge.
     pub(super) fn find(input: &World, rims: &Rims) -> Option<Self> {
-        let Rims { edges, section } = rims;
+        let Rims { edges, section, .. } = rims;
         let edges = *edges;
         let [first, second] = edges.map(|id| input.edge(id));
         let supports = support_pair(first)?;

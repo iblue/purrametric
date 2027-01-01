@@ -214,7 +214,7 @@ fn fixture_of(surface: &BlendSurface, name: &str) -> String {
         limit_field(ends[1])
     );
     for chunk in data.chunks() {
-        let [left, right] = chunk.contact_error();
+        let [left, right] = chunk.contact_error().map(|error| error.off);
         let _ = writeln!(
             out,
             "chunk {} {} {} {} {} {}",
@@ -251,7 +251,7 @@ fn same_data(a: &BlendSurface, b: &BlendSurface) -> bool {
                 && x.contact_error()
                     .iter()
                     .zip(y.contact_error())
-                    .all(|(p, q)| same_value(*p, q))
+                    .all(|(p, q)| same_value(p.off, q.off))
                 && same_point(&x.winding(), &y.winding())
                 && same_spline(x.spline(), y.spline())
         })
@@ -332,11 +332,11 @@ fn the_fixtures_are_valid_surfaces_of_their_definitions() {
                         0.0,
                         "distances, the largest of which bounds both; a tie changes nothing",
                     );
-                    match compare_with_tolerance(off, chunk.contact_error()[side], CORRECTOR_TARGET) {
+                    match compare_with_tolerance(off, chunk.contact_error()[side].off, CORRECTOR_TARGET) {
                         Comparison::Less | Comparison::Within => {}
                         Comparison::Greater => panic!(
                             "{name} at {u}: the contact point {side} lies {off} off, beyond the error of its chunk {}",
-                            chunk.contact_error()[side]
+                            chunk.contact_error()[side].off
                         ),
                     }
                 }

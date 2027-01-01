@@ -334,10 +334,7 @@ pub(crate) fn solved_entry(
         .with_derived_after(stored, &derived, ctx.input())
         .map_err(FeatureError::Sketch)?;
     Ok(match faces {
-        None => {
-            let regions = solved.regions().map_err(FeatureError::Sketch)?;
-            SketchEntry::new(name.clone(), solved, regions)
-        }
+        None => SketchEntry::with_its_regions(name.clone(), solved).map_err(FeatureError::Sketch)?,
         Some(faces) => {
             let regions = SurfaceRegions::new(ctx.input(), &faces, &solved)?;
             SketchEntry::new(name.clone(), solved, Vec::new()).on_faces(faces, regions)

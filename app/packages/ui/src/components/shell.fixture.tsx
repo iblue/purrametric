@@ -29,6 +29,14 @@ import {
   type SketchView,
   type TurnView,
   type U32Buffer,
+  type U8Buffer,
+  type ControlPointsView,
+  type DebugShape,
+  type F64Buffer,
+  type SplineDirection,
+  type XrayDetail,
+  type XrayMeshSize,
+  type XraySurface,
 } from '@purrametric/protocol';
 import {
   type App,
@@ -503,6 +511,8 @@ export function answer(request: Request): ScriptedAnswer {
     case 'endSubdPreview':
     case 'selectSubd':
     case 'subdFrame':
+    case 'subdInfluence':
+    case 'replaceSubdEdit':
     case 'removeSubdMatch':
     case 'undoSubd':
     case 'redoSubd':
@@ -565,6 +575,7 @@ export function answer(request: Request): ScriptedAnswer {
           parameters: [...PREVIEWED_PARAMETERS],
           connectors: spec?.type === 'loft' ? PREVIEWED_CONNECTORS : null,
           instances: spec?.type === 'linearPattern' || spec?.type === 'circularPattern' ? [...PREVIEWED_INSTANCES] : [],
+          pieces: [],
           seedParameters:
             (spec?.type === 'linearPattern' || spec?.type === 'circularPattern') && spec.seed.type === 'features'
               ? [...PREVIEWED_SEED_NUMBERS]
@@ -572,6 +583,7 @@ export function answer(request: Request): ScriptedAnswer {
           fillet: null,
           curve: null,
           freeform: null,
+          freeformEdges: [],
           manipulator: null,
         },
       };
@@ -594,7 +606,7 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'tangentChain', objects } };
     }
     case 'snapPoints':
-      return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
+      return { kind: 'ok', body: { type: 'snapPoints', points: [], images: [] } };
     case 'sketchSurroundings':
       return { kind: 'ok', body: { type: 'sketchSurroundings', objects: [] } };
     case 'planeWays': {
@@ -633,8 +645,16 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'continuity', continuity: { edges: [...CONTINUITY_EDGES] } } };
     case 'comb':
       return combAnswer(body.objects);
+    case 'optimizationMap':
+    case 'optimizationGuides':
+    case 'advanceOptimization':
+      return { kind: 'failed', error: { type: 'unsupported', code: 'Optimization' } };
     case 'curvatureMap':
       return curvatureMapAnswer();
+    case 'lightestFreeform':
+      return { kind: 'ok', body: { type: 'lightestFreeform', net: null } };
+    case 'normalMap':
+      return normalMapAnswer();
     case 'interference':
       return { kind: 'ok', body: { type: 'interference', interference: interferenceOf(body.contacts) } };
     case 'interferenceRegion':
@@ -647,6 +667,8 @@ export function answer(request: Request): ScriptedAnswer {
           curvature: { point: body.point, k1: 0.1, k2: 0, d1: [1, 0, 0], d2: [0, 1, 0], gaussian: 0, mean: 0.05 },
         },
       };
+    case 'xray':
+      return xrayAnswer(body.object, body.mesh);
     case 'inspect':
       return {
         kind: 'ok',
@@ -722,6 +744,7 @@ export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
   {
     edge: 16,
     faces: [13, 15],
+    beside: null,
     kind: 'judged',
     status: 'warn',
     length: 10,
@@ -744,6 +767,7 @@ export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
   {
     edge: 18,
     faces: [13, 15],
+    beside: 19,
     kind: 'corner',
     status: null,
     length: 5,
@@ -754,50 +778,53 @@ export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
 ];
 
 /**
- * The buffers of a scripted reply: arrays of floats and of indices packed one after the other at the alignment of an
+ * The buffers of a scripted reply: arrays of floats, of indices and of bytes packed one after the other at the alignment of an
  * envelope, each referred to by its place.
  */
 class BufferPack {
-  /** The values in words of four bytes, each with how it is stored. */
-  readonly #words: { readonly value: number; readonly index: boolean }[] = [];
+  readonly #arrays: {
+    readonly array: Float32Array | Float64Array | Uint32Array | Uint8Array;
+    readonly offset: number;
+  }[] = [];
+  #length = 0;
 
   /** Adds an array of floats and returns the reference to it. */
   f32(values: readonly number[]): F32Buffer {
-    return { $buffer: 'f32', offset: this.#add(values, false), len: values.length };
+    return { $buffer: 'f32', offset: this.#add(Float32Array.from(values)), len: values.length };
+  }
+
+  /** Adds an array of doubles and returns the reference to it. */
+  f64(values: readonly number[]): F64Buffer {
+    return { $buffer: 'f64', offset: this.#add(Float64Array.from(values)), len: values.length };
   }
 
   /** Adds an array of indices and returns the reference to it. */
   u32(values: readonly number[]): U32Buffer {
-    return { $buffer: 'u32', offset: this.#add(values, true), len: values.length };
+    return { $buffer: 'u32', offset: this.#add(Uint32Array.from(values)), len: values.length };
+  }
+
+  /** Adds an array of bytes and returns the reference to it. */
+  u8(values: readonly number[]): U8Buffer {
+    return { $buffer: 'u8', offset: this.#add(Uint8Array.from(values)), len: values.length };
   }
 
   /** The bytes of all arrays added, in the order of the machine. */
   bytes(): Uint8Array {
-    const floats = new Float32Array(this.#words.length);
-    const indices = new Uint32Array(floats.buffer);
-    this.#words.forEach(({ value, index }, i) => {
-      if (index) {
-        indices[i] = value;
-      } else {
-        floats[i] = value;
-      }
-    });
-    return new Uint8Array(floats.buffer);
+    const bytes = new Uint8Array(this.#length);
+    for (const { array, offset } of this.#arrays) {
+      bytes.set(new Uint8Array(array.buffer), offset);
+    }
+    return bytes;
   }
 
-  /** Adds the values and pads to the alignment, so that the next array starts on it; returns where they start. */
-  #add(values: readonly number[], index: boolean): number {
-    const offset = this.#words.length * WORD_BYTES;
-    this.#words.push(...values.map((value) => ({ value, index })));
-    while ((this.#words.length * WORD_BYTES) % BUFFER_ALIGNMENT !== 0) {
-      this.#words.push({ value: 0, index });
-    }
+  /** Adds an array and pads to the alignment, so that the next one starts on it; returns where it starts. */
+  #add(array: Float32Array | Float64Array | Uint32Array | Uint8Array): number {
+    const offset = this.#length;
+    this.#arrays.push({ array, offset });
+    this.#length = Math.ceil((offset + array.byteLength) / BUFFER_ALIGNMENT) * BUFFER_ALIGNMENT;
     return offset;
   }
 }
-
-/** The bytes of a float or an index in a buffer. */
-const WORD_BYTES = Float32Array.BYTES_PER_ELEMENT;
 
 /** The combs of objects: each one run of three teeth on a circle of radius 10 about the z axis, its peak in the middle. */
 function combAnswer(objects: readonly number[]): ScriptedAnswer {
@@ -812,7 +839,30 @@ function combAnswer(objects: readonly number[]): ScriptedAnswer {
   return { kind: 'ok', body: { type: 'comb', combs }, buffers: pack.bytes() };
 }
 
-/** The curvature map of the curved face 15: k1 = 0.1, k2 = 0 at its three points, and the automatic ranges. */
+/** The answer to a refresh in which the curved face 15 comes in a finer mesh, of one triangle. */
+export function finerFaceAnswer(): ScriptedAnswer {
+  const pack = new BufferPack();
+  const points = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+  const normals = [0, 0, 1, 0, 0, 1, 0, 0, 1];
+  const mesh: FaceMesh = {
+    ...face(15, false),
+    positions: pack.f32(points),
+    normals: pack.f32(normals),
+    sideNormals: pack.f32(normals),
+    triangles: pack.u32([0, 1, 2]),
+  };
+  const view: ModelView = { ...MAIN_VIEW, reset: false, faces: [mesh] };
+  return { kind: 'ok', body: { type: 'views', views: [view] }, buffers: pack.bytes() };
+}
+
+/** The normal map of the curved face 15: one normal all over its one triangle. */
+function normalMapAnswer(): ScriptedAnswer {
+  const pack = new BufferPack();
+  const map = { faces: [{ face: 15, levels: pack.u8([0]), values: pack.f32([1, 0, 0]) }] };
+  return { kind: 'ok', body: { type: 'normalMap', map }, buffers: pack.bytes() };
+}
+
+/** The curvature map of the curved face 15: k1 = 0.1, k2 = 0 all over its one triangle, and the automatic ranges. */
 function curvatureMapAnswer(): ScriptedAnswer {
   const pack = new BufferPack();
   return {
@@ -820,10 +870,91 @@ function curvatureMapAnswer(): ScriptedAnswer {
     body: {
       type: 'curvatureMap',
       map: {
-        faces: [{ face: 15, curvatures: pack.f32([0.1, 0, 0.1, 0, 0.1, 0]) }],
+        faces: [{ face: 15, levels: pack.u8([0]), values: pack.f32([0.1, 0]) }],
         ranges: { gaussian: [-0.01, 0.01], mean: [-0.05, 0.05], max: [-0.1, 0.1], min: [-0.1, 0.1], radius: [5, 20] },
         flat: 1e-6,
       },
+    },
+    buffers: pack.bytes(),
+  };
+}
+
+/** The control points of the curved face 15 of the test part: 3 along U by 2 along V, 10 mm apart in the plane z = 1. */
+export const XRAY_POINTS: readonly (readonly [number, number, number])[] = [
+  [0, 0, 1],
+  [0, 10.123456789, 1],
+  [10, 0, 1],
+  [10, 10, 1],
+  [20, 0, 1],
+  [20, 10, 1],
+];
+
+/** One direction of the patch of the face 15: a Bézier curve of `degree`. */
+function bezier(degree: number): SplineDirection {
+  const end = { multiplicity: degree + 1, continuity: null };
+  return {
+    degree,
+    spans: 1,
+    count: degree + 1,
+    closure: 'open',
+    range: [0, 1],
+    knots: [
+      { value: 0, ...end },
+      { value: 1, ...end },
+    ],
+  };
+}
+
+/**
+ * The X-Ray of the test part: the face 15 is a rational NURBS patch of degree 2 × 1 with its net, the edge 16 a straight
+ * line, a vertex a point, every other object a planar face; its mesh is drawn only when asked for.
+ */
+function xrayAnswer(object: NameId, mesh: boolean): ScriptedAnswer {
+  const pack = new BufferPack();
+  const patch = object === 15;
+  const plane: XraySurface = { type: 'plane', origin: [1, 2, 3], normal: [0, 0, 1] };
+  const detail: XrayDetail =
+    object === 16
+      ? {
+          type: 'edge',
+          curve: { type: 'line', origin: [0, 0, 0], direction: [1, 0, 0] },
+          range: [0, 10],
+          length: 10,
+          tolerance: { value: 1e-6, own: false },
+          joint: 'smooth',
+          faces: [13, 15],
+          vertices: [],
+        }
+      : {
+          type: 'face',
+          surface: patch ? { type: 'nurbs', u: bezier(2), v: bezier(1), rational: true } : plane,
+          cover: patch ? 'whole' : null,
+          alongNormal: true,
+          body: 14,
+          solid: true,
+          loops: [{ edges: [{ edge: 16, neighbour: patch ? 13 : 15, joint: 'smooth' }] }],
+          tolerance: 1e-6,
+        };
+  const net: ControlPointsView | null = patch
+    ? {
+        counts: [3, 2],
+        periodic: [false, false],
+        points: pack.f64(XRAY_POINTS.flat()),
+        weights: pack.f64([1, 1, 0.5, 0.5, 1, 1]),
+      }
+    : null;
+  const shapes: DebugShape[] = mesh
+    ? [{ object: null, geometry: { type: 'points', positions: pack.f32([0, 0, 0]) } }]
+    : [];
+  const size: XrayMeshSize =
+    detail.type === 'edge'
+      ? { type: 'edge', samples: 2 }
+      : { type: 'face', points: 4, boundary: 4, triangles: 2, complete: true };
+  return {
+    kind: 'ok',
+    body: {
+      type: 'xray',
+      xray: { object, detail, net, mesh: { chord: 0.01, angle: 0.2, held: true, size }, shapes },
     },
     buffers: pack.bytes(),
   };
@@ -860,7 +991,8 @@ export class ViewerDouble implements Viewer {
   #overlay(): OverlayContext {
     return {
       context: this.#context,
-      project: (point) => ({ x: point[0], y: -point[1] }),
+      // A point above where the rays start lies behind the camera.
+      project: (point) => (point[2] > RAY_HEIGHT ? null : { x: point[0], y: -point[1] }),
       pixel: 1,
       occluded: () => this.occluded(),
       theme: this.theme,

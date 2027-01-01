@@ -1,0 +1,20 @@
+description = "A block of 69 × 59.5 × 40 with a pocket of 10 × 16 in its top, 7 deep and open at its bottom, with a wall of 7.1. The skin loses the bottom of the pocket and with it the opening. The Hollow is refused, since a wall is left where the pocket is open."
+
+# Checked by hand: the image of the top lies at z = 32.9, 0.1 below the bottom of the pocket at z = 33, and the skin
+# ends the cavity there all over: 163,100 − 54.8 · 45.3 · 25.8 = 99,053.048, with a skin of 0.1 over the opening. Open,
+# the part has 10 · 16 · 0.1 = 16 less, 99,037.048, and one shell instead of two.
+
+[fails]
+feature = "Hollow 1"
+error = "Operation.Offset.UnevenWall"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 163100.00000000006
+area = 18855.00000000001
+centroid = [-0.12017167381974249, 0.08240343347639485, 19.886695278969956]

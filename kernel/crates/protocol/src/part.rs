@@ -14,26 +14,29 @@ use crate::assembly::{
 };
 use crate::bytes::Bytes;
 use crate::debug::{DebugField, DebugInspection};
-use crate::envelope::U8Buffer;
+use crate::envelope::{F32Buffer, U8Buffer, U32Buffer};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
-    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformView, InstanceMarkerView, LoftConnectorsView,
-    ParameterView, PlaneDefinition, PlanePick, SeedParameterView,
+    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformEdgeChoiceView, FreeformView,
+    InstanceMarkerView, LightestNetView, LoftConnectorsView, ParameterView, PlaneDefinition, PlanePick,
+    SeedParameterView, TrimPieceView,
 };
 use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
-    CurvatureMapView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView, MeasureView,
+    CurvatureMapView, CurvatureScaleView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView,
+    MeasureView, NormalMapView,
 };
 use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{
-    CopyLossView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView,
+    CopyLossView, CurveImageView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView,
     SurroundingObjectView, UnwrapStageView,
 };
-use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
+use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdSoftSelection, SubdView};
 use crate::translation::TranslationView;
 use crate::variables::{DriverView, EvaluationView, NumberKindView, VariableValueView, VariableView};
+use crate::xray::XrayView;
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -112,6 +115,28 @@ pub enum RequestBody {
         edit: FeatureEdit,
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
+    },
+    /// Draw the conditions of a study before running it.
+    OptimizationGuides {
+        /// An insertion or replacement, possibly still without loads and fixtures.
+        edit: FeatureEdit,
+    },
+    /// Compute one equilibrium of an optimization preview. Repeating the same edit advances
+    /// the solve. The final reply is [`ReplyBody::Previewed`] and can be committed as an edit.
+    AdvanceOptimization {
+        /// An insertion or replacement of an optimization.
+        edit: FeatureEdit,
+        /// Mesh quality of the completed preview.
+        quality: Option<MeshQualityView>,
+        /// Plane through the elements to show with the reply; none for their number alone.
+        section: Option<crate::optimization::ElementSection>,
+    },
+    /// Sample the displayed optimization Body on its current triangles.
+    OptimizationMap {
+        /// Main or preview.
+        view: ViewKind,
+        /// The optimization feature.
+        feature: NameId,
     },
     /// Read the visible input of an existing feature, without applying or previewing an edit. The reply carries the
     /// Base view, which shows the construction features the feature consumes also where they are hidden, and
@@ -212,11 +237,15 @@ pub enum RequestBody {
     },
     /// Close the open sketch and drop its changes.
     CancelSketch,
-    /// Open the cage of a `Subd` feature for editing, in the mode of the cage. The reply is [`ReplyBody::Subd`] with the
+    /// Open a SubD cage for editing. The reply is [`ReplyBody::Subd`] with the
     /// whole cage and its surface. Refused while a sketch or another cage is open.
     OpenSubd {
-        /// The `Subd` feature.
+        /// The SubD feature or the optimization owning the result.
         feature: NameId,
+        /// True to open the thickness cage of an optimization. Otherwise open the main cage.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        thickness: Option<bool>,
         /// The quality the surface is meshed at (the chord decides the density, see
         /// [`crate::subd::SubdView::density`]); none for the kernel's default.
         quality: Option<MeshQualityView>,
@@ -225,6 +254,17 @@ pub enum RequestBody {
     /// [`ReplyBody::Subd`] with what changed, the elements the batch created and those it leaves selected.
     EditSubd {
         /// The operations, in order.
+        ops: Vec<SubdOp>,
+        /// The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+        /// that gave one.
+        quality: Option<MeshQualityView>,
+    },
+    /// Apply a batch of operations to the open cage as it was before the current step of its history and put the result in
+    /// the place of that step, e.g. the last drag with the length typed instead. An undo then goes back to before the
+    /// step replaced. An empty batch only takes the step back. If one operation fails, nothing changes. Refused as in the
+    /// wrong state (`SubdCanUndo`) where the history has no step. The reply is that of [`RequestBody::EditSubd`].
+    ReplaceSubdEdit {
+        /// The operations, in order, on the elements as they were before the step.
         ops: Vec<SubdOp>,
         /// The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
         /// that gave one.
@@ -251,6 +291,15 @@ pub enum RequestBody {
     SubdFrame {
         /// The selection; its vertices are the vertices of its elements. The first edge of the list gives the x axis.
         elements: Vec<SubdElement>,
+    },
+    /// The share of its motion each vertex takes in a Transform of a selection with a soft selection, on the cage as shown
+    /// (the preview if there is one), e.g. to show it before the drag. Changes nothing. The reply is
+    /// [`ReplyBody::SubdInfluence`].
+    SubdInfluence {
+        /// The selection.
+        elements: Vec<SubdElement>,
+        /// The soft selection.
+        soft: SubdSoftSelection,
     },
     /// Remove an associative match of the open cage, as one step of its history. The reply is [`ReplyBody::Subd`].
     RemoveSubdMatch {
@@ -306,7 +355,8 @@ pub enum RequestBody {
     },
     /// The points of the open sketch's curves and of the edges of the model before it that the pointer snaps to, as
     /// the current state of the sketch's history has them: not a preview or a drag, whose own objects are no targets.
-    /// In a 3D sketch only the middles and the centres of the curves outside it.
+    /// In a 3D sketch only the middles and the centres of the curves outside it. The reply is [`ReplyBody::SnapPoints`],
+    /// which also says what those curves become in the sketch.
     SnapPoints {
         /// Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
         /// feet from there. Without effect in a 3D sketch.
@@ -323,7 +373,7 @@ pub enum RequestBody {
         path: Vec<NameId>,
     },
     /// Tell what the kernel knows about an object of the model in the state the main view shows (a face, an edge or
-    /// a vertex), for the inspectors of the UI (X-Ray, the debug tools).
+    /// a vertex), for the inspector of the debug tools.
     Inspect {
         /// The object.
         object: NameId,
@@ -337,6 +387,18 @@ pub enum RequestBody {
         /// The density of every solid: a mass per mm³, above 0, in a unit of mass of the UI's choice, in which the
         /// masses and the moments of inertia of the reply come (e.g. 0.001 g/mm³ for water, and grams back).
         density: f64,
+    },
+    /// The net with the fewest control points that stays within a tolerance of a face of a Freeform, with the
+    /// directions, corners and conditions of the Freeform; its softness and its edits do not count. Changes nothing.
+    /// The reply is [`ReplyBody::LightestFreeform`]. A Freeform whose references do not resolve or whose face has no
+    /// net is refused with the code of that failure.
+    LightestFreeform {
+        /// The edit that inserts or replaces the Freeform.
+        edit: FeatureEdit,
+        /// The index of the face in its faces.
+        face: u32,
+        /// The tolerance, above 0, in millimetres.
+        tolerance: f64,
     },
     /// Which solids of the part in the state the main view shows share volume, by how much and where, and with
     /// `contacts` which touch: every pair of them, decided by the boolean's classification of the pair. Changes
@@ -450,9 +512,21 @@ pub enum RequestBody {
         /// Which parameter lines of a face.
         directions: IsolineDirections,
     },
-    /// The principal curvatures at every point of the meshes the UI holds of the view `view`, with automatic ranges
-    /// of the quantities a map colours by. Changes nothing. The reply is [`ReplyBody::CurvatureMap`].
+    /// The principal curvatures over the meshes the UI holds of the view `view`, dense enough for a map of colours of
+    /// every quantity over its automatic range, with these ranges. Changes nothing. The reply is
+    /// [`ReplyBody::CurvatureMap`].
     CurvatureMap {
+        /// The view whose meshes are mapped: `main` or `preview`.
+        view: ViewKind,
+        /// The faces; empty for every face of the view.
+        faces: Vec<NameId>,
+        /// The colours shown where they are not those over an automatic range: the values are dense enough for them as
+        /// well.
+        scale: Option<CurvatureScaleView>,
+    },
+    /// The unit normals over the meshes the UI holds of the view `view`, dense enough for stripes, isophotes and the
+    /// draft against a direction. Changes nothing. The reply is [`ReplyBody::NormalMap`].
+    NormalMap {
         /// The view whose meshes are mapped: `main` or `preview`.
         view: ViewKind,
         /// The faces; empty for every face of the view.
@@ -467,6 +541,16 @@ pub enum RequestBody {
         face: NameId,
         /// A point on or near the face.
         point: [f64; 3],
+    },
+    /// What the kernel holds about a face, an edge or a vertex, as data: its geometry in the form the kernel holds it,
+    /// its control points, its neighbours, tolerances and mesh. Changes nothing. The reply is [`ReplyBody::Xray`].
+    Xray {
+        /// The view whose state the object is taken from: `main` or `preview`.
+        view: ViewKind,
+        /// The face, edge or vertex.
+        object: NameId,
+        /// Whether the mesh comes along drawn ([`XrayView::shapes`]).
+        mesh: bool,
     },
     /// The numbers in this session of names the UI held in a session that ended (after a reload of the page or a
     /// restart of the kernel), given in their wire form: the numbers of a session mean nothing in another one, the
@@ -781,6 +865,32 @@ pub enum ReplyBody {
         /// other reply. Boxed, because almost no reply has it.
         translated: Option<Box<TranslationView>>,
     },
+    /// Fitted grid and study marks. An invalid definition reports its error before solving.
+    OptimizationGuides {
+        /// Geometry of the study, if valid.
+        guides: Option<crate::optimization::OptimizationGuidesView>,
+        /// The unresolved reference or incompatible study choices, if any.
+        error: Option<ErrorView>,
+    },
+    /// The latest step of an optimization. Request the next one to continue.
+    OptimizationProgress {
+        /// Current equilibrium and remaining work.
+        progress: crate::optimization::OptimizationProgress,
+        /// Operation in flight after this preview.
+        stage: crate::optimization::OptimizationStage,
+        /// Control net being fitted, reduced or checked.
+        net: Option<crate::optimization::OptimizationNet>,
+        /// The elements of the next equilibrium from the largest size to the smallest, none while no density is
+        /// being optimized.
+        elements: Option<Vec<crate::optimization::ElementSizeView>>,
+        /// One subdivision of the last solved design, absent if its cage could not be displayed.
+        mesh: Option<crate::interference::RegionMeshView>,
+    },
+    /// Samples on the shown meshes, with stress in MPa followed by displacement in mm at each node.
+    OptimizationMap {
+        /// A lattice on every Face of the result Body.
+        faces: Vec<crate::measure::FaceValuesView>,
+    },
     /// The answer to [`RequestBody::Preview`]: the part with the change, and where the lengths and angles of the
     /// changed or inserted feature lie.
     Previewed {
@@ -806,13 +916,18 @@ pub enum ReplyBody {
         manipulator: Option<Box<FrameView>>,
         /// The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
         /// matching; none for other changes and other features, and where the state before the loft is not computed or
-        /// its sections cannot be matched.
-        connectors: Option<LoftConnectorsView>,
+        /// its sections cannot be matched. Boxed, because almost no reply has them.
+        connectors: Option<Box<LoftConnectorsView>>,
         /// The markers of the instances of a changed or inserted pattern in the state before it, in the order of their
         /// indices, also if the pattern fails after placing them (e.g. for coinciding instances); empty for other
         /// changes and other features, and where the state before the pattern is not computed or its instances cannot
         /// be placed.
         instances: Vec<InstanceMarkerView>,
+        /// The pieces the sheets of a changed or inserted mutual trim cut each other into, those of a sheet one after
+        /// the other, or the regions the sheets of a changed or inserted enclose enclose, also if the feature fails
+        /// because of what is picked; empty for other changes and other features, and where the state before the
+        /// feature is not computed or its sheets cannot be cut.
+        pieces: Vec<TrimPieceView>,
         /// The numbers of the seed features of a changed or inserted pattern of features, in the order of the part and
         /// of their numbers, for the user to pick those to vary; empty for other changes, other features and other
         /// seeds.
@@ -829,6 +944,10 @@ pub enum ReplyBody {
         /// features, and where the state before it is not computed or it fails. Boxed, because it is larger than the
         /// rest of a reply needs to be for the many replies without it.
         freeform: Option<Box<FreeformView>>,
+        /// The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where
+        /// it fails, so that the user can change what it asks for; empty for other changes and other features, and
+        /// where the state before it is not computed.
+        freeform_edges: Vec<FreeformEdgeChoiceView>,
     },
     /// The open sketch changed.
     Sketch {
@@ -864,6 +983,14 @@ pub enum ReplyBody {
         /// of the surface there (the z axis of the world where they cancel), its x axis along the first selected edge
         /// projected into the normal plane (the x axis of the world where there is none), y right-handed.
         frame: FrameView,
+    },
+    /// The answer to [`RequestBody::SubdInfluence`].
+    SubdInfluence {
+        /// The numbers of the vertices that move, in ascending order: the selected ones and those that follow. Every image
+        /// of a vertex moves with it. Frozen vertices stay and are not listed.
+        numbers: U32Buffer,
+        /// The share of each, above 0 and at most 1; 1 for the selected ones.
+        weights: F32Buffer,
     },
     /// The answer to [`RequestBody::CheckSubd`].
     SubdFindings {
@@ -904,6 +1031,10 @@ pub enum ReplyBody {
     SnapPoints {
         /// The points, in the order the kernel offers them.
         points: Vec<SnapPointView>,
+        /// What the curves outside the sketch that were asked about become in it, first those of the model before it,
+        /// then those around it; without a curve the sketch takes none of or sees as a point. None for a Surface
+        /// Sketch, which has what it takes of the model as its boundary.
+        images: Vec<CurveImageView>,
     },
     /// The answer to [`RequestBody::SketchSurroundings`].
     SketchSurroundings {
@@ -929,6 +1060,11 @@ pub enum ReplyBody {
     AssemblyInterference {
         /// The solids checked and the pairs found.
         interference: AssemblyInterferenceView,
+    },
+    /// The answer to [`RequestBody::LightestFreeform`].
+    LightestFreeform {
+        /// The net; none where the finest one the search takes does not stay within the tolerance.
+        net: Option<LightestNetView>,
     },
     /// The answer to [`RequestBody::InterferenceRegion`] and to
     /// [`crate::assembly::AssemblyRequest::InterferenceRegion`].
@@ -986,10 +1122,20 @@ pub enum ReplyBody {
         /// The curvatures and their ranges.
         map: CurvatureMapView,
     },
+    /// The answer to [`RequestBody::NormalMap`].
+    NormalMap {
+        /// The normals.
+        map: NormalMapView,
+    },
     /// The answer to [`RequestBody::CurvatureAt`].
     CurvatureAt {
         /// The curvature at the point.
         curvature: CurvatureAtView,
+    },
+    /// The answer to [`RequestBody::Xray`].
+    Xray {
+        /// What the kernel holds about the object.
+        xray: XrayView,
     },
     /// The answer to [`RequestBody::Evaluate`].
     Evaluated {
@@ -1089,6 +1235,14 @@ pub struct FeatureView {
     pub name: NameId,
     /// Its parameters.
     pub spec: FeatureSpec,
+    /// Current measurements and iteration history, only for a successfully regenerated optimization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub optimization: Option<Box<crate::optimization::OptimizationReportView>>,
+    /// Editable SubD geometry, including a failed edit that can be corrected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub optimization_cages: Option<crate::optimization::OptimizationCagesView>,
     /// The expressions its numbers follow, sorted by the number; the values in `spec` are theirs.
     pub drivers: Vec<DriverView>,
     /// Whether it is suppressed.

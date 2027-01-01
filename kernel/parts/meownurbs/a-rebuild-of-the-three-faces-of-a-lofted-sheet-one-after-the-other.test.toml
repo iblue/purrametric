@@ -1,0 +1,23 @@
+description = "The three Faces of a lofted sheet along two rails that are edges of rounds are rebuilt in three steps, each with the degree 5 in both directions and the tolerance 0.01."
+
+# Checked by hand: a Face whose points move by at most t along the normal changes its area by at most 2 t times the sum
+# of its mean curvature. Over the sheet that sum is 46.561, by a grid on its Faces, so an area within 0.93 of
+# 2193.2330 for t = 0.01. The measured one lies 0.018 away. The Faces keep their Edges: 3 Faces, 10 Edges, 8 Vertices.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 52
+vertices = 32
+genus = 0
+area = 53790.8499872573
+
+[[bodies]]
+name = "Loft 4 · Body()"
+shells = 1
+faces = 3
+edges = 10
+vertices = 8
+genus = 0
+area = 2193.2152023586514

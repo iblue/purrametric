@@ -7,6 +7,7 @@
 //! exchange. A POST to `/api/kernel/stop` with the session's header and an exchange number stops the exchanges of the
 //! session up to that number: the one running stops at the kernel's next check and is answered with the error `Stopped`, and one
 //! that has not started yet starts stopped. The session lives on, unchanged by the stopped exchange.
+//! A POST to `/api/kernel/release` retires the session when the page closes or reloads.
 //!
 //! The sessions, their stops and the reproduction files are hosted by `pm_api::host`; this crate names the endpoints
 //! and headers of HTTP, and [`debug`] offers a debugger the functions that draw the values it holds. The HTTP loop is
@@ -30,3 +31,6 @@ pub const KERNEL_PATH: &str = "/api/kernel";
 
 /// The path that stops the exchanges of a session up to a number.
 pub const STOP_PATH: &str = "/api/kernel/stop";
+
+/// The path that releases the memory owned by a retired session.
+pub const RELEASE_PATH: &str = "/api/kernel/release";

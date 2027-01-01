@@ -152,6 +152,26 @@ export async function curveAt(page: Page, middle: Point): Promise<number> {
 }
 
 /**
+ * The name of the piece of the circle of the model, which a field that takes pieces picks in its place: the lower end of
+ * the rail stands on the circle and cuts it there, so that it is one piece from that place around to it.
+ *
+ * # Preconditions
+ * As of `curveAt`.
+ */
+export async function circlePiece(page: Page): Promise<number> {
+  const circle = await curveAt(page, MODEL.circle);
+  const pieces = await page.evaluate((entity) => {
+    const sketches = window.purrametric?.store.getState().views.Base.sketches ?? [];
+    return sketches.flatMap((sketch) => sketch.pieces.filter((piece) => piece.entity === entity)).map((p) => p.name);
+  }, circle);
+  const [name] = pieces;
+  if (pieces.length !== 1 || name === undefined) {
+    throw new Error(`the circle of the model is one piece, not ${pieces.length}`);
+  }
+  return name;
+}
+
+/**
  * Picks the object of the view that is seen at a point of the world, by a click there with the field of a tool active.
  *
  * # Preconditions

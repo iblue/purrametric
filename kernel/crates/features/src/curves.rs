@@ -418,11 +418,12 @@ pub enum CurveFailure {
     },
     /// Project Curve: the projection meets the Faces nowhere, or no height lies on the side of the sense.
     ProjectionMisses,
-    /// Project Curve: the pieces of the projection make more than one chain.
+    /// Project Curve: the pieces of the projection make more than one chain, and more than one of them faces the
+    /// source: one ahead of it and one behind it, or beside each other with a gap between.
     ProjectionSeveral {
         /// The first Face of each chain.
         faces: Vec<Name>,
-        /// The number of chains.
+        /// The number of chains that face the source.
         count: usize,
         /// The first loose end in the order of the source.
         at: Vec3,

@@ -15,7 +15,7 @@ use pm_topology::{BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpe
 use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
 use crate::prelude::*;
-use crate::{SmoothNeighbours, faces_space_box};
+use crate::{SmoothNeighbours, faces_box_in, faces_space_box};
 
 const EPS: f64 = 1e-12;
 
@@ -381,6 +381,19 @@ fn a_face_without_a_loop_reaches_as_far_as_its_surface() {
 }
 
 #[test]
+fn the_box_in_an_oblique_frame_uses_the_extent_of_the_disc() {
+    let mut world = World::new();
+    let (mantle, _) = mantle(&mut world, Facing::Outward, Direction::Along);
+    let disc = disc(&mut world, Facing::Outward, Direction::Along);
+    let origin = Vec3::Z * 5.0;
+    let frame = Frame::new(origin, Vec3::Z, Vec3::X + Vec3::Y).unwrap();
+    let bounds = faces_box_in([world.face(mantle), world.face(disc)], &frame);
+    assert!(bounds.min.dist(Vec3::new(-3.0, -3.0, -5.0)) < EPS);
+    assert!(bounds.max.dist(Vec3::new(3.0, 3.0, -4.0)) < EPS);
+    assert!(faces_box_in([], &frame).is_empty());
+}
+
+#[test]
 fn the_box_of_faces_and_of_a_shell_is_the_union_of_the_boxes_of_the_faces() {
     let mut world = World::new();
     let (mantle, _) = mantle(&mut world, Facing::Outward, Direction::Along);
@@ -727,6 +740,32 @@ fn a_single_loop_around_a_torus_cancels_with_nothing_and_one_around_a_cylinder_i
     };
     assert!(!one_ring(Surface::Torus(Torus::new(frame(0.0), 3.0, 1.0)), 4.0));
     assert!(one_ring(Surface::Cylinder(Cylinder::new(frame(0.0), 3.0)), 3.0));
+}
+
+#[test]
+fn a_torus_cut_open_along_a_ring_covers_a_whole_period_from_the_ring_on() {
+    let (major, minor, at) = (3.0, 1.0, 5.5);
+    let mut world = World::new();
+    let circle = Circle::new(frame(minor * sin(at)), major + minor * cos(at));
+    let edge = world.add_edge(Curve::Circle(circle), 0.0, TAU, None, None, None, None);
+    let side = |direction| LoopSpec {
+        lanes: vec![LaneSpec {
+            edge,
+            direction,
+            pcurve: rim(at),
+        }],
+    };
+    let torus = Surface::Torus(Torus::new(frame(0.0), major, minor));
+    let loops = vec![side(Direction::Along), side(Direction::Against)];
+    let face = sheet_face(&mut world, torus, loops);
+    let layout = world.face(face).uv_layout();
+    assert_eq!(
+        layout.shifts,
+        vec![Vec2::ZERO, Vec2::new(0.0, TAU)],
+        "the far side a period up"
+    );
+    let b = layout.range;
+    assert!((b.min.y - at).abs() < EPS && (b.max.y - at - TAU).abs() < EPS, "{b:?}");
 }
 
 #[test]

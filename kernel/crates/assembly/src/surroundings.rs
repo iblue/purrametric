@@ -238,6 +238,32 @@ impl<'a> Neighbour<'a> {
         Some(Reference::restore(now.kind(), self.known(now.name())))
     }
 
+    /// How far the objects `sources` lie beside the plane of `sketch`, a sketch of the edited part
+    /// ([`State::beside_plane`]).
+    ///
+    /// # Parameters
+    /// - `sources`: the objects, all of this part, by the names the sketch knows.
+    /// - `sketch`: the sketch as it lies in the edited part.
+    ///
+    /// # Errors
+    /// [`AssemblyError::Reference`] if a source does not resolve; [`AssemblyError::InContextTaken`] with the error of
+    /// [`State::beside_plane`].
+    ///
+    /// # Cost
+    /// A resolution per source and that of [`State::beside_plane`].
+    pub fn beside_plane(&self, sources: &[Reference], sketch: &Sketch) -> Result<Option<[f64; 2]>, AssemblyError> {
+        let mut hits = Vec::new();
+        for source in sources {
+            hits.extend(self.resolve(source)?.hits);
+        }
+        self.state
+            .beside_plane(&hits, &self.frame(sketch.frame()))
+            .map_err(|error| AssemblyError::InContextTaken {
+                path: self.path.clone(),
+                error: Box::new(error),
+            })
+    }
+
     /// What a derivation of kind `kind` from `sources` yields now for `sketch`, a sketch of the edited part, under the
     /// names the sketch knows: as a derivation from objects of the edited part ([`State::derived_for`]).
     ///

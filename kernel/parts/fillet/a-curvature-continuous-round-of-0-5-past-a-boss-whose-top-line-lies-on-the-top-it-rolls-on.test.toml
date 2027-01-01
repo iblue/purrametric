@@ -1,0 +1,15 @@
+# By hand 188286.252930 mm³: the block and the parts of the cylinder outside of it, less what the round takes, 16.760479823 mm³:
+# its section drawn from its definition, the area between it and the top as far as it lies above the cylinder integrated
+# along the rim.
+description = "A block with rounded corners and a cylinder through it whose top line lies on the top of the block, and a curvature-continuous round of 0.5 along the whole rim of the top. The cut of the round and the cylinder is an arm of a cusp that turns by an angle of 0.9 rad over its last 0.06 mm before the point where the round touches the top line."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 52
+vertices = 30
+genus = 0
+volume = 188286.25292912687
+area = 20327.714999259853
+centroid = [-0.00000000000000002377972863209062, -0.0000000000000005112641655899483, 19.17196890393535]

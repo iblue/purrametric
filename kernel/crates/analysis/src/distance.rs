@@ -555,6 +555,67 @@ pub(crate) fn distance(world: &World, a: Element, b: Element) -> Distance {
     search(world, a, b, Goal::Minimum)
 }
 
+/// Distance between picked elements. The union of the trimmed chart domains is the
+/// whole Face, so the minimum of the certified lower bounds bounds the union.
+/// The spatial index excludes chart pairs whose boxes are farther apart than
+/// an already attained upper bound.
+pub(crate) fn model_distance(world: &World, a: Element, b: Element) -> Distance {
+    let domains = |element| match element {
+        Element::Face(f) => world
+            .face(f)
+            .model_face()
+            .charts()
+            .map(|c| Element::Face(c.id()))
+            .collect(),
+        _ => vec![element],
+    };
+    let (left, right) = (domains(a), domains(b));
+    let mut best = distance(world, left[0], right[0]);
+    if left.len() == 1 && right.len() == 1 {
+        return best;
+    }
+    let tree = BoxTree::new(right.iter().map(|&e| element_box(world, e)).collect());
+    let mut candidates = Vec::new();
+    let mut lower = best.lower;
+    let mut bounds = element_box(world, right[0]);
+    for i in 1..right.len() {
+        bounds = bounds.union(tree.bounds_of(i));
+    }
+    for &x in &left {
+        let region = element_box(world, x);
+        bounds = bounds.union(&region);
+        tree.query_into(&region.expanded(best.distance), &mut candidates);
+        for &i in &candidates {
+            if x == left[0] && i == 0 {
+                continue;
+            }
+            if compare_exact(
+                region.distance_to_box(tree.bounds_of(i)),
+                best.distance,
+                "a lower bound beyond an attained distance cannot improve the minimum",
+            ) == Ordering::Greater
+            {
+                continue;
+            }
+            let candidate = distance(world, x, right[i]);
+            lower = smaller_exact(lower, candidate.lower, "the minimum lower bound covers all chart pairs");
+            if compare_exact(
+                candidate.distance,
+                best.distance,
+                "the least attained distance is an upper bound for the union",
+            ) == Ordering::Less
+            {
+                best = candidate;
+            }
+        }
+    }
+    Distance {
+        lower,
+        target: MEASURE_ACCURACY * bounds.diagonal(),
+        ..best
+    }
+}
+
 /// Whether `a` and `b` come within `tol` of each other: see [`crate::AnalysisWorld::come_within`].
 pub(crate) fn come_within(world: &World, a: Element, b: Element, tol: f64) -> bool {
     assert!(

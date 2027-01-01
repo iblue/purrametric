@@ -4,8 +4,10 @@ import type { Bytes } from "./Bytes";
 import type { ContinuityLevel } from "./ContinuityLevel";
 import type { ContinuityScope } from "./ContinuityScope";
 import type { ContinuityTolerancesView } from "./ContinuityTolerancesView";
+import type { CurvatureScaleView } from "./CurvatureScaleView";
 import type { DimensionPick } from "./DimensionPick";
 import type { DirectionTarget } from "./DirectionTarget";
+import type { ElementSection } from "./ElementSection";
 import type { FeatureEdit } from "./FeatureEdit";
 import type { IsolineDirections } from "./IsolineDirections";
 import type { MeshQualityView } from "./MeshQualityView";
@@ -21,6 +23,7 @@ import type { SubdElement } from "./SubdElement";
 import type { SubdExport } from "./SubdExport";
 import type { SubdOp } from "./SubdOp";
 import type { SubdSelectQuery } from "./SubdSelectQuery";
+import type { SubdSoftSelection } from "./SubdSoftSelection";
 import type { VariableView } from "./VariableView";
 import type { ViewKind } from "./ViewKind";
 
@@ -88,7 +91,31 @@ edit: FeatureEdit,
 /**
  * The quality of the meshes of the views the reply changes; none for the kernel's default.
  */
-quality: MeshQualityView | null, } | { "type": "featureInput", 
+quality: MeshQualityView | null, } | { "type": "optimizationGuides", 
+/**
+ * An insertion or replacement, possibly still without loads and fixtures.
+ */
+edit: FeatureEdit, } | { "type": "advanceOptimization", 
+/**
+ * An insertion or replacement of an optimization.
+ */
+edit: FeatureEdit, 
+/**
+ * Mesh quality of the completed preview.
+ */
+quality: MeshQualityView | null, 
+/**
+ * Plane through the elements to show with the reply; none for their number alone.
+ */
+section: ElementSection | null, } | { "type": "optimizationMap", 
+/**
+ * Main or preview.
+ */
+view: ViewKind, 
+/**
+ * The optimization feature.
+ */
+feature: NameId, } | { "type": "featureInput", 
 /**
  * The feature whose original input is requested.
  */
@@ -163,9 +190,13 @@ ops: Array<SketchOp>, } | { "type": "undoSketch" } | { "type": "redoSketch" } | 
  */
 quality: MeshQualityView | null, } | { "type": "cancelSketch" } | { "type": "openSubd", 
 /**
- * The `Subd` feature.
+ * The SubD feature or the optimization owning the result.
  */
 feature: NameId, 
+/**
+ * True to open the thickness cage of an optimization. Otherwise open the main cage.
+ */
+thickness?: boolean, 
 /**
  * The quality the surface is meshed at (the chord decides the density, see
  * [`crate::subd::SubdView::density`]); none for the kernel's default.
@@ -173,6 +204,15 @@ feature: NameId,
 quality: MeshQualityView | null, } | { "type": "editSubd", 
 /**
  * The operations, in order.
+ */
+ops: Array<SubdOp>, 
+/**
+ * The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+ * that gave one.
+ */
+quality: MeshQualityView | null, } | { "type": "replaceSubdEdit", 
+/**
+ * The operations, in order, on the elements as they were before the step.
  */
 ops: Array<SubdOp>, 
 /**
@@ -191,7 +231,15 @@ query: SubdSelectQuery, } | { "type": "subdFrame",
 /**
  * The selection; its vertices are the vertices of its elements. The first edge of the list gives the x axis.
  */
-elements: Array<SubdElement>, } | { "type": "removeSubdMatch", 
+elements: Array<SubdElement>, } | { "type": "subdInfluence", 
+/**
+ * The selection.
+ */
+elements: Array<SubdElement>, 
+/**
+ * The soft selection.
+ */
+soft: SubdSoftSelection, } | { "type": "removeSubdMatch", 
 /**
  * The position of the match in [`crate::subd::SubdView::matches`].
  */
@@ -257,7 +305,19 @@ bodies: Array<NameId>,
  * The density of every solid: a mass per mm³, above 0, in a unit of mass of the UI's choice, in which the
  * masses and the moments of inertia of the reply come (e.g. 0.001 g/mm³ for water, and grams back).
  */
-density: number, } | { "type": "interference", 
+density: number, } | { "type": "lightestFreeform", 
+/**
+ * The edit that inserts or replaces the Freeform.
+ */
+edit: FeatureEdit, 
+/**
+ * The index of the face in its faces.
+ */
+face: number, 
+/**
+ * The tolerance, above 0, in millimetres.
+ */
+tolerance: number, } | { "type": "interference", 
 /**
  * The bodies; empty for every solid of the part (its sheets passed over).
  */
@@ -381,6 +441,19 @@ view: ViewKind,
 /**
  * The faces; empty for every face of the view.
  */
+faces: Array<NameId>, 
+/**
+ * The colours shown where they are not those over an automatic range: the values are dense enough for them as
+ * well.
+ */
+scale: CurvatureScaleView | null, } | { "type": "normalMap", 
+/**
+ * The view whose meshes are mapped: `main` or `preview`.
+ */
+view: ViewKind, 
+/**
+ * The faces; empty for every face of the view.
+ */
 faces: Array<NameId>, } | { "type": "curvatureAt", 
 /**
  * The view whose state the face is taken from: `main` or `preview`.
@@ -393,7 +466,19 @@ face: NameId,
 /**
  * A point on or near the face.
  */
-point: [number, number, number], } | { "type": "resync", 
+point: [number, number, number], } | { "type": "xray", 
+/**
+ * The view whose state the object is taken from: `main` or `preview`.
+ */
+view: ViewKind, 
+/**
+ * The face, edge or vertex.
+ */
+object: NameId, 
+/**
+ * Whether the mesh comes along drawn ([`XrayView::shapes`]).
+ */
+mesh: boolean, } | { "type": "resync", 
 /**
  * The nodes of the names and of every name they embed, by the numbers of the session that sent them.
  */

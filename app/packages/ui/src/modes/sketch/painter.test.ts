@@ -380,7 +380,9 @@ describe('the labels of constraints', () => {
       [5, 0],
       [5, 5],
     ]);
-    expect(placesOf({ type: 'perpendicular', lineA: LINE_1, lineB: 4 }, joined)).toEqual([[10, 0]]);
+    expect(placesOf({ type: 'perpendicular', curveA: LINE_1, curveB: 4 }, joined)).toEqual([[10, 0]]);
+    // A line and a circle share no end; the circle of the test sketch is not drawn and has no middle.
+    expect(placesOf({ type: 'perpendicular', curveA: LINE_1, curveB: 6 })).toEqual([[5, 0]]);
     expect(placesOf({ type: 'equalLength', lineA: LINE_1, lineB: 4 }, joined)).toHaveLength(2);
   });
 
@@ -813,6 +815,7 @@ describe('a Surface Sketch', () => {
           positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
           triangles: new Uint32Array([0, 1, 2]),
           inSketchProfile: false,
+          startsReversed: false,
           laid: { triangles: new Uint32Array(6), weights: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]) },
         },
       ],
@@ -881,6 +884,7 @@ describe('a Surface Sketch', () => {
           positions: new Float32Array([0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0, 99, 99, 0]),
           triangles: new Uint32Array([0, 1, 2, 0, 2, 3, 2, 4, 3]),
           inSketchProfile: false,
+          startsReversed: false,
           laid: null,
         },
       ],

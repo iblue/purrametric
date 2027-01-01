@@ -10,14 +10,13 @@
 //! There is a writing handle for every kind of object that has a setter. Shells and loops have none (they change only
 //! through the methods of the world), so they have no writing handle.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, compare_exact, larger_tolerance,
-    largest_tolerance, same_parameter,
+    Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, compare_with_tolerance,
+    larger_tolerance, largest_tolerance, same_parameter,
 };
 
 use crate::check::euler_terms;
@@ -26,7 +25,7 @@ use crate::objects::{
     BlendKind, BlendSide, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex,
 };
 use crate::spec::{LanePos, LaneSpec, LoopSpec};
-use crate::world::{World, local_invariant, local_tol};
+use crate::world::{World, local_invariant, local_tol, raises};
 
 /// Why a shell has no genus ([`ShellRef::genus_by`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +34,17 @@ pub enum GenusError {
     Characteristic(i64),
     /// The decision whether this loop of winding (0, 0) bounds its face from outside was left open.
     UndecidedLoop(LoopId),
+}
+
+/// How much of the patch of its NURBS surface, the rectangle of the knots, a face covers ([`FaceRef::patch_cover`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatchCover {
+    /// The whole patch: the boundary of the face is that of the patch.
+    Whole,
+    /// A part of the patch, trimmed by its loops.
+    Trimmed,
+    /// The face reaches beyond the patch, onto the extension of the surface.
+    Beyond,
 }
 
 /// Reading handle of a body.
@@ -85,7 +95,8 @@ impl<'w> BodyRef<'w> {
         self.shells().next()
     }
 
-    /// The faces of all shells of the body, in the order of their IDs: one pass over all faces of the world, because
+    /// Trimmed parameter domains of the Shells, one per local chart. For connected model Faces
+    /// see [`BodyRef::model_faces`]. The domains are in the order of their IDs: one pass over all faces of the world, because
     /// a shell stores no list of its faces. For many bodies at once [`World::faces_of_bodies`].
     ///
     /// # Cost
@@ -521,6 +532,64 @@ impl<'w> FaceRef<'w> {
             lane.partner().is_none_or(|other| other.face().id() != self.id())
                 && lane.start_vertex().is_none_or(|v| starts.insert(v.id()))
         })
+    }
+
+    /// How much of the patch of its NURBS surface the face covers. It is the whole patch where every lane runs along a
+    /// side of the rectangle of the knots, within the change of the parameters that covers the tolerance of its edge at
+    /// its ends ([`Surface::parameter_reach`]); a periodic direction has no sides, so that the whole patch has a ring
+    /// at each end of the other, and a side that is a pole has no lane. Empty for every other surface, which has no
+    /// patch.
+    ///
+    /// # Cost
+    /// O(lanes): per lane its box in the parameter plane and two evaluations of the first derivatives.
+    pub fn patch_cover(self) -> Option<PatchCover> {
+        let net = self.surface().spline_net()?;
+        let patch = net.knot_range();
+        let (period_u, period_v) = net.periods();
+        let mut cover = PatchCover::Whole;
+        for lane in self.lanes() {
+            let covered = lane.uv_box();
+            let reach = self
+                .surface()
+                .parameter_reach([lane.start_uv(), lane.end_uv()], lane.edge().tolerance());
+            let mut on_side = false;
+            for (periodic, lo, hi, first, last, reach) in [
+                (
+                    period_u.is_some(),
+                    patch.min.x,
+                    patch.max.x,
+                    covered.min.x,
+                    covered.max.x,
+                    reach.x,
+                ),
+                (
+                    period_v.is_some(),
+                    patch.min.y,
+                    patch.max.y,
+                    covered.min.y,
+                    covered.max.y,
+                    reach.y,
+                ),
+            ] {
+                if periodic {
+                    continue;
+                }
+                let starts = compare_with_tolerance(first, lo, reach);
+                let ends = compare_with_tolerance(last, hi, reach);
+                if starts == Comparison::Less || ends == Comparison::Greater {
+                    return Some(PatchCover::Beyond);
+                }
+                let along_start =
+                    starts == Comparison::Within && compare_with_tolerance(last, lo, reach) == Comparison::Within;
+                let along_end =
+                    ends == Comparison::Within && compare_with_tolerance(first, hi, reach) == Comparison::Within;
+                on_side |= along_start || along_end;
+            }
+            if !on_side {
+                cover = PatchCover::Trimmed;
+            }
+        }
+        Some(cover)
     }
 
     /// The largest tolerance of the edges of the face, at least the linear resolution: how far the boundary of the
@@ -1007,6 +1076,28 @@ impl<'w> EdgeRef<'w> {
     /// The vertex at t1, empty for a ring edge.
     pub fn end(self) -> Option<VertexRef<'w>> {
         self.data().end.map(|v| VertexRef::new(self.world, v))
+    }
+
+    /// The vertex at t0 and the one at t1, by their places: the same vertex twice for a closed curve between them, none
+    /// at either for a ring.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::World;
+    ///
+    /// let mut world = World::new();
+    /// let [from, to] = [0.0, 2.0].map(|x| world.add_vertex(Vec3::X * x, None, None));
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let edge = world.add_edge(line, 0.0, 2.0, Some(from), Some(to), None, None);
+    /// assert_eq!(world.edge(edge).ends(), [Some(from), Some(to)]);
+    /// ```
+    pub fn ends(self) -> [Option<VertexId>; 2] {
+        [self.data().start, self.data().end]
     }
 
     /// The vertices at the start and the end (see [`Edge::vertices`]): the same vertex twice for a closed curve
@@ -1633,6 +1724,20 @@ impl<'w> EdgeMut<'w> {
         e.tol = local_tol(Some(tol), e.name.as_ref(), bound);
     }
 
+    /// Raises the local tolerance to `tol` if that is coarser than the tolerance that applies; otherwise nothing is
+    /// written (a write copies the leaf of the arena).
+    ///
+    /// # Preconditions
+    /// As [`EdgeMut::set_tol`].
+    ///
+    /// # Cost
+    /// O(1); a leaf of the arena where the tolerance is raised.
+    pub fn raise_tol(&mut self, tol: f64) {
+        if raises(tol, self.world.edges.get(self.id).tol) {
+            self.set_tol(tol);
+        }
+    }
+
     /// Replaces the curve by `curve`, defined over the range of the edge at the same parameter: the same curve with more
     /// of it (the geometry of an edge that grows across an end of its data), or another curve between the points of
     /// its vertices (an edge that follows a face whose surface was replaced). The range and the vertices stay as they
@@ -1710,13 +1815,7 @@ impl<'w> VertexMut<'w> {
     /// # Preconditions
     /// As [`VertexMut::set_tol`].
     pub fn raise_tol(&mut self, tol: f64) {
-        let applies = self.world.vertices.get(self.id).tol.unwrap_or(LINEAR_RESOLUTION);
-        if compare_exact(
-            tol,
-            applies,
-            "stored tolerances, the larger of which the vertex takes; a tie changes nothing",
-        ) == Ordering::Greater
-        {
+        if raises(tol, self.world.vertices.get(self.id).tol) {
             self.set_tol(tol);
         }
     }

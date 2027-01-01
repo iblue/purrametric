@@ -1,0 +1,15 @@
+# Checked by hand: the volume is (20 · 10 − 4π) · 2, the area 2 · (200 − 4π) + 60 · 2 + 4π · 2 = 520. The top falls into
+# two Faces: 5 others and the wall of the hole make 8. The line x = 10 splits the two long Edges of the top and the
+# upper rim of the hole, in 2 + 2 new Vertices, and has one Edge on either side of the hole: 14 + 3 + 2 Edges.
+description = "A plate 20 by 10 by 2 with a hole of radius 2 in its middle; its top is split along the line across the middle, which the hole interrupts."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 19
+vertices = 12
+genus = 1
+volume = 374.86725877128174
+area = 520.0
+centroid = [10.0, 5.0, 1.0]

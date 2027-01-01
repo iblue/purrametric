@@ -331,7 +331,7 @@ impl Curve {
     /// | line | the larger height of its two ends, exact |
     /// | circle, ellipse | the extent of the arc along the normal, a closed form ([`CurveEval::extent_along`]) |
     /// | NURBS | the largest height of the points of the hulls of its pieces over the range, which hold the curve; where that does not lie short of `tol` by the precision, the extent along the normal within the precision ([`crate::Nurbs::extent_along_tightly`]) plus the precision |
-    /// | curve on a surface | the boxes of its cells in the frame of the plane ([`CurveEval::part_box`]), halved up to [`PLANE_HALVINGS`] times where a box reaches beyond the precision of `tol`; a point beyond it decides at once |
+    /// | curve on a surface | the boxes of its cells in the frame of the plane ([`CurveEval::tight_box`]), halved up to [`PLANE_HALVINGS`] times where a box reaches beyond the precision of `tol`; a point beyond it decides at once |
     ///
     /// A curve on a surface whose boxes do not come within the precision of `tol` after the halvings counts as lying
     /// at its tolerance (`AtTolerance`), unless a point of it lies beyond.
@@ -417,7 +417,7 @@ impl Curve {
 }
 
 /// The largest |z| of the part [t0, t1] of `curve`, a curve in the frame of a plane, against `tol` within `precision`,
-/// from the boxes of its cells ([`CurveEval::part_box`]) and its points at their ends and middles: a cell whose box
+/// from the boxes of its cells ([`CurveEval::tight_box`]) and its points at their ends and middles: a cell whose box
 /// lies within `tol` short of the precision is done and bounds its points; a point beyond `tol` by more than the
 /// precision decides `Off`; any other cell is halved, up to [`PLANE_HALVINGS`] times, after which it leaves the part
 /// undecided.
@@ -432,7 +432,7 @@ fn height_by_boxes(curve: &Curve, (t0, t1): (f64, f64), tol: f64, precision: f64
     let mut undecided = false;
     let mut cells = vec![(t0, t1, 0)];
     while let Some((a, b, depth)) = cells.pop() {
-        let bounds = curve.part_box(a, b);
+        let bounds = curve.tight_box(a, b);
         let cell = larger_exact(
             bounds.min.z.abs(),
             bounds.max.z.abs(),

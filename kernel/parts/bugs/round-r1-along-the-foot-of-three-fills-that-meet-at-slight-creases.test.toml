@@ -1,0 +1,22 @@
+description = "Bug report 2026-12-26-210657: Fillet 5, of radius 1 along the foot of three fills on a rounded wall, failed with Operation.Blend.Unclosed at the first crease between two of the fills."
+
+# By hand the round takes 1.80412 of 656027.80263, which leaves 656025.99851: balls rolled along the foot on the exact
+# surfaces, apart from the kernel, the amount summed over the planes across the path of their centre. The kernel takes
+# 5.6e-5 less. At each crease between two fills the bands end in two arcs across one ball, from its contact with the
+# wall to those with both fills, which lie 4.0e-4 and 8.2e-5 apart. The strip of the ball between the arcs counts in the
+# sum over the Faces, by hand -9.7e-5 and +4.1e-5.
+# The round adds six Faces to 13: on the wall and the first fill; on the wall and the second fill, up to the end of its
+# Edge, and beyond that up to its crease; on the wall and the third fill; on the front plane and the third fill; on both
+# planes. Of the four Edges of the foot the first keeps a piece up to the start of the round, where a contact curve
+# leaves it; the others go, and the six Faces have 19 Edges: 34 - 3 + 19 = 50.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 19
+edges = 50
+vertices = 33
+genus = 0
+volume = 656025.9985676027
+area = 55384.913487575184
+centroid = [26.602027419127065, -38.31131020206139, 25.457877324151717]

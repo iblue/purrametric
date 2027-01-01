@@ -33,6 +33,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 pm-font = { path = "../font", features = ["test-support"] }
+pm-geometry = { path = "../geometry", features = ["test-support"] }
 
 [lints]
 workspace = true

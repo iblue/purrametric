@@ -10,8 +10,8 @@ export type SnapPointView = {
  */
 position: [number, number, number], 
 /**
- * Where the pointer finds it, in the sketch's coordinates: `position`, but for the middle and the centre of a
- * curve outside the plane of the sketch where that curve has them, off the plane.
+ * Where the pointer finds it, in the sketch's coordinates: `position`, but for the middle, the centre and the
+ * outermost points of a curve outside the plane of the sketch where that curve has them, off the plane.
  */
 seen: [number, number, number], 
 /**

@@ -3,7 +3,7 @@ description = "A fill (G2) of one straight edge of a sheet: its chain, closed by
 
 [fails]
 feature = "MeowNurbs 3"
-error = "Operation.Meow.NoDomain"
+error = "Operation.Meow.OverGap.Operation.Meow.NoDomain"
 
 [[bodies]]
 name = "Extrude 1 · Body()"

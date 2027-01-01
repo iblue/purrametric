@@ -11,11 +11,12 @@ use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgori
 use pm_geometry::{BlendDefinition, BlendSurfaceError, ContactCurve, ParameterAxis, SectionStop, SupportSide};
 use pm_geometry::{
     CurvatureBoundary, CurvatureStation, CurvatureStrip, CurveEval, KeptContacts, KeptProjections, Line2, NormalSide,
-    NurbsSurface, PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, Surface, SurfaceCurve, SurfaceEval,
+    NurbsSurface, PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, SpringOrder, Surface, SurfaceCurve,
+    SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact, larger_exact,
-    same_parameter, total_order_key,
+    Box2, Comparison, ContactBudget, FIT_ACCURACY, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact,
+    larger_exact, largest_exact, same_parameter, total_order_key,
 };
 use pm_trace::Module;
 
@@ -209,7 +210,7 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
         tolerance: f64,
         distance: f64,
     ) -> Result<crate::SpringZone, crate::UnverifiedClearance> {
-        use pm_geometry::{BlendSupport, PCurveEval, SurfaceGraph};
+        use pm_geometry::BlendSupport;
         let i = side.index();
         let BlendSupport::Surface(wall, centre) = definition.support_at(i) else {
             panic!("a regular curvature strip has two Surface supports")
@@ -235,41 +236,23 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
             (true, SupportSide::Left) => (domain.min.y, 0.0),
             (true, SupportSide::Right) => (0.0, domain.max.y),
         };
-        let on = &self.springs[i];
         let rows: Vec<Range> = self.retained_rows(retained).map(|(_, part)| part).collect();
         let runs_out = definition.run_out_ends().map(|end| end.is_some());
         crate::departure::check_rows(&self.net, &rows, side, [tolerance, distance], runs_out, |row| {
-            let at = on.eval(row.middle());
-            let e = wall.normal(at.x, at.y) * -centre.sign();
-            // Use the diameter of the row in each coordinate of the
-            // tangent plane at the spring. Between any two stations
-            // one path follows the spring, then crosses the patches.
-            // Its longitudinal range is the spring box itself. The
-            // projection only proposes a chart. The graph, lifts and
-            // separation from the rest of the wall are checked below.
-            let d = wall.derivatives(at.x, at.y, 1);
-            let dual = pm_numerics::Mat3::from_columns(d.at(1, 0), d.at(0, 1), e).inverse()?;
-            let axes = [0, 1].map(|i| Range::coordinates_of(dual.row(i)));
             // Cover the uncertainty at the spring and the distance
             // from which the remaining support must be excluded.
-            let margin = UpperBound::new(distance) + UpperBound::new(tolerance);
-            let mut travel = axes.map(|axis| UpperBound::length_over(axis) * margin);
-            for patch in self.net.patch_row(row.lo()) {
-                let r = patch.region();
-                let width = Range::new(r.min.y, r.max.y).reach_from(r.min.y);
-                let tangent = patch.partial_ranges(false);
-                for (extent, axis) in travel.iter_mut().zip(axes) {
-                    let rate = pm_numerics::dot_of_ranges(tangent, axis);
-                    *extent = *extent + width * rate.reach_from(0.0);
-                }
+            // A closing row is many times as long as wide. A chart as
+            // wide as the row is long leaves no more of the wall beside
+            // it than beside any other row.
+            let mut margin = UpperBound::new(distance) + UpperBound::new(tolerance);
+            if (0..2).any(|end| {
+                self.closing_row(end)
+                    .is_some_and(|closing| closing.overlap(row).is_some())
+            }) {
+                let [from, to] = [row.lo(), row.hi()].map(|u| self.net.eval(u, SPRINGS[i]));
+                margin = margin + UpperBound::new(from.dist(to));
             }
-            if !travel.into_iter().all(UpperBound::is_finite) {
-                return None;
-            }
-            let spring = on.bounding_box(row.lo(), row.hi());
-            let step = (spring.max - spring.min) + Vec2::new(travel[0].value(), travel[1].value());
-            let bounds = wall.domain(Box2::new(spring.min - step, spring.max + step)).range;
-            let graph = SurfaceGraph::new(wall, bounds, e)?;
+            let graph = row_graph(self, wall, -centre.sign(), i, row, margin)?;
             // The local graph proves departure over the whole section. Only the exclusion
             // of other sheets is split when the opposite spring also touches this wall.
             let rect = Box2::new(Vec2::new(row.lo(), low), Vec2::new(row.hi(), high));
@@ -371,7 +354,16 @@ impl Spring {
             })?;
         let mut remaining = cuts.as_slice();
         let mut parts = Vec::new();
-        for (span, part) in rows {
+        // A closing row meets its supports within the angle that its width allows ([`CurvatureStrip::closed_at`]), and
+        // its two images were compared with the contact above.
+        let prescribed = strip.prescribed();
+        for (span, part) in rows.filter(|(span, _)| {
+            equal_exact(
+                &prescribed.meet_exact(*span),
+                &Some(*span),
+                "the prescribed rows end at knots of the strip, and a row is a whole knot interval",
+            )
+        }) {
             let end = remaining.partition_point(|&u| pm_numerics::compare_parameters(u, part.hi()) == Comparison::Less);
             let inside = remaining[..end]
                 .iter()
@@ -403,8 +395,83 @@ impl Spring {
     }
 }
 
+/// The support `wall` of the spring `i` as a graph below the `row` of
+/// `strip` in u, wide enough to hold the lift of every point within `margin`
+/// of the row. Heights over it count along the normal of the wall at the
+/// middle of the spring times `inward`. None where the wall is no graph
+/// there or a bound of the row is not finite.
+///
+/// # Preconditions
+/// `row` lies within one row of the strip, whose spring `i` lies on `wall`.
+/// `inward` is 1 or −1.
+///
+/// # Cost
+/// One scan of the patches of the row and one [`pm_geometry::SurfaceGraph::new`].
+pub(super) fn row_graph<'w>(
+    strip: &CurvatureStrip,
+    wall: &'w Surface,
+    inward: f64,
+    i: usize,
+    row: Range,
+    margin: UpperBound,
+) -> Option<pm_geometry::SurfaceGraph<'w>> {
+    let on = &strip.springs[i];
+    let at = on.eval(row.middle());
+    let e = wall.normal(at.x, at.y) * inward;
+    // Use the diameter of the row in each coordinate of the
+    // tangent plane at the spring. Between any two stations
+    // one path follows the spring, then crosses the patches.
+    // Its longitudinal range is the spring box itself. The
+    // projection only proposes a chart. The graph, the lifts and,
+    // where asked for, the separation from the rest of the wall
+    // are checked by whoever uses it.
+    let d = wall.derivatives(at.x, at.y, 1);
+    let dual = pm_numerics::Mat3::from_columns(d.at(1, 0), d.at(0, 1), e).inverse()?;
+    let axes = [0, 1].map(|i| Range::coordinates_of(dual.row(i)));
+    let mut travel = axes.map(|axis| UpperBound::length_over(axis) * margin);
+    for patch in strip.net.patch_row(row.lo()) {
+        let r = patch.region();
+        let width = Range::new(r.min.y, r.max.y).reach_from(r.min.y);
+        let tangent = patch.partial_ranges(false);
+        for (extent, axis) in travel.iter_mut().zip(axes) {
+            let rate = pm_numerics::dot_of_ranges(tangent, axis);
+            *extent = *extent + width * rate.reach_from(0.0);
+        }
+    }
+    if !travel.into_iter().all(UpperBound::is_finite) {
+        return None;
+    }
+    let spring = on.bounding_box(row.lo(), row.hi());
+    let step = (spring.max - spring.min) + Vec2::new(travel[0].value(), travel[1].value());
+    let bounds = wall.domain(Box2::new(spring.min - step, spring.max + step)).range;
+    pm_geometry::SurfaceGraph::new(wall, bounds, e)
+}
+
 /// Normalized transverse coordinates in the order of the supports.
-const SPRINGS: [f64; 2] = [-1.0, 1.0];
+pub(super) const SPRINGS: [f64; 2] = [-1.0, 1.0];
+
+/// The part of the position budget that a station may take where the rows are proven after their fit. The deviation of
+/// a quintic between its nodes is largest near the middle of a row, where the station measures it, and a bound over the
+/// whole row adds little to it. More than a half, which the projection across may take on its own
+/// ([`pm_numerics::TRANSVERSE_FIT_ACCURACY`]) and no further row along the strip takes away.
+const STATION_POSITION_PART: f64 = 0.75;
+
+/// The part of the budget of its row that the contact may take at a station and at both nodes of the row where the rows
+/// are proven after their fit. The normals and second forms of the two Surfaces differ at the nodes too, and a bound
+/// over the row encloses their difference with what it varies between the three places: a half leaves it as much again.
+const STATION_CONTACT_PART: f64 = 0.5;
+
+/// What the stations ask of a fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StationDemand {
+    /// The position of the section and of both contacts within the fit budget. The checks of the intervals, which
+    /// follow the stations, decide on the rest and divide a row that fails.
+    Position,
+    /// The parts [`STATION_POSITION_PART`] of the fit budget for the position of the section and of both contacts and
+    /// [`STATION_CONTACT_PART`] of the budget of the row for the normals and second forms at both contacts, so that a
+    /// proof of the row that comes later finds room.
+    LaterProof,
+}
 
 /// End conditions of a single march. Only open strips have adjoining chunks.
 #[derive(Clone, Copy)]
@@ -428,15 +495,17 @@ pub(super) struct Spring {
     pub band: SurfaceCurve,
     pub support: SurfaceCurve,
     pub side: NormalSide,
+    pub order: SpringOrder,
 }
 
 impl Spring {
-    /// Resolve the orientation at the initial chord length. An unresolved
-    /// direction cannot fix the normal throughout a candidate.
+    /// Resolve the orientation at the chord of the first prescribed section,
+    /// which has a width also where the strip closes in a point before it.
+    /// An unresolved direction cannot fix the normal throughout a candidate.
     pub(super) fn new(strip: &CurvatureStrip, support: &Surface, i: usize) -> Result<Self, SectionRejection> {
         let surface = Surface::Nurbs(strip.net.clone());
         let on = strip.springs[i].clone();
-        let u = strip.net.u_knots().range().0;
+        let u = strip.prescribed().lo();
         let start = on.eval(u);
         let w = SPRINGS[i];
         let contact = strip.net.eval(u, w);
@@ -452,15 +521,61 @@ impl Spring {
             band: SurfaceCurve::new(surface, curve),
             support: SurfaceCurve::new(support.clone(), PCurve::Nurbs2(on)),
             side,
+            order: strip.order,
         })
+    }
+
+    /// Both springs of `strip` on the `supports` of the solver.
+    ///
+    /// # Errors
+    /// Those of [`Self::new`].
+    pub(super) fn both(strip: &CurvatureStrip, supports: [&Surface; 2]) -> Result<[Self; 2], SectionRejection> {
+        Ok([Self::new(strip, supports[0], 0)?, Self::new(strip, supports[1], 1)?])
+    }
+
+    /// Require both contact images on the solver supports to agree to
+    /// second order with their parameter lines on the net of `strip` over the
+    /// whole row between the knots `interval`. The proofs are kept with the
+    /// strip ([`Self::verify_kept`]).
+    ///
+    /// # Preconditions
+    /// `springs` are those of `strip` ([`Self::both`]).
+    ///
+    /// # Errors
+    /// The first spring whose contact is not proven.
+    pub(super) fn check_contacts(
+        springs: &[Self; 2],
+        strip: &CurvatureStrip,
+        interval: (f64, f64),
+    ) -> Result<(), SectionRejection> {
+        let span = Range::new(interval.0, interval.1);
+        for side in [SupportSide::Left, SupportSide::Right] {
+            springs[side.index()].verify_kept(strip, side, span, span)?;
+        }
+        Ok(())
     }
 
     /// The local tangent lengths of the entire station interval, fixed
     /// through any subdivision of its contact proof.
     pub(super) fn budget(&self, span: Range) -> Option<ContactBudget> {
         let steps = [span.reach_from(span.lo()), UpperBound::new(1.0)];
-        ContactBudget::over(self.band.tangent_lengths(span, steps)?, LINEAR_RESOLUTION)
+        let budget = ContactBudget::over(self.band.tangent_lengths(span, steps)?, LINEAR_RESOLUTION)?;
+        Some(match self.order {
+            SpringOrder::Normal => budget.first_order(),
+            SpringOrder::Curvature => budget,
+        })
     }
+
+    /// The part of the budget of the row over `span` that the differential contact takes at the place `u` in it
+    /// ([`ContactBudget::part_taken`]), infinite where the budget or a basis is not resolved.
+    fn part_taken(&self, span: Range, u: f64) -> f64 {
+        let taken = || {
+            let measured = self.band.contact_at(&self.support, self.side, u)?;
+            Some(self.budget(span)?.part_taken(measured.normal, measured.curvature))
+        };
+        taken().unwrap_or(f64::INFINITY)
+    }
+
     /// [`Self::verify_on`] against the support of the solver along the spring itself, kept with `strip`
     /// ([`KeptContacts::proven`]): a row whose data a kept proof read, to the bit, holds without proving it again.
     ///
@@ -565,11 +680,10 @@ impl Net {
                     });
                 }
             }
-            let spring = |k| Spring::new(&strip, supports[k], k);
             pieces.push(Self {
                 reference: sections[a + i].arc,
                 stations: solutions[a..=b].to_vec(),
-                springs: [spring(0)?, spring(1)?],
+                springs: Spring::both(&strip, supports)?,
                 strip,
             });
         }
@@ -588,8 +702,12 @@ impl Net {
     }
 
     /// Compare the fitted position to the exact section and each of the
-    /// spring images to the corresponding ball contact.
-    fn measure(&self, s: &SectionSolution, station: &CurvatureStation) -> Residual {
+    /// spring images to the corresponding ball contact. Where the rows wait
+    /// for their proof, the normals and second forms at the station and at
+    /// both nodes of its row count too, and a residual is the length whose
+    /// share of the fit budget is the largest share taken of the part each
+    /// of these may take ([`StationDemand::LaterProof`]).
+    fn measure(&self, s: &SectionSolution, station: &CurvatureStation, demand: StationDemand) -> Residual {
         let bound = station.residual(self.spline(), s.u);
         let contacts = [0, 1].map(|i| {
             let exact = s.contacts[i];
@@ -600,18 +718,45 @@ impl Net {
                 "both images must meet the contact budget",
             )
         });
-        Residual {
-            section: if bound.unresolved_orientation {
-                f64::INFINITY
-            } else {
-                larger_exact(
-                    bound.position,
-                    s.ball.dist(self.strip.centres.eval(s.u)),
-                    "the section and its centre must both meet the position budget",
-                )
-            },
-            contacts,
+        let section = if bound.unresolved_orientation {
+            f64::INFINITY
+        } else {
+            larger_exact(
+                bound.position,
+                s.ball.dist(self.strip.centres.eval(s.u)),
+                "the section and its centre must both meet the position budget",
+            )
+        };
+        match demand {
+            StationDemand::Position => Residual { section, contacts },
+            StationDemand::LaterProof => {
+                let row = self.row_at(s.u);
+                let differentials = self.springs.each_ref().map(|spring| {
+                    let taken = [row.lo(), s.u, row.hi()].map(|u| spring.part_taken(row, u));
+                    let most = largest_exact(taken, 0.0, "shares of one budget, the largest of which counts");
+                    most / STATION_CONTACT_PART * FIT_ACCURACY
+                });
+                Residual {
+                    section: section / STATION_POSITION_PART,
+                    contacts: [0, 1].map(|i| {
+                        larger_exact(
+                            contacts[i] / STATION_POSITION_PART,
+                            differentials[i],
+                            "the budget whose largest share is taken decides, equal shares are the same",
+                        )
+                    }),
+                }
+            }
         }
+    }
+
+    /// The row between two consecutive nodes of the fit that holds `u`, at a node the one behind it.
+    fn row_at(&self, u: f64) -> Range {
+        let after = self
+            .stations
+            .partition_point(|node| total_order_key(node.u) <= total_order_key(u));
+        let i = after.clamp(1, self.stations.len() - 1);
+        Range::new(self.stations[i - 1].u, self.stations[i].u)
     }
 
     /// Compare the entire fitted row. The stations come from this trial,
@@ -637,15 +782,9 @@ impl Net {
         build.verify_row(row, ends, enclose, |_, _| {})
     }
 
-    /// Require both contact images on the solver supports to agree to
-    /// second order with their parameter lines on the net. The proofs are
-    /// kept with the strip ([`Spring::verify_kept`]).
-    fn check_contacts(&self, interval: (f64, f64)) -> Result<(), SectionRejection> {
-        let span = Range::new(interval.0, interval.1);
-        for side in [SupportSide::Left, SupportSide::Right] {
-            self.springs[side.index()].verify_kept(&self.strip, side, span, span)?;
-        }
-        Ok(())
+    /// Both contacts over the row between the nodes `interval` ([`Spring::check_contacts`]).
+    pub(super) fn check_contacts(&self, interval: (f64, f64)) -> Result<(), SectionRejection> {
+        Spring::check_contacts(&self.springs, &self.strip, interval)
     }
 }
 
@@ -658,20 +797,22 @@ impl Build<'_> {
     /// stations use the solver's support coordinates.
     ///
     /// # Errors
-    /// The first failed march, layout or interpolation, or an interval
-    /// whose section, spring or additional check remains unresolved.
+    /// The first failed march, layout or interpolation, a station that
+    /// misses what `demand` asks at the finest grid, or an interval whose
+    /// `check` remains unresolved.
     ///
     /// # Cost
-    /// The checks of the rows of a trial, the contacts and `check`, side
-    /// by side on the threads of the pool ([`pm_trace::map_slots`]). The
-    /// strips of the trials share `contacts`, which keeps their contact
-    /// proofs ([`Net::check_contacts`]).
+    /// The checks of the rows of a trial side by side on the threads of the
+    /// pool ([`pm_trace::map_slots`]). The strips of the trials share
+    /// `contacts`, which keeps the contact proofs that `check` asks for
+    /// ([`Net::check_contacts`]).
     pub(super) fn curvature_fit<R>(
         &self,
         shape: f64,
         limits: Ends<'_>,
         ends: &[f64],
         contacts: &Arc<KeptContacts>,
+        demand: StationDemand,
         check: impl Fn(&Net, (f64, f64)) -> Result<R, SectionRejection> + Sync,
     ) -> Result<(Vec<Net>, Vec<R>), SectionRejection>
     where
@@ -710,7 +851,7 @@ impl Build<'_> {
                         let (lo, hi) = net.spline().u_knots().range();
                         let station = CurvatureStation::on_interval(supports, s, shape, Range::new(lo, hi))
                             .map_err(|error| SectionRejection::Layout { at: s.u, error })?;
-                        Ok(net.measure(s, &station))
+                        Ok(net.measure(s, &station, demand))
                     },
                     Result::is_err,
                 )
@@ -719,7 +860,6 @@ impl Build<'_> {
             |nets, intervals| {
                 pm_trace::map_slots(Module::GeometricAlgorithms, intervals, |&interval| {
                     let net = Net::containing(nets, Range::new(interval.0, interval.1).middle());
-                    net.check_contacts(interval)?;
                     check(net, interval)
                 })
             },

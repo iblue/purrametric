@@ -29,12 +29,14 @@ use pm_features::{
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
+use pm_geometry::{Continuity, JOINT_LIMITS};
 use pm_naming::{Name, NameError};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_MAX_SPANS, FreeformError, ImportError,
-    KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError,
-    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
+    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ClosedGap, ExtendError, FREEFORM_MAX_SPANS,
+    FreeformError, GapClosing, GroupError, ImportError, KnitError, LoftError, MeowError, NetFailure, NoChartReason,
+    OffsetFacesError, OpenEnd, ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError,
+    SkinError, SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -45,6 +47,20 @@ use pm_topology::ImageError;
 use crate::form::wire_parameter;
 use crate::interference::InterferenceRefusal;
 use crate::names::NameTable;
+
+/// Percent per share: a unit conversion.
+const PERCENT: f64 = 100.0;
+
+/// The name of a level of continuity in a code, and the value `measured` of it ([`pm_analysis::MissedOrder::value`]) as
+/// the user reads it: a gap in mm, an angle in degrees, a relative difference of curvatures or of their rates in percent.
+fn level_number(level: Continuity, measured: f64) -> (&'static str, f64) {
+    match level {
+        Continuity::G0 => ("G0", measured),
+        Continuity::G1 => ("G1", measured.to_degrees()),
+        Continuity::G2 => ("G2", measured * PERCENT),
+        Continuity::G3 => ("G3", measured * PERCENT),
+    }
+}
 
 /// The code and the data of an error while it is described.
 #[derive(Debug, Default)]
@@ -123,6 +139,32 @@ impl Coded for FeatureError {
             FeatureError::Operation(failure) => failure.describe(data),
             FeatureError::Sketch(error) => error.describe(data),
             FeatureError::Check(failure) => failure.describe(data),
+            FeatureError::Optimization(failure) => {
+                use pm_features::optimization::solver::Failure;
+                data.segment("Optimization").segment(match failure {
+                    Failure::Solid => "Solid",
+                    Failure::ForeignFace => "ForeignFace",
+                    Failure::Direction => "Direction",
+                    Failure::Material => "Material",
+                    Failure::Quantity => "Quantity",
+                    Failure::Resolution => "Resolution",
+                    Failure::Shapes => "Shapes",
+                    Failure::Conflict => "Conflict",
+                    Failure::Fixture => "Fixture",
+                    Failure::Load => "Load",
+                    Failure::FlatFace => "FlatFace",
+                    Failure::Circle => "Circle",
+                    Failure::Disconnected => "Disconnected",
+                    Failure::Equilibrium => "Equilibrium",
+                    Failure::Convergence => "Convergence",
+                    Failure::Mass => "Mass",
+                    Failure::Stress => "Stress",
+                    Failure::Displacement => "Displacement",
+                    Failure::Unsupported => "Unsupported",
+                    Failure::Region => "Region",
+                    Failure::Surface => "Surface",
+                });
+            }
             FeatureError::Subd(failure) => {
                 data.segment("Subd");
                 failure.describe(data);
@@ -578,6 +620,21 @@ impl Coded for ParameterError {
             ParameterError::RadiusOutOfRange { entry, value } => {
                 data.segment("RadiusOutOfRange").index(entry + 1).number(*value);
             }
+            ParameterError::SoftnessOutOfRange { value } => {
+                data.segment("SoftnessOutOfRange").number(*value);
+            }
+            ParameterError::CornersNotFour { count } => {
+                data.segment("CornersNotFour").index(*count);
+            }
+            ParameterError::JointOutOfRange { condition, value } => {
+                data.segment("JointOutOfRange").index(condition + 1).number(*value);
+            }
+            ParameterError::InvalidLayer { layer } => {
+                data.segment("InvalidLayer").index(layer + 1);
+            }
+            ParameterError::InvalidStroke { stroke } => {
+                data.segment("InvalidStroke").index(stroke + 1);
+            }
             ParameterError::EditsNeedOneFace { count } => {
                 data.segment("EditsNeedOneFace").index(*count);
             }
@@ -677,6 +734,9 @@ impl Coded for ParameterError {
             ParameterError::NothingSplit { sketch } => {
                 data.segment("NothingSplit").objects([sketch]);
             }
+            ParameterError::LineCutsNothing { face } => {
+                data.segment("LineCutsNothing").objects([face]);
+            }
             ParameterError::EmptyScope => {
                 data.segment("EmptyScope");
             }
@@ -715,6 +775,15 @@ impl Coded for ParameterError {
             }
             ParameterError::NothingTrimmed(sheets) => {
                 data.segment("NothingTrimmed").objects(sheets);
+            }
+            ParameterError::NothingDivided(sheets) => {
+                data.segment("NothingDivided").objects(sheets);
+            }
+            ParameterError::NothingEnclosed(sheets) => {
+                data.segment("NothingEnclosed").objects(sheets);
+            }
+            ParameterError::PiecesCrowded(faces) => {
+                data.segment("PiecesCrowded").objects(faces);
             }
             ParameterError::NothingToUnknit(objects) => {
                 data.segment("NothingToUnknit").objects(objects);
@@ -872,6 +941,9 @@ impl Coded for ReferenceError {
             ReferenceError::Lost => {
                 data.segment("Lost");
             }
+            ReferenceError::NotFlat { deviation } => {
+                data.segment("NotFlat").number(*deviation);
+            }
             ReferenceError::Unclear(candidates) => {
                 data.segment("Unclear").objects(candidates);
             }
@@ -928,7 +1000,10 @@ impl Coded for OperationFailure {
                     PatchError::Skin(SkinError::SurfaceEnds(_)) => "SurfaceEnds",
                     PatchError::Skin(SkinError::Collapses(_)) => "Collapses",
                     PatchError::Skin(
-                        SkinError::VertexSplits(_) | SkinError::OverlapsAtRim(_) | SkinError::Unclosed(_),
+                        SkinError::VertexSplits(_)
+                        | SkinError::VertexEnds { .. }
+                        | SkinError::OverlapsAtRim(_)
+                        | SkinError::Unclosed(_),
                     ) => "DoesNotClose",
                     PatchError::Skin(SkinError::EdgeLost(_)) => "EdgeEnds",
                     PatchError::Skin(SkinError::Steps(_)) => "Steps",
@@ -940,7 +1015,11 @@ impl Coded for OperationFailure {
                 data.segment("Offset").segment("NothingLeft").number(*reach);
             }
             OperationError::OffsetFaces(OffsetFacesError::Skin(error)) | OperationError::Skin(error) => {
+                skin_numbers(error, data);
                 data.segment("Offset").segment(skin_segment(error));
+            }
+            OperationError::UnevenWall(_) => {
+                data.segment("Offset").segment("UnevenWall");
             }
             OperationError::Rebuild(error) => {
                 data.segment("Offset").segment(match error {
@@ -962,13 +1041,38 @@ impl Coded for OperationFailure {
                 });
             }
             OperationError::Thicken(error) => {
+                match error {
+                    ThickenError::FacesPart { angle, .. } => {
+                        data.number(*angle);
+                    }
+                    ThickenError::Skin(error) => skin_numbers(error, data),
+                    ThickenError::SidesDoNotClose(_) | ThickenError::SideFails(_) => {}
+                }
                 data.segment("Thicken").segment(match error {
                     // The two images of one face, on the two sides of the sheet.
                     ThickenError::Skin(SkinError::Crosses(a, b)) if a == b => "LayersCross",
                     ThickenError::Skin(error) => skin_segment(error),
+                    ThickenError::FacesPart { .. } => "FacesPart",
                     ThickenError::SidesDoNotClose(_) => "SidesDoNotClose",
                     ThickenError::SideFails(_) => "SideFails",
                 });
+            }
+            OperationError::ParameterCut(error) => {
+                data.segment("ParameterCut");
+                match &**error {
+                    ParameterCutError::AtPole => {
+                        data.segment("AtPole");
+                    }
+                    ParameterCutError::IntersectionFailed(why) => {
+                        data.segment("IntersectionFailed").segment(intersection_why(why));
+                    }
+                    ParameterCutError::Crowded(GroupError::ToleranceExceeded(_, needed)) => {
+                        data.segment("ToleranceExceeded").number(*needed);
+                    }
+                    ParameterCutError::Crowded(GroupError::BelowMinimumSize(..)) => {
+                        data.segment("BelowMinimumSize");
+                    }
+                }
             }
             OperationError::Knit(error) => {
                 data.segment("Knit");
@@ -988,6 +1092,15 @@ impl Coded for OperationFailure {
                     KnitError::NotClosed(_) => {
                         data.segment("NotClosed");
                     }
+                    KnitError::Tangent(_) => {
+                        data.segment("Tangent");
+                    }
+                    KnitError::Pinched(_) => {
+                        data.segment("Pinched");
+                    }
+                    KnitError::Unresolved(_) => {
+                        data.segment("Unresolved");
+                    }
                     KnitError::ToleranceExceeded(_, needed) => {
                         data.segment("ToleranceExceeded").number(*needed);
                     }
@@ -1003,14 +1116,25 @@ impl Coded for OperationFailure {
                 }
             }
             OperationError::Planar(error) => {
-                data.segment("Planar").segment(match error {
-                    PlanarError::NotClosed(_) => "NotClosed",
-                    PlanarError::NotAChain(_) => "NotAChain",
-                    PlanarError::Crosses(..) => "Crosses",
-                    PlanarError::NoArea(_) => "NoArea",
-                    PlanarError::NotPlanar(Some(_)) => "NotPlanar",
-                    PlanarError::NotPlanar(None) => "NoPlane",
-                });
+                data.segment("Planar");
+                match error {
+                    PlanarError::NotClosed(open) => open.describe(data),
+                    PlanarError::NotAChain(_) => {
+                        data.segment("NotAChain");
+                    }
+                    PlanarError::Crosses(..) => {
+                        data.segment("Crosses");
+                    }
+                    PlanarError::NoArea(_) => {
+                        data.segment("NoArea");
+                    }
+                    PlanarError::NotPlanar(Some(_)) => {
+                        data.segment("NotPlanar");
+                    }
+                    PlanarError::NotPlanar(None) => {
+                        data.segment("NoPlane");
+                    }
+                }
             }
             OperationError::PipeCut(error) => {
                 data.segment("PipeCut");
@@ -1062,17 +1186,45 @@ impl Coded for OperationFailure {
                     FreeformError::FreeOnSharedEdge { .. } => {
                         data.segment("FreeOnSharedEdge");
                     }
+                    FreeformError::EditsOnPieces { .. } => {
+                        data.segment("EditsOnPieces");
+                    }
                     FreeformError::NoCommonTangentPlane { .. } => {
                         data.segment("NoCommonTangentPlane");
                     }
                     FreeformError::NoTarget { .. } => {
                         data.segment("NoTarget");
                     }
-                    FreeformError::EdgeOff { gap, .. } => {
-                        data.segment("EdgeOff").number(gap).number(MAX_LOCAL_TOL);
+                    FreeformError::EdgeOff { gap, most, .. } => {
+                        data.segment("EdgeOff").number(gap).number(most);
+                    }
+                    FreeformError::TargetRefused { reason, .. } => {
+                        data.segment("TargetRefused").segment(match reason {
+                            TargetReason::Shared => "Shared",
+                            TargetReason::OnRebuilt => "OnRebuilt",
+                            TargetReason::NoFace => "NoFace",
+                            TargetReason::NothingBeside => "NothingBeside",
+                        });
+                    }
+                    FreeformError::CornersNotOnFace { .. } => {
+                        data.segment("CornersNotOnFace");
+                    }
+                    FreeformError::LayerFolds { .. } => {
+                        data.segment("LayerFolds");
+                    }
+                    FreeformError::EdgeFolds { order, .. } => {
+                        data.segment("EdgeFolds").segment(level_number(order, 0.0).0);
+                    }
+                    FreeformError::EndsDiffer { order, .. } => {
+                        data.segment("EndsDiffer").segment(level_number(order, 0.0).0);
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
-                        data.segment("ContinuityMissed").index(order.order()).number(measured);
+                        let (level, measured) = level_number(order, measured);
+                        let (_, limit) = level_number(order, JOINT_LIMITS.of(order));
+                        data.segment("ContinuityMissed")
+                            .segment(level)
+                            .number(measured)
+                            .number(limit);
                     }
                     FreeformError::CornerOffTangent { angle, .. } => {
                         // In degrees, as the user reads angles.
@@ -1087,7 +1239,7 @@ impl Coded for OperationFailure {
                     FreeformError::Crosses { .. } => {
                         data.segment("Crosses");
                     }
-                    FreeformError::NotSymmetric { entry } => {
+                    FreeformError::NotSymmetric { entry, .. } => {
                         data.segment("NotSymmetric").index(entry + 1);
                     }
                     FreeformError::ToleranceNotReached { deviation, .. } => {
@@ -1106,24 +1258,44 @@ impl Coded for OperationFailure {
                     FreeformError::NetNotOrdered { deviation: None, .. } => {
                         data.segment("NetNeverOrdered").index(FREEFORM_MAX_SPANS);
                     }
+                    FreeformError::SidesNotOrdered { .. } => {
+                        data.segment("SidesNotOrdered").index(FREEFORM_MAX_SPANS);
+                    }
                     FreeformError::NotConverged { .. } => {
                         data.segment("NotConverged");
                     }
                 }
             }
-            OperationError::Meow(error) => {
-                data.segment("Meow").segment(match error {
-                    MeowError::NotClosed(_) => "NotClosed",
-                    MeowError::NotAChain(_) => "NotAChain",
-                    MeowError::TooManyChains => "TooManyChains",
-                    MeowError::Fill(MeowFailure::NoDomain) => "NoDomain",
-                    MeowError::Fill(MeowFailure::Singular) => "Singular",
-                    MeowError::Fill(MeowFailure::ContinuityNotMet) => "ContinuityNotMet",
-                    MeowError::Fill(MeowFailure::Folds) => "Folds",
-                    MeowError::Fill(MeowFailure::Surface) => "Surface",
-                    MeowError::Fill(MeowFailure::Invalid) => "Invalid",
-                    MeowError::Fill(MeowFailure::OffEdges) => "OffEdges",
+            OperationError::Meow(MeowError::Net(failure)) => {
+                data.segment("Meow").segment("Net").segment(match failure {
+                    NetFailure::NoSides => "NoSides",
+                    NetFailure::OffPiece { .. } => "OffPiece",
+                    NetFailure::Folds => "Folds",
+                    NetFailure::NotFitted => "NotFitted",
                 });
+                if let NetFailure::OffPiece { gap, .. } = failure {
+                    data.number(*gap);
+                }
+            }
+            OperationError::Meow(error) => {
+                data.segment("Meow");
+                match error {
+                    MeowError::Net(_) => unreachable!("the arm before takes the nets"),
+                    MeowError::NotClosed(open) => open.describe(data),
+                    MeowError::NotAChain(_) => {
+                        data.segment("NotAChain");
+                    }
+                    MeowError::TooManyChains => {
+                        data.segment("TooManyChains");
+                    }
+                    MeowError::Fill(failure) => failure.describe(data),
+                    MeowError::OverGap(gap, failure) => {
+                        // The code of the failure follows whole, as of an error that is wrapped.
+                        data.segment("OverGap").number(gap.length);
+                        data.segment("Operation").segment("Meow");
+                        failure.describe(data);
+                    }
+                }
             }
             OperationError::LineCrossings(error) => {
                 data.segment("LineCrossings");
@@ -1139,6 +1311,39 @@ impl Coded for OperationFailure {
         }
         data.objects(&self.objects);
         data.position = self.position;
+    }
+}
+
+/// The piece whose end is loose and what lies next to it come as the objects of the failure, the end as its position.
+impl Coded for OpenEnd {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("NotClosed");
+        match &self.beside {
+            BesideEnd::Nothing => {}
+            BesideEnd::Apart { distance, .. } => {
+                data.segment("Apart").number(*distance);
+            }
+            BesideEnd::On { closes: true, .. } => {
+                data.segment("OnClosed");
+            }
+            BesideEnd::On { closes: false, .. } => {
+                data.segment("OnPiece");
+            }
+        }
+    }
+}
+
+impl Coded for MeowFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment(match self {
+            MeowFailure::NoDomain => "NoDomain",
+            MeowFailure::Singular => "Singular",
+            MeowFailure::ContinuityNotMet => "ContinuityNotMet",
+            MeowFailure::Folds => "Folds",
+            MeowFailure::Surface => "Surface",
+            MeowFailure::Invalid => "Invalid",
+            MeowFailure::OffEdges => "OffEdges",
+        });
     }
 }
 
@@ -1177,6 +1382,12 @@ impl Coded for SweepError {
             }
             SweepError::Reverses(segment) => {
                 data.segment("Reverses").number(f64::from(*segment));
+            }
+            SweepError::AlongProfile(segment) => {
+                data.segment("AlongProfile").number(f64::from(*segment));
+            }
+            SweepError::ClosedPath => {
+                data.segment("ClosedPath");
             }
             SweepError::Folds(segment) => {
                 data.segment("Folds").number(f64::from(*segment));
@@ -1283,12 +1494,20 @@ impl Coded for LoftError {
     }
 }
 
+/// Appends the numbers of a failure of a skin: how far its faces have moved when a vertex is gone, in mm.
+fn skin_numbers(error: &SkinError, data: &mut ErrorData) {
+    if let SkinError::VertexEnds { at, .. } = error {
+        data.number(*at);
+    }
+}
+
 /// The segment of the code of a failure of a skin, behind that of the operation that took the skin.
 fn skin_segment(error: &SkinError) -> &'static str {
     match error {
         SkinError::SurfaceEnds(_) => "SurfaceEnds",
         SkinError::Collapses(_) => "Collapses",
         SkinError::VertexSplits(_) => "VertexSplits",
+        SkinError::VertexEnds { .. } => "VertexEnds",
         SkinError::OverlapsAtRim(_) => "OverlapsAtRim",
         SkinError::EdgeLost(_) => "EdgeLost",
         SkinError::Steps(_) => "Steps",
@@ -1382,6 +1601,9 @@ impl Coded for BlendError {
             }
             BlendError::NoCap(_) => {
                 data.segment("NoCap");
+            }
+            BlendError::SheetOpen(..) => {
+                data.segment("SheetOpen");
             }
             BlendError::WallBeyondEnd(..) => {
                 data.segment("WallBeyondEnd");
@@ -1539,6 +1761,9 @@ impl Coded for SketchError {
             SketchError::PlanarOnly(name) => {
                 data.segment("PlanarOnly").objects(name.iter());
             }
+            SketchError::NotInOnePlane(names) => {
+                data.segment("NotInOnePlane").objects(names);
+            }
             SketchError::SpatialOnly(name) => {
                 data.segment("SpatialOnly").objects([name]);
             }
@@ -1654,7 +1879,8 @@ impl Coded for CheckFailure {
     }
 }
 
-/// The warning `warning` as data, as an error of the kernel without a place: a code with the objects it names. The
+/// The warning `warning` as data, as an error of the kernel: a code with the objects it names and, where it has one, its
+/// place. The
 /// text comes from the UI, as for an error, under `warning.<code>`.
 pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorView {
     match warning {
@@ -1706,10 +1932,61 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             numbers: Vec::new(),
             position: None,
         },
+        FeatureWarning::GuideEdgeTaken { edge } => ErrorView {
+            code: "Loft.GuideEdgeTaken".to_string(),
+            objects: vec![names.id(edge)],
+            numbers: Vec::new(),
+            position: None,
+        },
+        FeatureWarning::BoundaryGapClosed(ClosedGap {
+            between,
+            at,
+            length,
+            closing,
+        }) => ErrorView {
+            code: match closing {
+                GapClosing::Rim => "Meow.GapClosedAlongRim",
+                GapClosing::Line => "Meow.GapClosedByLine",
+                GapClosing::Vertex => "Meow.GapClosedByVertex",
+            }
+            .to_string(),
+            objects: between.iter().map(|source| names.id(source)).collect(),
+            numbers: vec![*length],
+            position: Some([at.x, at.y, at.z]),
+        },
         FeatureWarning::ConditionUnused { edge } => ErrorView {
             code: "Freeform.ConditionUnused".to_string(),
             objects: vec![names.id(edge)],
             numbers: Vec::new(),
+            position: None,
+        },
+        FeatureWarning::TakenOff {
+            face,
+            edge,
+            gap,
+            most,
+            jumps_both_ways,
+        } => ErrorView {
+            code: match jumps_both_ways {
+                false => "Freeform.TakenOff",
+                true => "Freeform.TakenOffUncut",
+            }
+            .to_string(),
+            objects: vec![names.id(face), names.id(edge)],
+            numbers: vec![*gap, *most],
+            position: None,
+        },
+        FeatureWarning::ContinuityMissed { edge, order, measured } => ErrorView {
+            code: format!("Freeform.ContinuityMissed.{}", level_number(*order, *measured).0),
+            objects: vec![names.id(edge)],
+            numbers: vec![level_number(*order, *measured).1],
+            position: None,
+        },
+        FeatureWarning::CornerOffTangent { edge, angle } => ErrorView {
+            code: "Freeform.CornerOffTangent".to_string(),
+            objects: vec![names.id(edge)],
+            // In degrees, as the user reads angles.
+            numbers: vec![angle.to_degrees()],
             position: None,
         },
         FeatureWarning::EditsReplaced { entry } => ErrorView {
@@ -2811,11 +3088,12 @@ mod tests {
     }
 
     #[test]
-    fn a_move_face_codes_its_offset_and_the_round_it_cannot_build_again_with_their_objects() {
+    fn the_offset_of_a_solid_and_the_round_it_cannot_build_again_are_coded_with_their_objects() {
         // The failures of a Move Face on the ball and the column: the moved faces no longer meet along an edge, the
-        // edges of a face pass each other, a round taken out cannot be built again. Each names its objects.
+        // edges of a face pass each other, a round taken out cannot be built again; and that of a Hollow whose wall is
+        // uneven. Each names its objects.
         use pm_arena::Id;
-        use pm_operations::{BlendError, RebuildError};
+        use pm_operations::{BlendError, RebuildError, SkinFace};
         use pm_topology::{EdgeId, FaceId, VertexId};
         let mut names = NameTable::new();
         let round = Name::numbered(None, Token::Fillet, 1);
@@ -2836,14 +3114,19 @@ mod tests {
                 "Operation.Offset.SurfaceEnds",
             ),
             (
+                OperationError::UnevenWall(SkinFace::Step(EdgeId::from_index(7))),
+                face(),
+                "Operation.Offset.UnevenWall",
+            ),
+            (
                 OperationError::OffsetFaces(OffsetFacesError::Skin(SkinError::SurfaceEnds(FaceId::from_index(0)))),
                 face(),
                 "Operation.Offset.SurfaceEnds",
             ),
             (
                 OperationError::Thicken(ThickenError::Skin(SkinError::Crosses(
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
                 ))),
                 face(),
                 "Operation.Thicken.LayersCross",
@@ -2873,6 +3156,69 @@ mod tests {
             assert_eq!(view.code, code);
             assert_eq!(view.objects, vec![names.id(&object)], "{code}");
         }
+    }
+
+    #[test]
+    fn a_vertex_that_is_gone_on_the_way_tells_how_far_its_faces_had_moved() {
+        use pm_arena::Id;
+        use pm_topology::VertexId;
+
+        let error = SkinError::VertexEnds {
+            vertex: VertexId::from_index(4),
+            at: 1.25,
+        };
+        for (operation, error, code) in [
+            (
+                OperationKind::OffsetFaces,
+                OperationError::OffsetFaces(OffsetFacesError::Skin(error)),
+                "Operation.Offset.VertexEnds",
+            ),
+            (
+                OperationKind::Thicken,
+                OperationError::Thicken(ThickenError::Skin(error)),
+                "Operation.Thicken.VertexEnds",
+            ),
+        ] {
+            let mut names = NameTable::new();
+            let failure = OperationFailure {
+                operation,
+                error,
+                objects: vec![face()],
+                position: None,
+            };
+            let view = error_view(&FeatureError::Operation(failure), &mut names);
+            assert_eq!((view.code.as_str(), view.numbers), (code, vec![1.25]));
+        }
+    }
+
+    #[test]
+    fn faces_that_part_in_a_wall_tell_their_edge_the_place_and_the_angle() {
+        use pm_arena::Id;
+        use pm_topology::EdgeId;
+
+        let mut names = NameTable::new();
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let error = ThickenError::FacesPart {
+            edge: EdgeId::from_index(3),
+            at: 0.5,
+            angle: 2.5,
+        };
+        let failure = OperationFailure {
+            operation: OperationKind::Thicken,
+            error: OperationError::Thicken(error),
+            objects: vec![face()],
+            position: Some(at),
+        };
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers, view.position),
+            (
+                "Operation.Thicken.FacesPart",
+                names.ids(&[face()]),
+                vec![2.5],
+                Some([1.0, 2.0, 3.0])
+            ),
+        );
     }
 
     #[test]
@@ -3170,6 +3516,29 @@ mod tests {
     }
 
     #[test]
+    fn an_end_in_the_opening_of_a_sheet_is_named_by_its_vertex_and_the_free_edge() {
+        let (end, free) = (
+            Name::numbered(None, Token::Point, 5),
+            Name::numbered(None, Token::Line, 6),
+        );
+        let error = BlendError::SheetOpen(
+            <pm_topology::VertexId as pm_arena::Id>::from_index(3),
+            <pm_topology::EdgeId as pm_arena::Id>::from_index(4),
+        );
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(error)),
+            objects: vec![end.clone(), free.clone()],
+            position: Some(Vec3::X),
+        };
+        let mut names = NameTable::new();
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.SheetOpen");
+        assert_eq!(view.objects, vec![names.id(&end), names.id(&free)]);
+        assert_eq!(view.position, Some([1.0, 0.0, 0.0]));
+    }
+
+    #[test]
     fn an_unverified_boundary_does_not_claim_a_tolerance_violation() {
         let edge = <pm_topology::EdgeId as pm_arena::Id>::from_index(3);
         let interval = pm_geometric_algorithms::UnverifiedInterval {
@@ -3394,7 +3763,7 @@ mod tests {
     #[test]
     fn a_freeform_codes_its_failures_and_warnings_with_entries_numbered_from_one() {
         use pm_arena::Id;
-        use pm_geometry::Continuity;
+        use pm_geometry::{Continuity, JOINT_LIMITS};
         use pm_topology::{EdgeId, FaceId};
 
         let mut names = NameTable::new();
@@ -3417,9 +3786,13 @@ mod tests {
                 vec![],
             ),
             (
-                FreeformError::EdgeOff { edge, gap: 0.25 },
+                FreeformError::EdgeOff {
+                    edge,
+                    gap: 0.25,
+                    most: 0.125,
+                },
                 "Operation.Freeform.EdgeOff",
-                vec![0.25, MAX_LOCAL_TOL],
+                vec![0.25, 0.125],
             ),
             (
                 FreeformError::ToleranceNotReached {
@@ -3446,13 +3819,59 @@ mod tests {
                 vec![50.0],
             ),
             (
+                FreeformError::TargetRefused {
+                    edge,
+                    target: edge,
+                    reason: TargetReason::NothingBeside,
+                },
+                "Operation.Freeform.TargetRefused.NothingBeside",
+                vec![],
+            ),
+            (
+                FreeformError::EdgeFolds {
+                    face: face_id,
+                    edge,
+                    order: Continuity::G3,
+                },
+                "Operation.Freeform.EdgeFolds.G3",
+                vec![],
+            ),
+            (
+                FreeformError::EndsDiffer {
+                    face: face_id,
+                    edge,
+                    order: Continuity::G2,
+                },
+                "Operation.Freeform.EndsDiffer.G2",
+                vec![],
+            ),
+            (
                 FreeformError::ContinuityMissed {
                     edge,
                     order: Continuity::G1,
-                    measured: 0.5,
+                    measured: std::f64::consts::FRAC_PI_2,
                 },
-                "Operation.Freeform.ContinuityMissed",
-                vec![1.0, 0.5],
+                "Operation.Freeform.ContinuityMissed.G1",
+                vec![90.0, JOINT_LIMITS.angle.to_degrees()],
+            ),
+            (
+                FreeformError::ContinuityMissed {
+                    edge,
+                    order: Continuity::G2,
+                    measured: 0.25,
+                },
+                "Operation.Freeform.ContinuityMissed.G2",
+                vec![25.0, 0.5],
+            ),
+            (
+                FreeformError::SidesNotOrdered { face: face_id },
+                "Operation.Freeform.SidesNotOrdered",
+                vec![50.0],
+            ),
+            (
+                FreeformError::EditsOnPieces { face: face_id },
+                "Operation.Freeform.EditsOnPieces",
+                vec![],
             ),
             (
                 FreeformError::CornerOffTangent {
@@ -3479,7 +3898,10 @@ mod tests {
                 vec![3.0],
             ),
             (
-                FreeformError::NotSymmetric { entry: 0 },
+                FreeformError::NotSymmetric {
+                    face: face_id,
+                    entry: 0,
+                },
                 "Operation.Freeform.NotSymmetric",
                 vec![1.0],
             ),
@@ -3493,6 +3915,14 @@ mod tests {
                 ParameterError::SpansBelowCubic { degree: 2, spans: 3 },
                 "Parameter.SpansBelowCubic",
                 vec![2.0, 3.0],
+            ),
+            (
+                ParameterError::JointOutOfRange {
+                    condition: 0,
+                    value: -2.0,
+                },
+                "Parameter.JointOutOfRange",
+                vec![1.0, -2.0],
             ),
             (
                 ParameterError::NetToleranceTooFine { value: 1e-7 },
@@ -3523,11 +3953,94 @@ mod tests {
         }
         let view = warning_view(&FeatureWarning::PlaneNearCurves { deviation: 0.02 }, &mut names);
         assert_eq!((view.code.as_str(), view.numbers), ("Plane.CurvesNotFlat", vec![0.02]));
+        let other = Name::numbered(None, Token::Line, 1);
+        for (closing, code) in [
+            (GapClosing::Rim, "Meow.GapClosedAlongRim"),
+            (GapClosing::Line, "Meow.GapClosedByLine"),
+            (GapClosing::Vertex, "Meow.GapClosedByVertex"),
+        ] {
+            let gap = ClosedGap {
+                between: [face(), other.clone()],
+                at: Vec3::new(1.0, 2.0, 3.0),
+                length: 0.04,
+                closing,
+            };
+            let view = warning_view(&FeatureWarning::BoundaryGapClosed(gap), &mut names);
+            assert_eq!(
+                view,
+                ErrorView {
+                    code: code.to_string(),
+                    objects: vec![names.id(&face()), names.id(&other)],
+                    numbers: vec![0.04],
+                    position: Some([1.0, 2.0, 3.0]),
+                }
+            );
+        }
+        let gap = ClosedGap {
+            between: [face(), other],
+            at: Vec3::ZERO,
+            length: 0.005,
+            closing: GapClosing::Line,
+        };
+        let failure = OperationFailure {
+            operation: OperationKind::MeowFill,
+            objects: gap.between.to_vec(),
+            position: Some(gap.at),
+            error: OperationError::Meow(MeowError::OverGap(Box::new(gap), MeowFailure::OffEdges)),
+        };
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Meow.OverGap.Operation.Meow.OffEdges");
+        assert_eq!((view.objects.len(), view.numbers), (2, vec![0.005]));
+        let view = warning_view(&FeatureWarning::GuideEdgeTaken { edge: face() }, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Loft.GuideEdgeTaken", vec![names.id(&face())])
+        );
         let view = warning_view(&FeatureWarning::ConditionUnused { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),
             ("Freeform.ConditionUnused", vec![names.id(&face())])
         );
+        let missed = FeatureWarning::ContinuityMissed {
+            edge: face(),
+            order: Continuity::G1,
+            measured: std::f64::consts::FRAC_PI_2,
+        };
+        let view = warning_view(&missed, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Freeform.ContinuityMissed.G1", vec![90.0])
+        );
+        let missed = FeatureWarning::ContinuityMissed {
+            edge: face(),
+            order: Continuity::G2,
+            measured: 0.25,
+        };
+        assert_eq!(warning_view(&missed, &mut names).numbers, vec![25.0]);
+        let off = FeatureWarning::CornerOffTangent {
+            edge: face(),
+            angle: std::f64::consts::FRAC_PI_2,
+        };
+        let view = warning_view(&off, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Freeform.CornerOffTangent", vec![90.0])
+        );
+        for (jumps_both_ways, code) in [(false, "Freeform.TakenOff"), (true, "Freeform.TakenOffUncut")] {
+            let taken_off = FeatureWarning::TakenOff {
+                face: face(),
+                edge: Name::numbered(None, Token::Line, 1),
+                gap: 0.25,
+                most: 0.125,
+                jumps_both_ways,
+            };
+            let view = warning_view(&taken_off, &mut names);
+            let objects = vec![names.id(&face()), names.id(&Name::numbered(None, Token::Line, 1))];
+            assert_eq!(
+                (view.code.as_str(), view.objects, view.numbers),
+                (code, objects, vec![0.25, 0.125])
+            );
+        }
         let view = warning_view(&FeatureWarning::NetBound { face: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),
@@ -3584,6 +4097,98 @@ mod tests {
             let view = error_view(&failure, &mut names);
             assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
             assert_eq!(view.objects, vec![names.id(&face())]);
+        }
+    }
+
+    #[test]
+    fn a_cut_along_a_line_of_a_surface_codes_its_failures_with_the_tolerance_they_name() {
+        use pm_arena::Id;
+        use pm_numerics::Vec3;
+        use pm_topology::VertexId;
+
+        let mut names = NameTable::new();
+        let (a, b) = (VertexId::from_index(1), VertexId::from_index(2));
+        for (error, code, numbers) in [
+            (ParameterCutError::AtPole, "Operation.ParameterCut.AtPole", vec![]),
+            (
+                ParameterCutError::Crowded(GroupError::ToleranceExceeded(Vec3::ZERO, 0.25)),
+                "Operation.ParameterCut.ToleranceExceeded",
+                vec![0.25],
+            ),
+            (
+                ParameterCutError::Crowded(GroupError::BelowMinimumSize(a, b)),
+                "Operation.ParameterCut.BelowMinimumSize",
+                vec![],
+            ),
+        ] {
+            let failure = FeatureError::Operation(OperationFailure {
+                operation: OperationKind::ParameterCut,
+                error: OperationError::ParameterCut(Box::new(error)),
+                objects: vec![face()],
+                position: None,
+            });
+            let view = error_view(&failure, &mut names);
+            assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
+            assert_eq!(view.objects, vec![names.id(&face())]);
+        }
+    }
+
+    #[test]
+    fn a_mutual_trim_codes_what_does_not_divide_what_crowds_and_a_piece_without_area() {
+        use pm_arena::Id;
+        use pm_topology::FaceId;
+
+        let mut names = NameTable::new();
+        let parameter = FeatureError::Parameter;
+        for (error, code) in [
+            (
+                parameter(ParameterError::NothingDivided(vec![face()])),
+                "Parameter.NothingDivided",
+            ),
+            (
+                parameter(ParameterError::PiecesCrowded(vec![face()])),
+                "Parameter.PiecesCrowded",
+            ),
+            (
+                FeatureError::Operation(OperationFailure {
+                    operation: OperationKind::MutualTrim,
+                    error: OperationError::Knit(Box::new(KnitError::Unresolved(FaceId::from_index(1)))),
+                    objects: vec![face()],
+                    position: None,
+                }),
+                "Operation.Knit.Unresolved",
+            ),
+        ] {
+            let view = error_view(&error, &mut names);
+            assert_eq!((view.code.as_str(), view.objects), (code, vec![names.id(&face())]));
+        }
+    }
+
+    #[test]
+    fn an_enclose_codes_what_closes_nothing_and_faces_that_leave_no_region_between_them() {
+        use pm_arena::Id;
+        use pm_topology::FaceId;
+
+        let mut names = NameTable::new();
+        let ids = vec![FaceId::from_index(1)];
+        let failed = |error: KnitError| {
+            FeatureError::Operation(OperationFailure {
+                operation: OperationKind::Enclose,
+                error: OperationError::Knit(Box::new(error)),
+                objects: vec![face()],
+                position: None,
+            })
+        };
+        for (error, code) in [
+            (
+                FeatureError::Parameter(ParameterError::NothingEnclosed(vec![face()])),
+                "Parameter.NothingEnclosed",
+            ),
+            (failed(KnitError::Tangent(ids.clone())), "Operation.Knit.Tangent"),
+            (failed(KnitError::Pinched(ids)), "Operation.Knit.Pinched"),
+        ] {
+            let view = error_view(&error, &mut names);
+            assert_eq!((view.code.as_str(), view.objects), (code, vec![names.id(&face())]));
         }
     }
 

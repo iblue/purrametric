@@ -21,6 +21,7 @@ export {
   type AppState,
   type Connection,
   createApp,
+  draftEdit,
   DRAG_TAG,
   type Inspected,
   type Evaluated,
@@ -30,7 +31,9 @@ export {
   type EvaluationKind,
   type EvaluationQuery,
   type Evaluations,
+  type ShownAnswer,
   EVALUATION_KINDS,
+  NO_CURVE_IMAGES,
   NO_EVALUATIONS,
   PREVIEW_TAG,
   REFRESH_DELAY_MS,
@@ -154,11 +157,14 @@ export {
   WORLD_TYPE,
   worldAmong,
 } from './debug-drawing';
+export { type DraftHistory, type DraftStep } from './draft-history';
 export {
   type DraftPick,
   type DraftPicks,
+  type CageStep,
   type FeatureDraft,
   isDecided,
+  solvedDraft,
   type Mode,
   MODEL_MODE,
   type PreviewAnswer,
@@ -233,6 +239,7 @@ export {
   NO_FINDINGS,
   selectedOfKind,
   selectionOf,
+  shownSubd,
   type SubdDisplay,
   type SubdRefusal,
   type SubdSelection,
@@ -255,9 +262,12 @@ export {
   sketchOfRegion,
   sketchCurves,
   sketchProfile,
+  startsReversed,
   type ViewObject,
   viewObjects,
   viewMiddle,
   viewPolylines,
   visibleViews,
 } from './views';
+
+export { studyInputs } from './optimization';

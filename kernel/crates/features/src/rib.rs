@@ -204,7 +204,7 @@ impl RibFeature {
         let (operation, first) = self.tool_operation();
         let targets = operation.resolve_scope(ctx, first)?;
         self.wall.check().map_err(FeatureError::Parameter)?;
-        let entry = ctx.input().sketch_at(chosen.sketch);
+        let entry = &*chosen.entry;
         let sketch = &entry.sketch;
         let contours = sketch.contours(&[], &chosen.entities).map_err(FeatureError::Sketch)?;
         let frame = *sketch.frame();

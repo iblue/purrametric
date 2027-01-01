@@ -8,6 +8,7 @@ import type {
   RequestError,
   Revived,
   UnwrapStageView,
+  XrayView,
 } from '@purrametric/protocol';
 import type { StrainQuantity } from '@purrametric/viewer/api';
 import type { Held, SafeStorage } from '@purrametric/store';
@@ -41,11 +42,19 @@ import type { Placing } from './assembly/shown';
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { ThemeChoice } from './theme';
+import { DEFAULT_FREEFORM_TOOLS, type FreeformTools } from './features/freeform-tools';
+import type { HandleValue } from './modes/handle-value';
 import { type ChamferOptions, DEFAULT_CHAMFER } from './modes/sketch/chamfer-tool';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import type { MirrorPicks } from './modes/sketch/mirror-tool';
 import type { PatternDraft } from './modes/sketch/pattern-draft';
 import type { WorkPlane } from './modes/sketch/space';
+import {
+  DEFAULT_HANDLE_SETTINGS,
+  HANDLE_SETTINGS_KEY,
+  type HandleSettings,
+  parseHandleSettings,
+} from './modes/subd/handle-settings';
 import {
   type BridgeEndOptions,
   DEFAULT_BRIDGE_END,
@@ -366,11 +375,21 @@ export interface UiState {
   readonly evaluateSettings: EvaluateSettings;
   /** The choices of the dialog of the export as STL, kept across reloads (see `keepStlSettings`). */
   readonly stlSettings: StlSettings;
+  /** The settings of the handle on the selection of a cage, kept across reloads (see `keepHandleSettings`). */
+  readonly handleSettings: HandleSettings;
   /**
    * The analysis that colours the faces, or none: one at a time. It stays on when its tool closes, until the user
    * switches it off, and also shows while a feature's page is open.
    */
-  readonly faceAnalysis: FaceAnalysisKind | null;
+  readonly faceAnalysis: FaceAnalysisKind | 'structural' | null;
+  /** A structural plot belongs to one optimization in one document. */
+  readonly structuralPlot: {
+    readonly document: number;
+    readonly feature: NameId;
+    readonly quantity: 'stress' | 'displacement';
+  } | null;
+  /** Which section of a feature page its tree entry opens. */
+  readonly featureSection: string | null;
   /**
    * The section view as the user set it last, or none before it was first opened; it is kept while the section is
    * hidden, so that it comes back where it was.
@@ -406,6 +425,10 @@ export interface UiState {
   /** The view selector while the 3D view shows it, or none; never restored across a reload. */
   readonly viewSelector: ViewSelectorState | null;
   readonly dimension: DimensionEditing | null;
+  /** How the handles of the open Freeform page work, and what is picked of its nets (see `freeformNetsController`). */
+  readonly freeform: FreeformTools;
+  /** The value of the handle dragged last in the 3D view, which the user can type (see `showHandleValue`), or none. */
+  readonly handleValue: HandleValue | null;
   /** The 3D view once the viewport created it, or none. */
   readonly viewer: Viewer | null;
   /** Set when the browser cannot run the 3D view (no WebGL 2). */
@@ -415,11 +438,19 @@ export interface UiState {
   /** The base plane under the pointer, in the view or the tree; base planes are values, not named objects. */
   readonly hoverPlane: BasePlane | null;
   /**
-   * The control point of the open Edit Curve page under the pointer: by its knob or the manipulator at it in the 3D
-   * view, or by the rows of a move acting on it on the page; control points are indices of the report, not named
-   * objects.
+   * The control point of the open Edit Curve page or of the X-Ray under the pointer: by its mark in the 3D view (its
+   * knob or the manipulator at it), or by the rows of the panel that stand for it; control points are indices of the
+   * report, not named objects.
    */
   readonly hoverControlPoint: number | null;
+  /** What the open X-Ray shows of an object, in its panel and in the 3D view, or none. */
+  readonly xray: Revived<XrayView> | null;
+  /**
+   * The control point the user picked in the X-Ray, in the list or in the 3D view, by its index.
+   *
+   * Invariant: none without a net in `xray`, otherwise one of its points; established by `showXray`.
+   */
+  readonly pickedControlPoint: number | null;
   /** The shape of a drawn debug value under the pointer, while the Debug tab is open. */
   readonly debugHover: DebugHover | null;
   /**
@@ -436,6 +467,8 @@ export type EvaluateTool =
   | 'interference'
   | 'section'
   | 'zebra'
+  | 'contours'
+  | 'sides'
   | 'draftAnalysis'
   | 'curvature'
   | 'comb'
@@ -450,6 +483,8 @@ export const EVALUATE_TOOLS: readonly EvaluateTool[] = [
   'interference',
   'section',
   'zebra',
+  'contours',
+  'sides',
   'draftAnalysis',
   'curvature',
   'comb',
@@ -472,7 +507,7 @@ export function isEvaluateTool(value: unknown): value is EvaluateTool {
 }
 
 /** The analyses that colour the faces, one at a time, each named as its tool of the Evaluate tab. */
-export type FaceAnalysisKind = 'zebra' | 'draftAnalysis' | 'curvature';
+export type FaceAnalysisKind = 'zebra' | 'contours' | 'sides' | 'draftAnalysis' | 'curvature';
 
 /**
  * The section view: the model cut by a base plane moved along its normal; the side the normal points to is cut away,
@@ -600,10 +635,22 @@ export function initialEvaluateSettings(preferences: Preferences | null): Evalua
  * None.
  */
 export function keepEvaluateSettings(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
+  return keepPreference(ui, preferences, EVALUATE_SETTINGS_KEY, (state) => state.evaluateSettings);
+}
+
+/**
+ * Stores what `read` finds in the state under `key` whenever it changes, until the returned function is called. A storage
+ * that refuses it keeps it for this page only.
+ */
+function keepPreference(
+  ui: StoreApi<UiState>,
+  preferences: Preferences | null,
+  key: string,
+  read: (state: UiState) => unknown,
+): () => void {
   return ui.subscribe((state, previous) => {
-    if (state.evaluateSettings !== previous.evaluateSettings) {
-      // A storage that refuses them keeps the settings for this page only.
-      preferences?.write(EVALUATE_SETTINGS_KEY, JSON.stringify(state.evaluateSettings));
+    if (read(state) !== read(previous)) {
+      preferences?.write(key, JSON.stringify(read(state)));
     }
   });
 }
@@ -621,6 +668,24 @@ export function changeEvaluateSettings<K extends keyof EvaluateSettings>(
 ): void {
   const settings = ui.getState().evaluateSettings;
   ui.setState({ evaluateSettings: { ...settings, [tool]: { ...settings[tool], ...change } } });
+}
+
+/** The numbers of control points of the net of `xray`, to be compared; none without a net. */
+function netSize(xray: Revived<XrayView>): string | null {
+  return xray.net?.counts.join('×') ?? null;
+}
+
+/**
+ * Shows `xray` in the X-Ray, or nothing. A picked control point stays while the net is of the same object with the same
+ * numbers of points, e.g. when the mesh is switched on or a feature moved the points; otherwise it is let go.
+ *
+ * # Preconditions
+ * None.
+ */
+export function showXray(ui: StoreApi<UiState>, xray: Revived<XrayView> | null): void {
+  const { xray: before, pickedControlPoint } = ui.getState();
+  const same = before !== null && before.object === xray?.object && netSize(before) === netSize(xray);
+  ui.setState({ xray, hoverControlPoint: null, pickedControlPoint: same ? pickedControlPoint : null });
 }
 
 /**
@@ -641,12 +706,29 @@ export function initialStlSettings(preferences: Preferences | null): StlSettings
  * None.
  */
 export function keepStlSettings(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
-  return ui.subscribe((state, previous) => {
-    if (state.stlSettings !== previous.stlSettings) {
-      // A storage that refuses them keeps the choices for this page only.
-      preferences?.write(STL_SETTINGS_KEY, JSON.stringify(state.stlSettings));
-    }
-  });
+  return keepPreference(ui, preferences, STL_SETTINGS_KEY, (state) => state.stlSettings);
+}
+
+/**
+ * The stored settings of the handle on the selection of a cage; every setting not stored, or stored invalid, is its
+ * default.
+ *
+ * # Preconditions
+ * None.
+ */
+export function initialHandleSettings(preferences: Preferences | null): HandleSettings {
+  return parseHandleSettings(preferences?.read(HANDLE_SETTINGS_KEY) ?? null);
+}
+
+/**
+ * Keeps the settings of the handle on the selection of a cage across reloads whenever they change, until the returned
+ * function is called.
+ *
+ * # Preconditions
+ * None.
+ */
+export function keepHandleSettings(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
+  return keepPreference(ui, preferences, HANDLE_SETTINGS_KEY, (state) => state.handleSettings);
 }
 
 /**
@@ -666,12 +748,7 @@ export function initialRecentCommands(preferences: Preferences | null): RecentCo
  * None.
  */
 export function keepRecentCommands(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
-  return ui.subscribe((state, previous) => {
-    if (state.recentCommands !== previous.recentCommands) {
-      // A storage that refuses them keeps the commands for this page only.
-      preferences?.write(RECENT_COMMANDS_KEY, JSON.stringify(state.recentCommands));
-    }
-  });
+  return keepPreference(ui, preferences, RECENT_COMMANDS_KEY, (state) => state.recentCommands);
 }
 
 /** The sizes of panels nobody dragged: the style's defaults. */
@@ -680,7 +757,14 @@ export const DEFAULT_PANELS: PanelSizes = { leftWidth: null, sourceHeight: null 
 /** What the UI's state starts with besides the language: what the page kept, and what the user's system asks for. */
 export interface UiStart extends Pick<
   UiState,
-  'panels' | 'evaluateSettings' | 'recentCommands' | 'stlSettings' | 'motion' | 'themeChoice' | 'systemTheme'
+  | 'panels'
+  | 'evaluateSettings'
+  | 'recentCommands'
+  | 'stlSettings'
+  | 'handleSettings'
+  | 'motion'
+  | 'themeChoice'
+  | 'systemTheme'
 > {
   /** The view before a reload, or none. */
   readonly recalled: ViewMemory | null;
@@ -693,6 +777,7 @@ const DEFAULT_START: UiStart = {
   evaluateSettings: DEFAULT_EVALUATE_SETTINGS,
   recentCommands: NO_RECENT_COMMANDS,
   stlSettings: DEFAULT_STL_SETTINGS,
+  handleSettings: DEFAULT_HANDLE_SETTINGS,
   motion: 'full',
   themeChoice: 'system',
   systemTheme: 'light',
@@ -706,10 +791,17 @@ const DEFAULT_START: UiStart = {
  * None.
  */
 export function createUiStore(locale: Locale, start: Partial<UiStart> = {}): StoreApi<UiState> {
-  const { panels, recalled, evaluateSettings, recentCommands, stlSettings, motion, themeChoice, systemTheme } = {
-    ...DEFAULT_START,
-    ...start,
-  };
+  const {
+    panels,
+    recalled,
+    evaluateSettings,
+    recentCommands,
+    stlSettings,
+    handleSettings,
+    motion,
+    themeChoice,
+    systemTheme,
+  } = { ...DEFAULT_START, ...start };
   return createStore<UiState>()(() => ({
     locale,
     commandTab: recalled?.commandTab ?? 'features',
@@ -757,7 +849,10 @@ export function createUiStore(locale: Locale, start: Partial<UiStart> = {}): Sto
     massDensity: DEFAULT_DENSITY,
     evaluateSettings,
     stlSettings,
+    handleSettings,
     faceAnalysis: null,
+    structuralPlot: null,
+    featureSection: null,
     section: null,
     sectionShown: false,
     pointerAt: null,
@@ -769,11 +864,15 @@ export function createUiStore(locale: Locale, start: Partial<UiStart> = {}): Sto
     placing: null,
     viewSelector: null,
     dimension: null,
+    freeform: DEFAULT_FREEFORM_TOOLS,
+    handleValue: null,
     viewer: null,
     viewerUnavailable: false,
     panels,
     hoverPlane: null,
     hoverControlPoint: null,
+    xray: null,
+    pickedControlPoint: null,
     debugHover: null,
     restoring:
       recalled === null

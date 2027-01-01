@@ -443,10 +443,14 @@ fn one_chain_of_a_sketch_is_one_section_and_three_curves_at_a_point_are_none() {
 
 #[test]
 fn chains_that_cross_without_a_common_point_are_two_sections_that_do_not_loft() {
-    // Two diagonals of a square, once in one plane and once with the ends of the second bent up beside the first.
-    let diagonal = [Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)];
-    for rise in [0.0, 1.0] {
-        let other = [Vec3::new(-1.0, 1.0, -rise), Vec3::new(1.0, -1.0, rise)];
+    // Two diagonals of a square, once in one plane and once with the ends of the second bent up beside the first: their
+    // centroids are one point, so the second lies in every plane through the first. The second is two lines of unequal
+    // length, whose centroid carries a rounding: it gives the loft no direction.
+    let places = [Vec3::ZERO, Vec3::new(0.1, 0.7, 0.3), Vec3::new(1234.1, -77.7, 5.3)];
+    for (rise, at) in [0.0, 1.0].into_iter().flat_map(|rise| places.map(|at| (rise, at))) {
+        let diagonal = [Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)].map(|p| p + at);
+        let [start, end] = [Vec3::new(-1.0, 1.0, -rise), Vec3::new(1.0, -1.0, rise)].map(|p| p + at);
+        let other = [start, start + (end - start) * 0.3, end];
         let (edits, lines) = chains_of_lines(&[(&diagonal, false), (&other, false)]);
         let mut part = Part::new(Arc::new(Collect::default()));
         let (sketch, names) = spatial_sketch(&mut part, &edits);
@@ -455,12 +459,8 @@ fn chains_that_cross_without_a_common_point_are_two_sections_that_do_not_loft() 
         let FeatureError::Operation(failure) = &error else {
             panic!("{error:?}");
         };
-        let expected = if rise > 0.0 {
-            LoftError::SectionAlongLoft(1)
-        } else {
-            LoftError::TooShort(1)
-        };
-        assert_eq!(failure.error, OperationError::Loft(Box::new(expected)));
+        let expected = OperationError::Loft(Box::new(LoftError::TooShort(1)));
+        assert_eq!(failure.error, expected, "rise {rise} at {at:?}");
     }
     // A line and a bent chain through one point of it, off the middle of either, where neither plane holds the course.
     let line = [Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, 3.0, 0.0)];

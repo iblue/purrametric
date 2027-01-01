@@ -1,0 +1,18 @@
+description = "The side of radius 40 of a block, rebuilt with degrees 5 and 3 and taken off the block as a sheet, is thickened by 10 on both sides: the lines at its corners hold the sides over all its Edges, and their Vertices the ends of these."
+
+# Checked by hand: the arc of radius 40 with the chord 2 · 29.86337 spans the angle a = 2 · asin(29.86337 / 40),
+# 1.685826, and the block is 200 long. The wall lies between the radii 30 and 50: a · 200 · (50² − 30²) / 2 =
+# 269732.1. Its area is a · 200 · (50 + 30) at the two layers, a · (50² − 30²) at the two arcs and 2 · 200 · 20 at
+# the straight sides, together 37670.5. The rebuilt sheet leaves the cylinder by 2.8e-4 at most. Two layers and four
+# sides are a block of 6 Faces, 12 Edges and 8 Vertices.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 269731.9881868916
+area = 37670.46219227907
+centroid = [-100.0, -0.00000000005355870170661516, 3.833419291736878]

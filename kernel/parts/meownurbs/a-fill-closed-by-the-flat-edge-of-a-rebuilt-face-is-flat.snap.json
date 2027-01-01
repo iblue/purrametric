@@ -1,0 +1,125 @@
+{
+  "test": "meownurbs/a-fill-closed-by-the-flat-edge-of-a-rebuilt-face-is-flat",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1365.6082200732294,
+      "centroid": [
+        0.0,
+        -6.809068382333162,
+        24.212851628941145
+      ],
+      "min": [
+        -0.00001,
+        -64.26820934268483,
+        0.003289984954724595
+      ],
+      "max": [
+        0.00001,
+        50.6500725780185,
+        48.422413272927564
+      ],
+      "faceNames": [
+        "PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)"
+      ]
+    },
+    {
+      "name": "MeowNurbs 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 5505.420364838998,
+      "centroid": [
+        0.0,
+        -6.809068381946091,
+        43.330182006067304
+      ],
+      "min": [
+        0.0,
+        -96.15113598770287,
+        -43.72746006015556
+      ],
+      "max": [
+        0.0,
+        82.53299922381069,
+        130.38782407229016
+      ],
+      "faceNames": [
+        "MeowNurbs 1 · Face(Sketch 2 / Line 1, Sketch 2 / Line 2, Sketch 2 / Line 3, PlanarSurface 1 · Copy(Sketch 1 / Arc 2))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 76,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 226,
+        "Projections": 20,
+        "SurfaceEvaluations": 60
+      }
+    },
+    {
+      "feature": "Freeform 1",
+      "counters": {
+        "CurveEvaluations": 459,
+        "LeafCopies": 8,
+        "MatrixRounds": 84,
+        "NewtonSolves": 38,
+        "NewtonSteps": 74,
+        "Projections": 77,
+        "RootSteps": 5,
+        "SurfaceEvaluations": 1760
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {
+        "CurveEvaluations": 12,
+        "SurfaceEvaluations": 12
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 10,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 3,
+        "MatrixRounds": 18
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 2930,
+        "Fits": 1,
+        "MatrixRounds": 144,
+        "NewtonSolves": 14,
+        "NewtonSteps": 24,
+        "Projections": 32,
+        "QuadratureIntervals": 2,
+        "SurfaceEvaluations": 4295
+      }
+    }
+  ]
+}

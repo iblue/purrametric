@@ -15,6 +15,7 @@ import {
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiState } from '../../ui-store';
+import { valuesOfSettings } from './handle-settings';
 import { firstFieldId, leaveFields, valuesFromSelection } from './tool-fields';
 import { activeTool, toolById } from './tool-registry';
 import {
@@ -27,6 +28,18 @@ import {
   selectedElements,
   type SubdTool,
 } from './tool';
+import { TRANSFORM_TOOL } from './tools-shape';
+
+/** The keys of the distinct vertices of the selected elements, as the cage has them. */
+export function verticesOfSelection(cage: HeldCage, selection: SubdSelection): ReadonlySet<number> {
+  const keys = new Set<number>();
+  for (const element of selection.values()) {
+    for (const key of vertexKeysOf(cage, element)) {
+      keys.add(key);
+    }
+  }
+  return keys;
+}
 
 /**
  * The centre of the selection: the mean of the positions of the distinct vertices of the selected elements, as the cage
@@ -37,12 +50,7 @@ import {
  * O(selected elements · their vertices).
  */
 export function centreOf(cage: HeldCage, selection: SubdSelection): Point | null {
-  const keys = new Set<number>();
-  for (const element of selection.values()) {
-    for (const key of vertexKeysOf(cage, element)) {
-      keys.add(key);
-    }
-  }
+  const keys = verticesOfSelection(cage, selection);
   let [x, y, z] = [0, 0, 0];
   for (const key of keys) {
     const vertex = cage.vertices.get(key);
@@ -100,10 +108,13 @@ export function toolEnabled(state: AppState, tool: SubdTool): boolean {
 export async function startTool(app: App, ui: StoreApi<UiState>, tool: SubdTool): Promise<void> {
   const before = app.store.getState();
   // The new feature takes the place of the selection, so what is selected is read before it is there.
-  const values = before.subd === null ? valuesFromSelection(tool, before) : defaultValues(tool);
+  const begun = before.subd === null ? valuesFromSelection(tool, before) : defaultValues(tool);
   if (before.subd === null && !(await app.actions.createSubd())) {
     return;
   }
+  // Transform goes on with the space and the softness of the handle.
+  const values =
+    tool.id === TRANSFORM_TOOL.id ? { ...begun, ...valuesOfSettings(ui.getState().handleSettings) } : begun;
   app.actions.setSubdTool({ id: tool.id, values, selective: isSelective(tool) });
   // A tool that takes objects of the model starts with its first field active: the first click in the view fills it.
   ui.setState({ activeField: firstFieldId(tool, values) });

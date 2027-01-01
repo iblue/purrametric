@@ -45,7 +45,7 @@ impl Surface {
     ///
     /// # Returns
     /// The place, no farther than `reach` from `uv` to first order; `uv` itself where the surface is singular there and
-    /// a direction in space names no change of the parameters.
+    /// a direction in space names no change of the parameters. A line on which the surface ends is none that is passed.
     ///
     /// # Preconditions
     /// `uv` lies on the surface; `reach` ≥ 0; `order` ≥ 1.

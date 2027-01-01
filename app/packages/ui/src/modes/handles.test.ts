@@ -43,6 +43,7 @@ const INPUT: PointerInput = {
   toggle: false,
   suppressSnap: false,
   behind: false,
+  fine: false,
 };
 
 describe('combinedHandles', () => {

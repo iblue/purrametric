@@ -211,6 +211,7 @@ fn face_shape(face: FaceRef<'_>) -> Shape {
             minor: torus.minor(),
         },
         Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)
         | Surface::Sweep(_)
@@ -232,7 +233,7 @@ pub(crate) fn tolerance(world: &World, element: Element) -> f64 {
 
 /// What `a` and `b` measure against each other: see [`crate::AnalysisWorld::measure_pair`].
 pub(crate) fn measure_pair(world: &World, a: Element, b: Element) -> PairMeasure {
-    let distance = crate::distance::distance(world, a, b);
+    let distance = crate::distance::model_distance(world, a, b);
     let (sa, sb) = (shape(world, a), shape(world, b));
     // Directions are compared by the deviation they cause over the extent of both elements, against the sum of their
     // tolerances.

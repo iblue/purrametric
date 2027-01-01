@@ -1,0 +1,12 @@
+description = "A timed study with split load and fixture Faces and a retained layer on a rectangular stock."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 1285668.5434008674
+area = 78783.662731638
+centroid = [0.0, 0.0, 0.0]

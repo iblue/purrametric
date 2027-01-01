@@ -357,8 +357,8 @@ fn a_line_that_stands_on_an_edge_stays_on_its_side() {
         at(0.0, 10.0),
         line(joint(), created(1, 0)),
         condition(G::Perpendicular {
-            line_a: created(2, 0),
-            line_b: edge(),
+            curve_a: created(2, 0),
+            curve_b: edge(),
         }),
         at(-20.0, 0.0),
         at(-20.0, 12.0),
@@ -368,14 +368,14 @@ fn a_line_that_stands_on_an_edge_stays_on_its_side() {
             curve: edge(),
         }),
         condition(G::Perpendicular {
-            line_a: edge(),
-            line_b: created(6, 0),
+            curve_a: edge(),
+            curve_b: created(6, 0),
         }),
         at(-10.0, 12.0),
         line(created(5, 0), created(9, 0)),
         condition(G::Perpendicular {
-            line_a: created(10, 0),
-            line_b: created(6, 0),
+            curve_a: created(10, 0),
+            curve_b: created(6, 0),
         }),
     ];
     let (s, c) = drawn(SketchSpace::Planar, Edge::Line, edits.to_vec());
@@ -432,8 +432,8 @@ fn a_start_in_which_the_constraints_contradict_each_other_is_not_solved_from() {
         at(10.0, 5.0),
         line(created(1, 0), created(5, 0)),
         condition(G::Perpendicular {
-            line_a: created(2, 0),
-            line_b: created(6, 0),
+            curve_a: created(2, 0),
+            curve_b: created(6, 0),
         }),
         length(created(1, 0), created(5, 0), 5.0),
         condition(G::Fix { point: created(5, 0) }),
@@ -593,16 +593,16 @@ fn a_curve_cut_back_from_a_joint_still_leaves_it_to_the_side_it_did() {
     let relations = |[down, back, third]: [SketchRef; 3]| {
         [
             G::Perpendicular {
-                line_a: third.clone(),
-                line_b: down.clone(),
+                curve_a: third.clone(),
+                curve_b: down.clone(),
             },
             G::Collinear {
                 line_a: back.clone(),
                 line_b: third,
             },
             G::Perpendicular {
-                line_a: down,
-                line_b: back,
+                curve_a: down,
+                curve_b: back,
             },
         ]
     };
@@ -662,8 +662,8 @@ fn a_curve_trimmed_to_a_joint_inside_it_still_leaves_it_to_the_side_it_did() {
             curve: created(4, 0),
         }),
         condition(G::Perpendicular {
-            line_a: created(5, 0),
-            line_b: created(4, 0),
+            curve_a: created(5, 0),
+            curve_b: created(4, 0),
         }),
     ];
     let (s, names) = Sketch::new(sketch_name(), ground())

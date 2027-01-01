@@ -1,81 +1,17 @@
-// Tests of the Freeform page: how a new Freeform starts from the commands, when it is complete, its numbers, how
-// entries are made, found, changed and removed, the conditions of the edges and the steps of their tags, and its place
-// in the registry.
-import { composeView, EMPTY_VIEW, type FeatureView, type FreeformEdgeView, type Revived } from '@purrametric/protocol';
+// Tests of the Freeform feature: its place in the registry, the field of its faces, the pick of the target of an edge,
+// what taking an edge out of the field does, the tags of the edges in the 3D view with what they miss, and the way from
+// a rebuilt face back to its net.
+import { composeView, EMPTY_VIEW, type FeatureView, type Revived } from '@purrametric/protocol';
 import { change, mesh } from '@purrametric/protocol/testing';
 import { addNames, type AppState, createApp, memoryFonts, memoryLibrary, type Mode } from '@purrametric/store';
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
-import {
-  conditionOf,
-  conditionsOf,
-  entryOf,
-  FACES,
-  FREEFORM_DEFAULT_DEGREE,
-  FREEFORM_DEFAULT_TOLERANCE,
-  FREEFORM_FEATURE,
-  freeformComplete,
-  freeformNumbers,
-  type FreeformReport,
-  freeformReportOf,
-  type FreeformSpec,
-  type NetSpace,
-  newEntry,
-  newFreeform,
-  nextCondition,
-  reportedEdges,
-  selectedFreeform,
-  spansMethod,
-  withComponent,
-  withCondition,
-  withEntry,
-  withoutEntry,
-  withSpansMethod,
-} from './freeform-feature';
+import { draggedPage } from '../modes/dragged-page.fixture';
+import { type FreeformReport, freeformReportOf, type FreeformSpec, newFreeform, withEdge } from './freeform';
+import { EDGE_CHOICES, edgeView, NET, REPORT, SPLIT_REPORT } from './freeform.fixture';
+import { edgeTags, FACES, FREEFORM_FEATURE, missText, selectedFreeform } from './freeform-feature';
 import { faceMenu, FEATURES, shapingFeature, SPEC_NAMES, SPEC_NUMBERS } from './registry';
-
-/** An edge of a report with its default and the condition the kernel used. */
-function edge(name: number, used: Revived<FreeformEdgeView>['used']): Revived<FreeformEdgeView> {
-  return { edge: name, default: used, used };
-}
-
-/** The space of a net as the kernel reports it. */
-const NET: NetSpace = { degree: [5, 4], spans: [3, 1] };
-
-/** A report of one face 7 with a net of 2 × 3 control points and the edges 11 (sharp) and 12 (open). */
-const REPORT: FreeformReport = {
-  faces: [
-    {
-      face: 7,
-      direction: 11,
-      degree: [1, 2],
-      spans: [1, 1],
-      deviation: 0.004,
-      counts: [2, 3],
-      nodes: [
-        [0, 0, 0],
-        [0, 1, 0],
-        [0, 2, 0],
-        [1, 0, 0],
-        [1, 1, 1],
-        [1, 2, 0],
-      ],
-      base: [
-        [0, 0, 0],
-        [0, 1, 0],
-        [0, 2, 0],
-        [1, 0, 0],
-        [1, 1, 0],
-        [1, 2, 0],
-      ],
-      bound: [true, true, true, true, false, true],
-      frames: [],
-      edges: [edge(11, 'G0'), edge(12, null)],
-      entries: [],
-    },
-  ],
-};
 
 /** The state of an app without a part. */
 const STATE = createApp({
@@ -121,17 +57,93 @@ function previewing(spec: FreeformSpec, freeform: FreeformReport | null): { read
   };
 }
 
-describe('newFreeform', () => {
-  it('rebuilds its faces with the default degree and tolerance, the kernel direction, default edges and no entries', () => {
-    expect(newFreeform([3, 4])).toEqual({
-      type: 'freeform',
-      faces: [3, 4],
-      degree: [FREEFORM_DEFAULT_DEGREE, FREEFORM_DEFAULT_DEGREE],
-      spans: { tolerance: FREEFORM_DEFAULT_TOLERANCE },
-      direction: null,
-      edges: [],
-      edits: [],
-    });
+/** The field `id` of the page for `spec`. */
+function field(spec: ReturnType<typeof newFreeform>, id: string) {
+  const found = FREEFORM_FEATURE.fields(spec).find((one) => one.id === id);
+  if (found === undefined) {
+    throw new Error(`the page has the field ${id}`);
+  }
+  return found;
+}
+
+describe('the registry', () => {
+  it('has the feature with the commands Freeform, Rebuild Face, Edit Net and Align on the Surfaces tab', () => {
+    expect(FEATURES.freeform).toBe(FREEFORM_FEATURE);
+    expect(FREEFORM_FEATURE.commands.map(({ id }) => id)).toEqual([
+      'freeform',
+      'rebuildFace',
+      'editNet',
+      'alignSurface',
+    ]);
+    expect(FREEFORM_FEATURE.tabs).toEqual(['surfaces']);
+    expect(FREEFORM_FEATURE.defaultPreview(newFreeform([7]))).toBe('full');
+  });
+});
+
+describe('the edges brought to others', () => {
+  const spec = withEdge(newFreeform([7]), edgeView(13, 2, null), { condition: 'G1', blend: 1 });
+
+  it('await their target before anything else, and no longer once they have it', () => {
+    const target = field(spec, 'target0');
+    expect(target.vacant?.(spec)).toBe(true);
+    const picked = withEdge(spec, edgeView(13, 2, null), { target: { edge: 21, part: 'whole' } });
+    expect(target.vacant?.(picked)).toBe(false);
+    expect(target.items(picked)).toEqual([{ kind: 'name', name: 21 }]);
+  });
+
+  it('are free again without their target', () => {
+    const align = field(spec, 'align');
+    expect(align.items(spec)).toEqual([{ kind: 'name', name: 13 }]);
+    expect(align.remove(spec, { kind: 'name', name: 13 }).edges).toEqual([{ edge: 13, condition: null }]);
+  });
+});
+
+describe('edgeTags', () => {
+  it('are none before the kernel reports the nets', () => {
+    const { app, shown } = draggedPage(newFreeform([7]), {});
+    expect(shown()).toEqual(newFreeform([7]));
+    expect(edgeTags(app.store.getState(), newFreeform([7]))).toEqual([]);
+  });
+
+  it('say the gap at the edge a face came off along', () => {
+    const [edge, ...others] = NET.edges;
+    if (edge === undefined) {
+      throw new Error('the net has four edges');
+    }
+    const spec = newFreeform([7]);
+    const off = { ...edge, missed: [{ level: 'G0', value: 0.226 } as const] };
+    const report: FreeformReport = { ...REPORT, faces: [{ ...NET, edges: [off, ...others] }] };
+    const { app } = draggedPage(spec, { freeform: report, freeformEdges: EDGE_CHOICES });
+    const views = {
+      ...app.store.getState().views,
+      Main: composeView(EMPTY_VIEW, change({ faces: [mesh(7, 1, [11, 12])] })),
+    };
+    // The tag stands at the edge as the input has it, where the body that is left keeps it.
+    const [tag] = edgeTags({ ...app.store.getState(), views }, spec);
+    expect(tag).toMatchObject({ object: 11, look: { text: 'freeform.tagMissed', warns: true } });
+    expect(missText('en', off)).toContain('0.226 mm');
+  });
+
+  it('say what the edge misses, and warn', () => {
+    const [edge, ...others] = NET.edges;
+    if (edge === undefined) {
+      throw new Error('the net has four edges');
+    }
+    const spec = newFreeform([7]);
+    const missing: FreeformReport = {
+      ...REPORT,
+      faces: [{ ...NET, edges: [{ ...edge, missed: [{ level: 'G1', value: 0.01 }] }, ...others] }],
+    };
+    const { app } = draggedPage(spec, { freeform: missing, freeformEdges: EDGE_CHOICES });
+    const views = {
+      ...app.store.getState().views,
+      Main: composeView(EMPTY_VIEW, change({ faces: [mesh(7, 1, [11, 12])] })),
+    };
+    const looks = edgeTags({ ...app.store.getState(), views }, spec).map(({ look }) => look);
+    expect(looks).toMatchObject([
+      { text: 'freeform.tagMissed', warns: true },
+      { text: 'freeform.tag', warns: false },
+    ]);
   });
 });
 
@@ -147,139 +159,14 @@ describe('the field of the faces', () => {
     expect(FACES.pick(spec, other, { ...STATE, ...previewing(spec, REPORT) })?.faces).toEqual([7, 9]);
   });
 
+  it('keeps a split face, whose nets the view shows under the names of its pieces', () => {
+    expect(FACES.pick(spec, face, { ...STATE, ...previewing(spec, SPLIT_REPORT) })).toEqual(spec);
+  });
+
   it('takes a face off by a second click where it has no net or is not the only one', () => {
     expect(FACES.pick(spec, face, { ...STATE, ...previewing(spec, null) })?.faces).toEqual([]);
     const both = newFreeform([7, 9]);
     expect(FACES.pick(both, face, { ...STATE, ...previewing(both, REPORT) })?.faces).toEqual([9]);
-  });
-});
-
-describe('freeformComplete', () => {
-  it('needs a face, and exactly one with entries', () => {
-    const spec = newFreeform([3]);
-    expect(freeformComplete(newFreeform([]))).toBe(false);
-    expect(freeformComplete(spec)).toBe(true);
-    expect(freeformComplete(newFreeform([3, 4]))).toBe(true);
-    const edited = { ...spec, edits: [newEntry(NET, [[1, 1]])] };
-    expect(freeformComplete(edited)).toBe(true);
-    expect(freeformComplete({ ...edited, faces: [3, 4] })).toBe(false);
-  });
-});
-
-describe('entries', () => {
-  const spec = newFreeform([3]);
-  const entry = newEntry(NET, [
-    [1, 1],
-    [1, 2],
-  ]);
-  const edited: FreeformSpec = { ...spec, edits: [entry] };
-
-  it('a new entry lies in the net the kernel reported, in the axes of the world, by no offset, enabled', () => {
-    expect(entry).toEqual({
-      degree: [5, 4],
-      spans: [3, 1],
-      points: [
-        [1, 1],
-        [1, 2],
-      ],
-      frame: { type: 'world' },
-      offset: [0, 0, 0],
-      radius: 0,
-      symmetric: null,
-      enabled: true,
-    });
-  });
-
-  it('a drag finds the last enabled entry of the current net with the same points, in any order', () => {
-    expect(
-      entryOf(edited, NET, [
-        [1, 2],
-        [1, 1],
-      ]),
-    ).toBe(0);
-    expect(entryOf(edited, NET, [[1, 1]])).toBeNull();
-    expect(entryOf({ ...edited, edits: [{ ...entry, enabled: false }] }, NET, entry.points)).toBeNull();
-    // An entry made on another net is not changed by a drag on the current one.
-    expect(entryOf(edited, { ...NET, spans: [2, 1] }, entry.points)).toBeNull();
-    expect(entryOf({ ...edited, edits: [entry, entry] }, NET, entry.points)).toBe(1);
-  });
-
-  it('changes, removes and offsets entries by their index', () => {
-    const lifted = withComponent(entry, 2, 1.5);
-    expect(lifted.offset).toEqual([0, 0, 1.5]);
-    expect(withEntry(edited, 0, lifted).edits).toEqual([lifted]);
-    expect(withoutEntry({ ...edited, edits: [entry, lifted] }, 0).edits).toEqual([lifted]);
-  });
-
-  it('numbers the tolerance of the nets, the offsets and the falloff of every entry', () => {
-    expect(freeformNumbers(spec)).toEqual([{ type: 'tolerance' }]);
-    expect(freeformNumbers({ ...spec, spans: [2, 1] })).toEqual([]);
-    expect(freeformNumbers({ ...edited, edits: [entry, entry] })).toEqual([
-      { type: 'tolerance' },
-      { type: 'moveOffset', entry: 0, axis: 'x' },
-      { type: 'moveOffset', entry: 0, axis: 'y' },
-      { type: 'moveOffset', entry: 0, axis: 'z' },
-      { type: 'moveRadius', entry: 0 },
-      { type: 'moveOffset', entry: 1, axis: 'x' },
-      { type: 'moveOffset', entry: 1, axis: 'y' },
-      { type: 'moveOffset', entry: 1, axis: 'z' },
-      { type: 'moveRadius', entry: 1 },
-    ]);
-  });
-});
-
-describe('the spans', () => {
-  const spec = newFreeform([3]);
-
-  it('are given by a tolerance or by their numbers', () => {
-    expect(spansMethod(spec)).toBe('tolerance');
-    expect(spansMethod({ ...spec, spans: [2, 1] })).toBe('fixed');
-  });
-
-  it('become the numbers the kernel found, so that the net stays, and one each way without a report', () => {
-    expect(withSpansMethod(spec, 'fixed', NET).spans).toEqual([3, 1]);
-    expect(withSpansMethod(spec, 'fixed', null).spans).toEqual([1, 1]);
-  });
-
-  it('become the default tolerance from numbers, and stay as they are where they are given so already', () => {
-    const fixed: FreeformSpec = { ...spec, spans: [2, 1] };
-    expect(withSpansMethod(fixed, 'tolerance', NET).spans).toEqual({ tolerance: FREEFORM_DEFAULT_TOLERANCE });
-    expect(withSpansMethod(fixed, 'fixed', NET)).toBe(fixed);
-    const coarse: FreeformSpec = { ...spec, spans: { tolerance: 0.5 } };
-    expect(withSpansMethod(coarse, 'tolerance', NET)).toBe(coarse);
-  });
-});
-
-describe('the conditions of the edges', () => {
-  const spec = newFreeform([7]);
-  const [sharp, open] = reportedEdges(REPORT);
-
-  it('lists every edge once, in the order of the faces', () => {
-    const twice: FreeformReport = { faces: [...REPORT.faces, ...REPORT.faces] };
-    expect(reportedEdges(twice).map((e) => e.edge)).toEqual([11, 12]);
-  });
-
-  it('shows the condition asked, else the one the kernel used', () => {
-    if (sharp === undefined || open === undefined) {
-      throw new Error('two edges');
-    }
-    expect(conditionOf(spec, sharp)).toBe('G0');
-    expect(conditionOf(spec, open)).toBe('free');
-    const asked = withCondition(spec, 11, 'G2');
-    expect(asked.edges).toEqual([{ edge: 11, condition: 'G2' }]);
-    expect(conditionOf(asked, sharp)).toBe('G2');
-    expect(withCondition(asked, 11, 'free').edges).toEqual([{ edge: 11, condition: null }]);
-  });
-
-  it('offers free on an open edge only, and a tag steps through the conditions an edge may take', () => {
-    if (sharp === undefined || open === undefined) {
-      throw new Error('two edges');
-    }
-    expect(conditionsOf(sharp)).toEqual(['G0', 'G1', 'G2', 'G3']);
-    expect(conditionsOf(open)).toEqual(['free', 'G0', 'G1', 'G2', 'G3']);
-    expect(nextCondition(sharp, 'G3')).toBe('G0');
-    expect(nextCondition(open, 'G3')).toBe('free');
-    expect(nextCondition(open, 'free')).toBe('G0');
   });
 });
 
@@ -351,7 +238,7 @@ describe('the way from a rebuilt face to its net', () => {
 
   it('is the one feature selected if it is a Freeform, with its parameters', () => {
     expect(selectedFreeform(selecting([FIRST]))).toEqual({ name: FIRST, spec });
-    for (const selection of [[LOFT], [FIRST, SECOND], [7, 9], []]) {
+    for (const selection of [[LOFT], [FIRST, SECOND], []]) {
       expect([selection, selectedFreeform(selecting(selection))]).toEqual([selection, null]);
     }
   });
@@ -363,6 +250,12 @@ describe('the way from a rebuilt face to its net', () => {
     expect(selectedFreeform(selecting([7], 1))).toBeNull();
   });
 
+  it('leads from several faces to the Freeform that rebuilt them all last, and to none where another one did', () => {
+    expect(selectedFreeform(selecting([7, 9]))?.name).toBe(SECOND);
+    // Without the second one only the face 7 was rebuilt.
+    expect(selectedFreeform(selecting([7, 9], 2))).toBeNull();
+  });
+
   it('is what a double click opens, and the menu of the face offers its net before the feature that made the face', () => {
     expect(shapingFeature(selecting([]), 7)?.name).toBe(SECOND);
     expect(shapingFeature(selecting([], 1), 7)?.name).toBe(LOFT);
@@ -371,14 +264,5 @@ describe('the way from a rebuilt face to its net', () => {
     expect(faceMenu(selecting([], 1), 7)).toEqual(['editFeature']);
     expect(faceMenu(selecting([]), 9)).toEqual(['editNet']);
     expect(faceMenu(selecting([], 1), 9)).toEqual([]);
-  });
-});
-
-describe('the registry', () => {
-  it('registers the module with the commands Freeform, Rebuild Face and Edit Net on the Surfaces tab', () => {
-    expect(FEATURES.freeform).toBe(FREEFORM_FEATURE);
-    expect(FREEFORM_FEATURE.commands.map((c) => c.id)).toEqual(['freeform', 'rebuildFace', 'editNet']);
-    expect(FREEFORM_FEATURE.tabs).toEqual(['surfaces']);
-    expect(FREEFORM_FEATURE.defaultPreview(newFreeform([7]))).toBe('full');
   });
 });

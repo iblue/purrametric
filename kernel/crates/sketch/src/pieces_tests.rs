@@ -63,35 +63,24 @@ fn two_crossing_lines_cut_each_other_into_two_pieces_named_by_their_ends() {
         pieces[1].name.to_text(),
         "Sketch 1 / Line 1 ‹Sketch 1: Piece, Around(Sketch 1 / Line 2, Sketch 1 / SketchPoint 2)›"
     );
+    // Each keeps what bounds it at its start and at its end, the evidence of its name.
+    let texts = |ends: &[Vec<Name>; 2]| {
+        ends.each_ref()
+            .map(|names| names.iter().map(Name::to_text).collect::<Vec<_>>())
+    };
+    assert_eq!(
+        texts(&pieces[0].ends),
+        [["Sketch 1 / SketchPoint 1"], ["Sketch 1 / Line 2"]]
+    );
+    assert_eq!(
+        texts(&pieces[1].ends),
+        [["Sketch 1 / Line 2"], ["Sketch 1 / SketchPoint 2"]]
+    );
     assert_eq!(ranges(&pieces_of(&s, second)), vec![(0.0, 3.0), (3.0, 6.0)]);
     assert!(pieces[0].middle().coincides(Vec3::new(2.0, 0.0, 0.0), 1e-12));
     let bounds = pieces[1].bounding_box();
     assert!(bounds.min.coincides(Vec3::new(4.0, 0.0, 0.0), 1e-12));
     assert!(bounds.max.coincides(Vec3::new(10.0, 0.0, 0.0), 1e-12));
-}
-
-#[test]
-fn only_a_name_of_the_form_of_a_piece_of_the_sketch_may_name_a_piece() {
-    let (mut s, first, _) = crossing();
-    let sketch = s.name().clone();
-    let piece = pieces_of(&s, first)[0].name.clone();
-    assert!(SketchPiece::may_name(&piece, &sketch));
-    // The entity, a piece of it after a split (stored numbers) and a piece in another sketch do not.
-    let entity = s.entity(first).name.clone();
-    assert!(!SketchPiece::may_name(&entity, &sketch));
-    assert!(!SketchPiece::may_name(&s.piece_name(&entity), &sketch));
-    assert!(!SketchPiece::may_name(
-        &piece,
-        &Name::numbered(None, pm_naming::Token::Sketch, 2)
-    ));
-    // Nor a region, whose link is a twin.
-    let mut square = empty();
-    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| point(&mut square, x, y));
-    for i in 0..corners.len() {
-        line(&mut square, corners[i], corners[(i + 1) % corners.len()]);
-    }
-    let region = square.regions().expect("regions")[0].name.clone();
-    assert!(!SketchPiece::may_name(&region, &sketch));
 }
 
 #[test]

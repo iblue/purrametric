@@ -11,11 +11,13 @@ Where concave and convex chains end at a common Vertex, one set of bands changes
 | Chains at the start | First attempt | If it fails |
 |---|---|---|
 | A common Vertex and an explicit order | Apply the specified order | Keep the failure |
-| A common Vertex and automatic order | Use the votes above | Try the opposite order once if a section remains unresolved, a cap is missing or sewing cannot make a closed manifold. Keep other failures, including a consumed Edge or a proven size limit |
+| A common Vertex and automatic order | Use the votes above | Try the opposite order once if a section remains unresolved, a cap is missing or sewing cannot make a closed manifold. Keep other failures, including a consumed chain or a proven size limit |
 | Mixed chains without a common Vertex | Build together, separating overlapping strips | If sewing cannot close the result or gives a nonmanifold result, try separate rounds in the preferred order and then the other order |
 | All chains of one convexity | One round | No change of order |
 
 A call made again by a local operation starts with the order it was built in, which its blends record, and takes this table where that order fails ([The calls built again](local-face-operations.md#the-calls-built-again)). Every new attempt starts with the same sharp Edges after subdivision. A successful first order takes precedence. If neither closes, report the original failure. The alternative at a Vertex costs at most one more pair of rounds and restores the saved World before building. No geometry from a failed attempt is reused.
+
+The second round blends what the first left of each chain. Where Vertices divide a run into Edges is no part of its shape, so an Edge that the first round takes whole is missing without an error as long as another Edge of its chain is left, like the part taken from a longer Edge. A chain is consumed, and the operation fails with its first named Edge, only where nothing of any of its Edges is left.
 
 The Edges of the second round are as sharp as any while the first is built. Where such an Edge goes on straight past the common Vertex, the convex rim of an overhang turning into the concave foot of the same wall, the support beside both has no Edge at the Vertex that ends the contact of the first round. The Face beyond the other support does: it caps the first round and grows along its cut with that support from the Vertex, as beside an Edge that no chain rounds. The second round ends at the Edge that grew. An Edge rounded in the same round has a band that meets the other one there and gives no such cap.
 
@@ -338,7 +340,9 @@ Where no corner within the largest local tolerance holds the crossings one way, 
 
 One corner for near crossings is right because of what it leaves to the next operation. Between two corners stands an Edge as long as their distance d, and a later operation may widen them to a tenth of d before that Edge is too short. One corner in the middle takes d / 2 and what the crossings are known to, and leaves the rest of the largest local tolerance. For crossings 3 × 10⁻⁴ mm apart that is 3 × 10⁻⁵ mm against 8.4 × 10⁻⁴ mm. A round that grows also changes its topology only once this way.
 
-The middle matters most on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. A corner on either crossing would need 1.02 × 10⁻³ mm to hold the other. The one between them needs 5.9 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
+The middle matters most on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. A corner on either crossing would need 8.8 × 10⁻⁴ mm to hold the other. The one between them needs 4.5 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
+
+The tolerance of the crease is no part of these ways. A corner is the larger of what it needs for the crease and of what it needs for the ends of the two contacts, each of them its distance and what the contact is known to. The same holds along the stretch between two corners: a corner holds the end of the stretch by its distance and the tolerance of the stretch, and its own tolerance beside that, not on top of it. Two rounds of 1.8 mm that cross a crease known to 1.9 × 10⁻⁴ mm at places 1.76 × 10⁻³ mm apart are too near for an Edge of that tolerance. The corner between them needs 8.9 × 10⁻⁴ mm. With the tolerance of the crease on top of the way it would need 1.07 × 10⁻³ mm, more than a Vertex may have, and both rounds together would be refused.
 
 | The corner on the crease | The mitre |
 |---|---|
@@ -399,18 +403,9 @@ Three closed forms check the volume in the [tests](../kernel/crates/operations/s
 
 ## Closing a round at a tangent end
 
-When the supports become tangent at an Edge end, the section solve loses rank. The arc on their tangent planes measures the opening as the radius times the angle. Locate the station where that arc reaches the Edge tolerance by bisection from the neighbouring open section.
+When the supports become tangent at an Edge end, the section solve loses rank. [An Edge that ends where its Faces are tangent](fillet-radius.md#an-edge-that-ends-where-its-faces-are-tangent) tells where the sides of both contacts are asked before such an end, and how the round is built beyond that place.
 
-| Section at that station | Contact test |
-|---|---|
-| Solved | Use both signed distances from the shoulder of the ball |
-| Unresolved solve | Locate the arc of one minimum feature width using the same Edge tolerance. If a contact already lies beyond the Edge, use this section to bracket the crossing. Otherwise the sum of the two absolute distances must fit in a single Vertex by the local width and maximum tolerance tests |
-| A contact crosses but the crossing cannot be located | Keep the tangent end only if both measured spans fit in one Vertex, the wider probe lies within the minimum feature length of that end, and neither contact there crosses the Edge by more than its tolerance |
-| Geometric limit, no bracket, or no usable second section | Report that the runout cannot be constructed |
-
-An offset past the Edge by more than its tolerance requires a search for a crossing. From a fully open sample, bisect the smaller of the two signed contact clearances. The section lies on both supports only while that lower bound stays positive. The limiting contact can change during the search. In particular, one can leave its support and come back before the other leaves. Advance the open end of the bracket only when both distances are positive. Each sampled exit then limits the search to the interval before that exit. The final section must have one contact on the Edge within tolerance and neither beyond it. This costs one bisection and constant storage for both contacts. An excursion between samples can escape detection.
-
-A crossing found by this search takes precedence over a second probe. The wider probe supplies a bracket for a separate end when a contact lies outside. Only a section that can close at the original Vertex contributes to the decision to keep that Vertex. It costs at most one more bisection on the arc and one section solve per unresolved end.
+A contact there past the Edge by more than its tolerance requires a search for a crossing. From a fully open sample, bisect the smaller of the two signed contact clearances. The section lies on both supports only while that lower bound stays positive. The limiting contact can change during the search. In particular, one can leave its support and come back before the other leaves. Advance the open end of the bracket only when both distances are positive. Each sampled exit then limits the search to the interval before that exit. The final section must have one contact on the Edge within tolerance and neither beyond it. This costs one bisection and constant storage for both contacts. An excursion between samples can escape detection.
 
 ## A contact along a split rim
 
@@ -472,6 +467,19 @@ Let **a** be the unit tangent of the chain and **b** the unit tangent of the sea
 
 The estimate uses the speed at the Vertex and stops at the opposite end of the Edge. It costs one Curve evaluation at the seam endpoint and constant storage per seam. The completed shared Curve still requires verification over both Lanes.
 
+### A joint beside the seam
+
+The section that two rolls share goes through their Vertex. A contact can pass the seam a little before or behind it: the seam leans along the chain, or the two supports open with the distance from the Vertex. Between the seam and that section the roll stands on the support of its neighbour. This part is a band of its own only if its contact can be an Edge of the Body, which has to be longer than ten times the tolerance of either Vertex at its ends. The corner on the seam holds the contacts of both rolls there, about the opening times the radius apart, and the seam itself. The corner at the other end belongs to that end and is not asked.
+
+| Contact of the part between the seam and the section through the Vertex | Shared section |
+|---|---|
+| Certainly shorter than ten times the tolerance of the corner on the seam | At the seam: the contact of the one roll lies as far beyond it as that of the other lies before it, and the neighbour begins there |
+| Longer, or not told apart from that | Through the Vertex, and the part is a band of its own |
+
+The rule holds for the round of a ball and for a chamfer with two equal offsets, whose contacts are those of a ball. The contacts of any other chamfer are measured from the Edge of each piece and lie apart at the seam however little it opens.
+
+The [joint](../kernel/crates/operations/src/blend/trace.rs) asks only for changes of support beside an end. It solves up to three sections of the neighbour through a given contact and projects one Point onto the seam.
+
 ## A free section at the end of the Surface data
 
 The last available section of a roll can coincide with the guide endpoint. The [end search](../kernel/crates/operations/src/blend/trace.rs) admits that section when the data ends there and both contacts can move freely. A support change or a return of the guide still needs the ordinary cap search.
@@ -498,13 +506,16 @@ The endpoint widths determine the space needed by neighbouring rolls. The strip 
 
 A contact can enter a Face at a tangent runout, stay inside and still touch the Edge being rounded over a short interval. Splitting there would leave the two sides of the strip indistinguishable. Read the ordered crossings from the tangent end, reversing entry and exit when reading from the upper end.
 
+A contact can also pass the guide beside such an end. In a blend that [closes there itself](fillet-radius.md#sections-beside-the-tangent-end) the place of the ball across the guide is modelled. An error of that place slides both contacts along two Faces that are almost one, and one of them can lie outside the guide up to the Vertex, by more than the tolerances of contact and guide. It lies on the Face beyond the guide all the while, so it has left neither support, and the strip runs on.
+
 | Evidence | Treatment |
 |---|---|
 | A hit at the terminal Point itself | Keep the hit with the end. |
 | Immediately after entry at the original tangent endpoint, a touching interval lies entirely on Lanes of the guide, its midpoint classifies inside, and the strip still fits in one Vertex at the far end of the interval | Keep that hit with the end too. Both hits remain available for the boundary walk. |
+| Next to the terminal hit at the original tangent endpoint of a blend that closes there itself, the contact passes out over Lanes of the guide towards that end, and halfway from the hit to the end it lies on the other support within its own tolerance | Keep that hit with the end too. |
 | A later hit, a different Edge, a resolved strip, or any other classification | Use the ordinary support transition rules. |
 
-The bound on strip width is the sum of the two contact distances to the guide at the same station. It uses the same Edge tolerance, minimum size and local tolerance limit as a terminal section. Checking the immediate neighbour needs at most one extra section sample and one Face classification per end and side, with constant extra storage.
+The bound on strip width is the sum of the two contact distances to the guide at the same station. It uses the same Edge tolerance, minimum size and local tolerance limit as a terminal section. Checking the immediate neighbour needs at most one extra section sample and one Face classification, or one projection onto the other support, per end and side, with constant extra storage.
 
 ## A cliff at a shared section
 
@@ -521,7 +532,16 @@ Identifying a single constrained contact takes constant time and one optional Ed
 
 ## A cliff beside a notch
 
-Where a support is narrower than the reach of the ball, the ball never stands on it. The table of overflows then prefers its far Edge: the ball rolls along it where the blend can be built with it, and the blend notches over it otherwise. Decided for each blended Edge alone, two blends that meet at a corner of that support could end differently: the ball on the far Edge has its centre nearer to the support than the one that notches, so the two bands meet in a step, although both have the same radius. Blends of one convexity that meet at a Vertex over one support, and all lie beyond it, therefore keep its far Edges together or notch over it together.
+Where a support is narrower than the reach of the ball, the ball never stands on it. What becomes of its far Edge is asked in this order:
+
+| The far Edge of the support | The blend |
+|---|---|
+| Meets a Vertex at which the chain ends: the Face behind that Edge closes the blend there. | Is carried on along both supports and cut off by that Face all along, as at any [end](blend-end-faces.md#what-ends-a-band). Where the Edge runs from the one end of the chain to the other, the two cuts are one. The ball rolls along the Edge only if the caller names it. |
+| Lies in the middle of the chain. | The ball rolls along the Edge where the blend can be built with it, and the blend notches over it otherwise. |
+
+The end comes first so that the result goes on smoothly with the size. A flat milled into a shaft of radius 13 ends at a wall 2.5 mm high, and the arc over that wall runs from the one end of its foot to the other. The shaft cuts a round of that foot off at both ends up to the size of 2.5 mm, and all along from there on: the round adds 18.142 mm³ at 2.4999 mm and 18.145 mm³ at 2.5001 mm. A ball that rolled along the arc from 2.5 mm on would add about 15.4 mm³ there. A [unit test](../kernel/crates/operations/src/blend_tests.rs) holds the volumes at 2.4, 2.6 and 7 mm against the integral over the height of the wall.
+
+In the middle of a chain the choice is not made for each blended Edge alone. Two blends that meet at a corner of that support could then end differently: the ball on the far Edge has its centre nearer to the support than the one that notches, so the two bands meet in a step, although both have the same radius. Blends of one convexity that meet at a Vertex over one support, and all lie beyond it, therefore keep its far Edges together or notch over it together.
 
 | The blend beside a kept far Edge, over the same support | The kept Edge |
 |---|---|

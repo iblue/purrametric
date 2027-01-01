@@ -11,34 +11,40 @@ use pm_features::{
     ChamferSet as KernelChamferSet, CircularDirection as KernelCircular, CircularSecond as KernelSecond,
     ControlMove as KernelControlMove, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
     CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
-    Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject,
+    Draft as KernelDraft, DraftFeature, EditCurveFeature, EncloseFeature, EndCondition as KernelEnd, EndObject,
     ExtendEnd as KernelExtendEnd, ExtendShape as KernelExtendShape, ExtendSurfaceFeature,
     ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion,
     FaceScope, Fairing as KernelFairing, Feature, FeatureParameter as KernelParameter, FilletControl,
     FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature,
-    FreeformFrame as KernelFreeformFrame, HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd,
-    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
-    HollowSide as KernelHollowSide, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear,
-    LipFeature, LipKind as KernelLipKind, LoftConnection, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature,
-    MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion, MotionAxes as KernelMotionAxes,
-    MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo,
-    OffsetSurfaceFeature, Overflow as KernelOverflow, PatternFeature, PatternLayout, PipeCutFeature,
-    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
-    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
-    ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense,
-    RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind,
-    SketchMotion as KernelSketchMotion, SketchPlacement, SketchResult as KernelSketchResult, SplitLineFeature,
-    SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    FreeformFrame as KernelFreeformFrame, FreeformLayer, FreeformMotion as KernelFreeformMotion, FreeformParameters,
+    FreeformStroke, FreeformTarget, FreeformTransform, HelixFeature, HelixSize as KernelHelixSize,
+    HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape,
+    HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide, KnitFeature,
+    KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind,
+    LoftConnection, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature,
+    ModifiedInstance as KernelModified, Motion as KernelMotion, MotionAxes as KernelMotionAxes,
+    MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame, MutualTrimFeature,
+    OfTwo as KernelOfTwo, OffsetSurfaceFeature, Overflow as KernelOverflow, PatternFeature, PatternLayout,
+    PiecePick as KernelPiecePick, PipeCutFeature, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
+    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
+    ProjectCurveFeature, ProjectionSense as KernelSense, RevolveExtent as KernelRevolveExtent, RevolveFeature,
+    RibFeature, Seed as KernelSeed, SizeKind, SketchMotion as KernelSketchMotion, SketchPlacement,
+    SketchResult as KernelSketchResult, SplitAlong, SplitLineFeature, SurfaceLine as KernelSurfaceLine, SweepFeature,
+    SweepOrientation as KernelSweepOrientation, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall,
+    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TransformPlacement as KernelTransformPlacement, TransformSketchFeature, Transition as KernelTransition,
     TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UnknitFeature, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
 };
-use pm_geometric_algorithms::{NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
+use pm_geometric_algorithms::{
+    EditLayer, Evening, NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod,
+};
+use pm_geometry::{Frame, ParameterAxis};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::Vec3;
-use pm_operations::{FreeformSpace, GuideInfluence as KernelInfluence, Propagation};
+use pm_operations::{FreeformSpace, GuideInfluence as KernelInfluence, Propagation, TargetPart};
 use pm_protocol::assembly::ComponentPatternLayout;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferCorner,
@@ -46,20 +52,23 @@ use pm_protocol::feature::{
     ControlPlace as WireControlPlace, Coordinate, CurveRebuild, DeleteFaceOption, Draft, EndCondition, ExtendEnd,
     ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing, FeatureParameter, FeatureSpec,
     FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection, FilletSet as WireFilletSet,
-    FilletSizeKind, FilletTransition, FreeformEdgeSpec, FreeformEntrySpec, FreeformFrame, FreeformSpans,
+    FilletSizeKind, FilletTransition, FreeformEdgeSpec, FreeformEntrySpec, FreeformEvening, FreeformFrame,
+    FreeformLayerSpec, FreeformMotion, FreeformSpans, FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec,
     GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
     LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace,
-    MoveFrame, OfTwo, Overflow, ParameterValue, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    MoveFrame, OfTwo, Overflow, ParameterValue, PiecePick, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
     PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
-    RebuildMethod, RevolveExtent, Seed, SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceOrigin,
-    ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
-    TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    RebuildMethod, RevolveExtent, Seed, SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceLine,
+    SurfaceOrigin, SurfaceParameter, SweepOrientation, ThickenSide, ThinWallSpec, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
+    VariedNumber, Vary,
 };
 use pm_sketch::SurfacePlace;
 use pm_subd::SubdFaces;
 
 use crate::errors::Refusal;
 use crate::evaluate::{kernel_level, level_view};
+use crate::features::space_view;
 
 /// How a form names the objects of a feature, for writing it.
 pub(crate) trait WriteObjects {
@@ -87,6 +96,12 @@ pub(crate) trait ReadObjects {
     /// # Errors
     /// A refusal where it stands for none.
     fn reference(&mut self, form: &Self::Reference) -> Result<Reference, Refusal>;
+
+    /// The reference `form` stands for to a piece that a feature makes on its way and picks from, which no state holds.
+    ///
+    /// # Errors
+    /// A refusal where it stands for no name.
+    fn piece(&mut self, form: &Self::Reference) -> Result<Reference, Refusal>;
 
     /// The name `form` stands for.
     ///
@@ -378,6 +393,10 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             twist: f.twist(),
             result: result_view(f.result(), to),
             direction: f.direction().map(|d| axis_view(d, to)),
+            orientation: match f.orientation() {
+                KernelSweepOrientation::FollowsPath => SweepOrientation::FollowsPath,
+                KernelSweepOrientation::Kept => SweepOrientation::Kept,
+            },
         },
         Feature::Loft(f) => FeatureSpec::Loft {
             profile: f.profile().iter().map(|r| to.reference(r)).collect(),
@@ -537,8 +556,22 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
         Feature::DeleteBody(f) => FeatureSpec::DeleteBody {
             bodies: f.bodies().iter().map(|r| to.reference(r)).collect(),
         },
-        Feature::SplitLine(f) => FeatureSpec::SplitLine {
-            sketch: Some(to.reference(f.sketch())),
+        Feature::SplitLine(f) => match f.along() {
+            SplitAlong::Sketch(sketch) => FeatureSpec::SplitLine {
+                sketch: Some(to.reference(sketch)),
+                line: None,
+            },
+            SplitAlong::SurfaceLine(line) => FeatureSpec::SplitLine {
+                sketch: None,
+                line: Some(SurfaceLine {
+                    face: Some(to.reference(&line.face)),
+                    held: match line.held {
+                        ParameterAxis::U => SurfaceParameter::U,
+                        ParameterAxis::V => SurfaceParameter::V,
+                    },
+                    share: line.share,
+                }),
+            },
         },
         Feature::Subd(f) => FeatureSpec::Subd {
             faces: match f.faces() {
@@ -594,45 +627,89 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             guides: f.guides().iter().map(|r| to.reference(r)).collect(),
             strength: f.strength(),
             fairing: wire_fairing(f.fairing()),
+            net: f.net().map(space_view),
         },
         Feature::Freeform(f) => {
-            let wire = |n: usize| u32::try_from(n).expect("a degree, a number of spans or an index fits 32 bits");
+            let p = f.parameters();
             FeatureSpec::Freeform {
-                faces: f.faces().iter().map(|r| to.reference(r)).collect(),
-                degree: f.space().degree().map(wire),
-                spans: match f.space() {
-                    FreeformSpace::Fixed(space) => FreeformSpans::Fixed(space.spans.map(wire)),
+                faces: p.faces.iter().map(|r| to.reference(r)).collect(),
+                degree: p.space.degree().map(wire_net),
+                spans: match p.space {
+                    FreeformSpace::Fixed(space) => FreeformSpans::Fixed(space.spans.map(wire_net)),
                     FreeformSpace::Tolerance { tolerance, .. } => FreeformSpans::Tolerance { tolerance },
                 },
-                direction: f.direction().map(|r| to.reference(r)),
-                edges: f
-                    .edges()
+                direction: p.direction.as_ref().map(|r| to.reference(r)),
+                corners: p.corners.iter().map(|r| to.reference(r)).collect(),
+                softness: p.softness,
+                edges: p
+                    .edges
                     .iter()
                     .map(|c| FreeformEdgeSpec {
                         edge: to.reference(&c.edge),
                         condition: c.condition.map(level_view),
+                        target: c.target.as_ref().map(|target| FreeformTargetSpec {
+                            edge: to.reference(&target.edge),
+                            part: match target.part {
+                                TargetPart::Whole => FreeformTargetPart::Whole,
+                                TargetPart::Beside => FreeformTargetPart::Beside,
+                            },
+                        }),
+                        tension: c.tension,
+                        fullness: c.fullness,
+                        blend: wire_net(c.blend),
                     })
                     .collect(),
-                edits: f
-                    .edits()
+                edits: p.edits.iter().map(|e| entry_spec(e, to)).collect(),
+                layers: p.layers.iter().map(|l| layer_spec(l.face, &l.layer)).collect(),
+                symmetric: p.symmetric.as_ref().map(|plane| choice_view(plane, to)),
+                strokes: p
+                    .strokes
                     .iter()
-                    .map(|e| FreeformEntrySpec {
-                        degree: e.space.degree.map(wire),
-                        spans: e.space.spans.map(wire),
-                        points: e.points.iter().map(|p| p.map(wire)).collect(),
-                        frame: match &e.frame {
-                            KernelFreeformFrame::World => FreeformFrame::World,
-                            KernelFreeformFrame::Surface => FreeformFrame::Surface,
-                            KernelFreeformFrame::Plane(plane) => FreeformFrame::Plane {
-                                plane: choice_view(plane, to),
+                    .map(|stroke| match stroke {
+                        FreeformStroke::Move(entry) => FreeformStrokeSpec::Move {
+                            entry: entry_spec(entry, to),
+                        },
+                        FreeformStroke::Transform(t) => FreeformStrokeSpec::Transform {
+                            face: wire_net(t.face),
+                            degree: t.space.degree.map(wire_net),
+                            spans: t.space.spans.map(wire_net),
+                            points: t.points.iter().map(|p| p.map(wire_net)).collect(),
+                            frame: net_frame_view(&t.frame, to),
+                            at: t.at.map(wire_net),
+                            centre: t.centre.map(|p| p.map(wire_net)),
+                            radius: t.radius,
+                            motion: match t.motion {
+                                KernelFreeformMotion::Turn { axis, angle } => FreeformMotion::Turn {
+                                    axis: wire_coordinate(axis),
+                                    angle,
+                                },
+                                KernelFreeformMotion::Scale { axis, factor } => FreeformMotion::Scale {
+                                    axis: axis.map(wire_coordinate),
+                                    factor,
+                                },
                             },
                         },
-                        offset: e.offset.into(),
-                        radius: e.radius,
-                        symmetric: e.symmetric.as_ref().map(|plane| choice_view(plane, to)),
-                        enabled: e.enabled,
+                        FreeformStroke::Even {
+                            face,
+                            space,
+                            points,
+                            part,
+                            share,
+                        } => FreeformStrokeSpec::Even {
+                            face: wire_net(*face),
+                            degree: space.degree.map(wire_net),
+                            spans: space.spans.map(wire_net),
+                            points: points.iter().map(|p| p.map(wire_net)).collect(),
+                            part: match part {
+                                Evening::Full => FreeformEvening::Full,
+                                Evening::Height => FreeformEvening::Height,
+                                Evening::Flow => FreeformEvening::Flow,
+                            },
+                            share: *share,
+                        },
                     })
                     .collect(),
+                split: p.split,
             }
         }
         Feature::Knit(f) => FeatureSpec::Knit {
@@ -705,6 +782,22 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             edges: f.edges().iter().map(|r| to.reference(r)).collect(),
             faces: f.faces().iter().map(|r| to.reference(r)).collect(),
             radius: f.radius(),
+        },
+        Feature::OptimizeTopology(f) => FeatureSpec::OptimizeTopology {
+            study: Box::new(crate::optimization::spec(f.parameters(), to)),
+        },
+        Feature::MutualTrim(f) => FeatureSpec::MutualTrim {
+            sheets: f.sheets().iter().map(|r| to.reference(r)).collect(),
+            solid: f.solid().map(|r| to.reference(r)),
+            picks: f.picks().iter().map(|r| to.reference(r)).collect(),
+            meaning: pick_view(f.meaning()),
+            join: f.join(),
+        },
+        Feature::Enclose(f) => FeatureSpec::Enclose {
+            sheets: f.sheets().iter().map(|r| to.reference(r)).collect(),
+            solids: f.solids().iter().map(|r| to.reference(r)).collect(),
+            picks: f.picks().iter().map(|r| to.reference(r)).collect(),
+            meaning: pick_view(f.meaning()),
         },
         Feature::Draft(f) => FeatureSpec::Draft {
             neutral: choice_view(f.neutral(), to),
@@ -1114,6 +1207,22 @@ pub(crate) fn move_view<O: WriteObjects>(m: &KernelControlMove, to: &mut O) -> C
         to: m.to().map(|r| to.reference(r)),
         weight: m.weight(),
         active: m.is_active(),
+    }
+}
+
+/// What picking a piece means, for the wire.
+fn pick_view(meaning: KernelPiecePick) -> PiecePick {
+    match meaning {
+        KernelPiecePick::Keep => PiecePick::Keep,
+        KernelPiecePick::Drop => PiecePick::Drop,
+    }
+}
+
+/// What picking a piece means, from the wire.
+fn pick(meaning: PiecePick) -> KernelPiecePick {
+    match meaning {
+        PiecePick::Keep => KernelPiecePick::Keep,
+        PiecePick::Drop => KernelPiecePick::Drop,
     }
 }
 
@@ -1719,6 +1828,13 @@ pub(crate) fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
         },
         KernelParameter::MoveWeight(entry) => FeatureParameter::MoveWeight { entry: wire_set(entry) },
         KernelParameter::MoveRadius(entry) => FeatureParameter::MoveRadius { entry: wire_set(entry) },
+        KernelParameter::Softness => FeatureParameter::Softness,
+        KernelParameter::Tension(condition) => FeatureParameter::Tension {
+            condition: wire_set(condition),
+        },
+        KernelParameter::Fullness(condition) => FeatureParameter::Fullness {
+            condition: wire_set(condition),
+        },
     }
 }
 
@@ -1786,7 +1902,123 @@ pub(crate) fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
         }
         FeatureParameter::MoveWeight { entry } => KernelParameter::MoveWeight(set(entry)),
         FeatureParameter::MoveRadius { entry } => KernelParameter::MoveRadius(set(entry)),
+        FeatureParameter::Softness => KernelParameter::Softness,
+        FeatureParameter::Tension { condition } => KernelParameter::Tension(set(condition)),
+        FeatureParameter::Fullness { condition } => KernelParameter::Fullness(set(condition)),
     }
+}
+
+/// A number of a net of a Freeform (a degree, a number of spans or of rows, an index) on the wire.
+pub(crate) fn wire_net(n: usize) -> u32 {
+    u32::try_from(n).expect("a number of a net fits 32 bits")
+}
+
+/// The kernel's number for one of a net of a Freeform on the wire.
+fn kernel_net(n: u32) -> usize {
+    usize::try_from(n).expect("a number on the wire fits an index")
+}
+
+/// The kernel's space of a net of a degree and a number of spans per direction on the wire.
+fn kernel_space(degree: &[u32; 2], spans: &[u32; 2]) -> NetSpace {
+    NetSpace {
+        degree: degree.map(kernel_net),
+        spans: spans.map(kernel_net),
+    }
+}
+
+/// The form of a layer of a Freeform on the Face of the index `face`.
+pub(crate) fn layer_spec(face: usize, layer: &EditLayer) -> FreeformLayerSpec {
+    FreeformLayerSpec {
+        face: wire_net(face),
+        degree: layer.space.degree.map(wire_net),
+        spans: layer.space.spans.map(wire_net),
+        displacements: layer.displacements.iter().map(|&d| d.into()).collect(),
+    }
+}
+
+/// The form of a move of a Freeform.
+fn entry_spec<O: WriteObjects>(e: &FreeformEntry, to: &mut O) -> FreeformEntrySpec<O::Reference> {
+    FreeformEntrySpec {
+        face: wire_net(e.face),
+        degree: e.space.degree.map(wire_net),
+        spans: e.space.spans.map(wire_net),
+        points: e.points.iter().map(|p| p.map(wire_net)).collect(),
+        frame: net_frame_view(&e.frame, to),
+        offset: e.offset.into(),
+        radius: e.radius,
+        symmetric: e.symmetric.as_ref().map(|plane| choice_view(plane, to)),
+        enabled: e.enabled,
+    }
+}
+
+/// The form of the axes of a move, a turn or a scaling of a Freeform.
+fn net_frame_view<O: WriteObjects>(frame: &KernelFreeformFrame, to: &mut O) -> FreeformFrame<O::Reference> {
+    match frame {
+        KernelFreeformFrame::World => FreeformFrame::World,
+        KernelFreeformFrame::Surface => FreeformFrame::Surface,
+        KernelFreeformFrame::Rows => FreeformFrame::Rows,
+        KernelFreeformFrame::Axes { x, y } => FreeformFrame::Axes {
+            x: (*x).into(),
+            y: (*y).into(),
+        },
+        KernelFreeformFrame::Plane(plane) => FreeformFrame::Plane {
+            plane: choice_view(plane, to),
+        },
+    }
+}
+
+/// The kernel's axes of a move, a turn or a scaling of a Freeform.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for directions that span no plane, and those of its plane.
+fn kernel_net_frame<O: ReadObjects>(
+    frame: &FreeformFrame<O::Reference>,
+    read: &mut O,
+) -> Result<KernelFreeformFrame, Refusal> {
+    Ok(match frame {
+        FreeformFrame::World => KernelFreeformFrame::World,
+        FreeformFrame::Surface => KernelFreeformFrame::Surface,
+        FreeformFrame::Rows => KernelFreeformFrame::Rows,
+        FreeformFrame::Axes { x, y } => {
+            let (x, y) = (Vec3::from(*x), Vec3::from(*y));
+            let normal = x.cross(y);
+            let spans = x.is_finite()
+                && y.is_finite()
+                && normal.normalized().is_some()
+                && Frame::new(Vec3::ZERO, normal, x).is_some();
+            if !spans {
+                return Err(Refusal::BadRequest(format!("the axes {x:?} and {y:?} of a Freeform")));
+            }
+            KernelFreeformFrame::Axes { x, y }
+        }
+        FreeformFrame::Plane { plane } => KernelFreeformFrame::Plane(kernel_choice(plane, read)?),
+    })
+}
+
+/// The kernel's move of a Freeform.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for an offset that is not finite, and those of its axes and its plane.
+fn kernel_entry<O: ReadObjects>(e: &FreeformEntrySpec<O::Reference>, read: &mut O) -> Result<FreeformEntry, Refusal> {
+    let offset = Vec3::from(e.offset);
+    if !offset.is_finite() {
+        return Err(Refusal::BadRequest(format!("the entry {:?} of a Freeform", e.points)));
+    }
+    let frame = kernel_net_frame(&e.frame, read)?;
+    Ok(FreeformEntry {
+        face: kernel_net(e.face),
+        space: kernel_space(&e.degree, &e.spans),
+        points: e.points.iter().map(|p| p.map(kernel_net)).collect(),
+        frame,
+        offset,
+        radius: e.radius,
+        symmetric: e
+            .symmetric
+            .as_ref()
+            .map(|plane| kernel_choice(plane, read))
+            .transpose()?,
+        enabled: e.enabled,
+    })
 }
 
 /// The form of a number of a seed that can vary.
@@ -2174,12 +2406,19 @@ pub(crate) fn feature_of<O: ReadObjects>(
             twist,
             result,
             direction,
+            orientation,
         } => {
             let profile = references(profile, "a sweep sweeps at least one region or curve", read)?;
             let result = kernel_result(result, read)?;
             let path = references(path, "a sweep follows a path of at least one entity", read)?;
             let direction = direction.as_ref().map(|d| kernel_axis(d, read)).transpose()?;
-            let feature = SweepFeature::new(name, profile, path, *twist, result).with_direction(direction);
+            let orientation = match orientation {
+                SweepOrientation::FollowsPath => KernelSweepOrientation::FollowsPath,
+                SweepOrientation::Kept => KernelSweepOrientation::Kept,
+            };
+            let feature = SweepFeature::new(name, profile, path, *twist, result)
+                .with_direction(direction)
+                .with_orientation(orientation);
             Ok(Feature::Sweep(feature))
         }
         FeatureSpec::Loft {
@@ -2481,10 +2720,24 @@ pub(crate) fn feature_of<O: ReadObjects>(
             let bodies = references(bodies, "a delete body feature removes at least one body", read)?;
             Ok(Feature::DeleteBody(DeleteBodyFeature::new(name, bodies)))
         }
-        FeatureSpec::SplitLine { sketch } => Ok(Feature::SplitLine(SplitLineFeature::new(
-            name,
-            awaited(sketch.as_ref(), "a split line needs its sketch", read)?,
-        ))),
+        FeatureSpec::SplitLine { sketch, line } => {
+            let along = match (sketch, line) {
+                (Some(_), Some(_)) => {
+                    let both = "a split line splits along a sketch or along a line of a surface, not both";
+                    return Err(Refusal::BadRequest(both.to_string()));
+                }
+                (sketch, None) => SplitAlong::Sketch(awaited(sketch.as_ref(), "a split line needs its sketch", read)?),
+                (None, Some(line)) => SplitAlong::SurfaceLine(KernelSurfaceLine {
+                    face: awaited(line.face.as_ref(), "a split line along a surface needs its face", read)?,
+                    held: match line.held {
+                        SurfaceParameter::U => ParameterAxis::U,
+                        SurfaceParameter::V => ParameterAxis::V,
+                    },
+                    share: line.share,
+                }),
+            };
+            Ok(Feature::SplitLine(SplitLineFeature::new(name, along)))
+        }
         FeatureSpec::Transform { bodies, motion, copy } => {
             let bodies = references(bodies, "a transform moves at least one body", read)?;
             let motion = kernel_motion(motion, read)?;
@@ -2540,6 +2793,7 @@ pub(crate) fn feature_of<O: ReadObjects>(
             guides,
             strength,
             fairing,
+            net,
         } => {
             if boundary.is_empty() {
                 return Err(Refusal::BadRequest(
@@ -2560,7 +2814,9 @@ pub(crate) fn feature_of<O: ReadObjects>(
                 .map(|id| read.reference(id))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Feature::MeowNurbs(
-                MeowNurbsFeature::new(name, boundary, guides, *strength).with_fairing(kernel_fairing(*fairing)),
+                MeowNurbsFeature::new(name, boundary, guides, *strength)
+                    .with_fairing(kernel_fairing(*fairing))
+                    .with_net(net.map(|net| kernel_space(&net.degree, &net.spans))),
             ))
         }
         FeatureSpec::Freeform {
@@ -2568,65 +2824,134 @@ pub(crate) fn feature_of<O: ReadObjects>(
             degree,
             spans,
             direction,
+            corners,
+            softness,
             edges,
             edits,
+            layers,
+            symmetric,
+            strokes,
+            split,
         } => {
             let faces = references(faces, "a Freeform rebuilds at least one face", read)?;
-            let index = |n: u32| usize::try_from(n).expect("a number on the wire fits an index");
-            let space = |degree: &[u32; 2], spans: &[u32; 2]| NetSpace {
-                degree: degree.map(index),
-                spans: spans.map(index),
+            let space = match spans {
+                FreeformSpans::Fixed(spans) => kernel_space(degree, spans).into(),
+                FreeformSpans::Tolerance { tolerance } => FreeformSpace::Tolerance {
+                    degree: degree.map(kernel_net),
+                    tolerance: *tolerance,
+                },
             };
+            let corners = corners
+                .iter()
+                .map(|id| read.reference(id))
+                .collect::<Result<Vec<_>, _>>()?;
             let direction = direction.as_ref().map(|id| read.reference(id)).transpose()?;
             let edges = edges
                 .iter()
                 .map(|c| {
+                    let target = match &c.target {
+                        Some(target) => Some(FreeformTarget {
+                            edge: read.reference(&target.edge)?,
+                            part: match target.part {
+                                FreeformTargetPart::Whole => TargetPart::Whole,
+                                FreeformTargetPart::Beside => TargetPart::Beside,
+                            },
+                        }),
+                        None => None,
+                    };
                     Ok(FreeformCondition {
                         edge: read.reference(&c.edge)?,
                         condition: c.condition.map(kernel_level),
+                        target,
+                        tension: c.tension,
+                        fullness: c.fullness,
+                        blend: kernel_net(c.blend),
                     })
                 })
                 .collect::<Result<Vec<_>, Refusal>>()?;
             let edits = edits
                 .iter()
-                .map(|e| {
-                    let offset = Vec3::from(e.offset);
-                    if !offset.is_finite() {
-                        return Err(Refusal::BadRequest(format!("the entry {e:?} of a Freeform")));
-                    }
-                    let frame = match &e.frame {
-                        FreeformFrame::World => KernelFreeformFrame::World,
-                        FreeformFrame::Surface => KernelFreeformFrame::Surface,
-                        FreeformFrame::Plane { plane } => KernelFreeformFrame::Plane(kernel_choice(plane, read)?),
-                    };
-                    Ok(FreeformEntry {
-                        space: space(&e.degree, &e.spans),
-                        points: e.points.iter().map(|p| p.map(index)).collect(),
+                .map(|e| kernel_entry(e, read))
+                .collect::<Result<Vec<_>, _>>()?;
+            let layers = layers
+                .iter()
+                .map(|l| FreeformLayer {
+                    face: kernel_net(l.face),
+                    layer: EditLayer {
+                        space: kernel_space(&l.degree, &l.spans),
+                        displacements: l.displacements.iter().map(|&d| Vec3::from(d)).collect(),
+                    },
+                })
+                .collect();
+            let symmetric = symmetric.as_ref().map(|plane| kernel_choice(plane, read)).transpose()?;
+            let strokes = strokes
+                .iter()
+                .map(|stroke| match stroke {
+                    FreeformStrokeSpec::Move { entry } => Ok(FreeformStroke::Move(kernel_entry(entry, read)?)),
+                    FreeformStrokeSpec::Transform {
+                        face,
+                        degree,
+                        spans,
+                        points,
                         frame,
-                        offset,
-                        radius: e.radius,
-                        symmetric: e
-                            .symmetric
-                            .as_ref()
-                            .map(|plane| kernel_choice(plane, read))
-                            .transpose()?,
-                        enabled: e.enabled,
-                    })
+                        at,
+                        centre,
+                        radius,
+                        motion,
+                    } => Ok(FreeformStroke::Transform(FreeformTransform {
+                        face: kernel_net(*face),
+                        space: kernel_space(degree, spans),
+                        points: points.iter().map(|p| p.map(kernel_net)).collect(),
+                        frame: kernel_net_frame(frame, read)?,
+                        at: at.map(kernel_net),
+                        centre: centre.map(|p| p.map(kernel_net)),
+                        radius: *radius,
+                        motion: match *motion {
+                            FreeformMotion::Turn { axis, angle } => KernelFreeformMotion::Turn {
+                                axis: kernel_coordinate(axis),
+                                angle,
+                            },
+                            FreeformMotion::Scale { axis, factor } => KernelFreeformMotion::Scale {
+                                axis: axis.map(kernel_coordinate),
+                                factor,
+                            },
+                        },
+                    })),
+                    FreeformStrokeSpec::Even {
+                        face,
+                        degree,
+                        spans,
+                        points,
+                        part,
+                        share,
+                    } => Ok(FreeformStroke::Even {
+                        face: kernel_net(*face),
+                        space: kernel_space(degree, spans),
+                        points: points.iter().map(|p| p.map(kernel_net)).collect(),
+                        part: match part {
+                            FreeformEvening::Full => Evening::Full,
+                            FreeformEvening::Height => Evening::Height,
+                            FreeformEvening::Flow => Evening::Flow,
+                        },
+                        share: *share,
+                    }),
                 })
                 .collect::<Result<Vec<_>, Refusal>>()?;
             Ok(Feature::Freeform(FreeformFeature::new(
                 name,
-                faces,
-                match spans {
-                    FreeformSpans::Fixed(spans) => space(degree, spans).into(),
-                    FreeformSpans::Tolerance { tolerance } => FreeformSpace::Tolerance {
-                        degree: degree.map(index),
-                        tolerance: *tolerance,
-                    },
+                FreeformParameters {
+                    faces,
+                    space,
+                    direction,
+                    corners,
+                    softness: *softness,
+                    edges,
+                    edits,
+                    layers,
+                    symmetric,
+                    strokes,
+                    split: *split,
                 },
-                direction,
-                edges,
-                edits,
             )))
         }
         FeatureSpec::Knit {
@@ -2741,6 +3066,40 @@ pub(crate) fn feature_of<O: ReadObjects>(
                 .map(|id| read.reference(id))
                 .collect::<Result<Vec<Reference>, Refusal>>()?;
             Ok(Feature::PipeCut(PipeCutFeature::new(name, edges, faces, *radius)))
+        }
+        FeatureSpec::OptimizeTopology { study } => {
+            let p = crate::optimization::parameters(study, read)?;
+            let feature = pm_features::optimization::OptimizationFeature::new(name, p);
+            Ok(Feature::OptimizeTopology(Box::new(feature)))
+        }
+        FeatureSpec::MutualTrim {
+            sheets,
+            solid,
+            picks,
+            meaning,
+            join,
+        } => {
+            let sheets = references(sheets, "a mutual trim trims at least one sheet", read)?;
+            let solid = solid.as_ref().map(|id| read.reference(id)).transpose()?;
+            let picks = picks.iter().map(|id| read.piece(id)).collect::<Result<_, _>>()?;
+            Ok(Feature::MutualTrim(
+                MutualTrimFeature::new(name, sheets, solid)
+                    .with_picks(picks, pick(*meaning))
+                    .with_join(*join),
+            ))
+        }
+        FeatureSpec::Enclose {
+            sheets,
+            solids,
+            picks,
+            meaning,
+        } => {
+            let sheets = references(sheets, "at least one sheet encloses a region", read)?;
+            let solids = solids.iter().map(|id| read.reference(id)).collect::<Result<_, _>>()?;
+            let picks = picks.iter().map(|id| read.piece(id)).collect::<Result<_, _>>()?;
+            Ok(Feature::Enclose(
+                EncloseFeature::new(name, sheets, solids).with_picks(picks, pick(*meaning)),
+            ))
         }
         FeatureSpec::Draft {
             neutral,

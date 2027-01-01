@@ -41,7 +41,7 @@ use crate::skin::{self, Plan, SkinCell, SkinError, Unpatched};
 use crate::solid_offset;
 
 /// Why deleted faces could not be patched. All are failures, not bugs: they depend on the model.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PatchError {
     /// The faces around the deleted face do not close the gap it leaves: they meet neither in one point nor in the
     /// points every three of them meet in with edges between them (the top of a box, whose sides are parallel), the two
@@ -414,10 +414,7 @@ fn build(world: &mut World, patch: &BodyPatch<'_>) -> Result<Patched, PatchError
     // A copy has the vertices of its edges in their order.
     if patch.skin.is_none() {
         for &(old, new) in &edges {
-            let ends = |world: &World, edge: EdgeId| {
-                [world.edge(edge).start(), world.edge(edge).end()].map(|v| v.map(|v| v.id()))
-            };
-            for (from, to) in ends(world, old).into_iter().zip(ends(world, new)) {
+            for (from, to) in world.edge(old).ends().into_iter().zip(world.edge(new).ends()) {
                 if let (Some(from), Some(to)) = (from, to) {
                     vertex_sources.insert(to, from);
                 }

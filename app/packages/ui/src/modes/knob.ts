@@ -13,6 +13,27 @@ export function markColor(theme: Theme): string {
 /** The colour of a mark under the pointer or being dragged: that of the emphasis of hovering. */
 export const MARK_HOVER_COLOR = emphasisCssColor('hover');
 
+/** The colour of a picked control point of a net: that of the selection. */
+export const PICKED_COLOR = emphasisCssColor('selected');
+
+/**
+ * The colour of a control point of a net that is neither picked nor under the pointer: dark, so that it reads on lines
+ * of any colour and on a light model, and apart from the blue of the selection and the orange of the hover. On a dark
+ * background its light rim shows it (see [`bareNetPointColor`] for what has none).
+ */
+export const NET_POINT_COLOR = '#22262e';
+
+/**
+ * The colours of [`bareNetPointColor`]: on a dark background a slate of middle lightness, which reads on it and on the
+ * light model before it.
+ */
+const BARE_NET_POINT_COLORS: Readonly<Record<Theme, string>> = { light: NET_POINT_COLOR, dark: '#8d99aa' };
+
+/** The colour in a theme of a mark of a control point as [`NET_POINT_COLOR`], for one drawn without a light rim. */
+export function bareNetPointColor(theme: Theme): string {
+  return BARE_NET_POINT_COLORS[theme];
+}
+
 /** The width of the line or the arc of a mark, in CSS pixels: as thin as a dimension's, not to hide the model. */
 export const MARK_LINE_WIDTH = 1.5;
 

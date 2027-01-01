@@ -116,6 +116,24 @@ impl<'a> SketchScope<'a> {
             })
     }
 
+    /// How far the objects `sources` lie beside the plane of the sketch
+    /// ([`State::beside_plane`](pm_features::State::beside_plane)).
+    ///
+    /// # Returns
+    /// [nearest, farthest]; none where they lie in the plane, and where a source is lost, which says nothing of a place.
+    pub(crate) fn beside_plane(self, sources: &[Reference]) -> Option<[f64; 2]> {
+        match self.home(sources.iter().map(Reference::name)).ok()? {
+            Home::Around(neighbour) => neighbour.beside_plane(sources, self.sketch).ok()?,
+            Home::Own => {
+                let mut hits = Vec::new();
+                for reference in sources {
+                    hits.extend(reference.resolve(self.input, Need::Many).ok()?.hits);
+                }
+                self.input.beside_plane(&hits, self.sketch.frame()).ok()?
+            }
+        }
+    }
+
     /// The centre or the middle of the curve named `curve` outside the sketch among what `derived` yields from it alone
     /// ([`State::point_in_role`](pm_features::State::point_in_role)), by its position.
     ///

@@ -43,6 +43,7 @@ mod recorder;
 mod sink;
 mod span;
 mod stop;
+mod team;
 
 pub use counter::{BOUND_MARGIN_PERCENT, COUNTER_COUNT, Counter, CounterSet, counter_bound};
 pub use event::{
@@ -59,3 +60,4 @@ pub use recorder::{Clock, Trace, TraceBuffer, TraceFork, monotonic_clock};
 pub use sink::TraceSink;
 pub use span::Span;
 pub use stop::{Stop, StopToken, Stopped};
+pub use team::{Marks, Member, team};

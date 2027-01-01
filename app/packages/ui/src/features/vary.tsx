@@ -112,6 +112,9 @@ const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], Messa
   moveWeight: 'parameter.moveWeight',
   width: 'parameter.width',
   moveRadius: 'parameter.moveRadius',
+  softness: 'parameter.softness',
+  tension: 'parameter.tension',
+  fullness: 'parameter.fullness',
 };
 
 /**

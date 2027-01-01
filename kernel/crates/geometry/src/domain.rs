@@ -10,9 +10,10 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Comparison, Range, Vec2, compare_exact, compare_parameters};
+use pm_numerics::{Box2, Comparison, Range, Vec2, clamp_exact, compare_exact, compare_parameters, same_parameter};
 
 use crate::eval::SurfaceEval;
+use crate::line2::Line2;
 use crate::surface::Surface;
 
 /// How many spans of a surface ([`SurfaceEval::span_widths`]) the window about the start of a search near it reaches in
@@ -81,12 +82,82 @@ impl ParameterAxis {
         }
     }
 
+    /// The value of this parameter among those of both, (that of u, that of v), e.g. the period of this parameter among
+    /// [`SurfaceEval::periods`].
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::ParameterAxis;
+    ///
+    /// assert_eq!(ParameterAxis::ALL.map(|axis| axis.of((Some(1.0), None))), [Some(1.0), None]);
+    /// ```
+    pub fn of<T>(self, (u, v): (T, T)) -> T {
+        match self {
+            ParameterAxis::U => u,
+            ParameterAxis::V => v,
+        }
+    }
+
     /// The other axis.
     pub fn other(self) -> ParameterAxis {
         match self {
             ParameterAxis::U => ParameterAxis::V,
             ParameterAxis::V => ParameterAxis::U,
         }
+    }
+
+    /// The parameter line along this axis at the value `at` of the other parameter, as the curve in the parameter plane
+    /// that belongs to the curve in space of [`SurfaceEval::parameter_line`]: this parameter is its parameter.
+    ///
+    /// # Parameters
+    /// - `at`: the parameter that is constant on the line, v for the axis U and u for the axis V.
+    ///
+    /// # Returns
+    /// The line through `at` on the other axis with the speed 1.
+    ///
+    /// # Preconditions
+    /// `at` is finite.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{PCurveEval, ParameterAxis};
+    /// use pm_numerics::Vec2;
+    ///
+    /// assert_eq!(ParameterAxis::U.line_at(3.0).eval(0.5), Vec2::new(0.5, 3.0));
+    /// assert_eq!(ParameterAxis::V.line_at(3.0).eval(0.5), Vec2::new(3.0, 0.5));
+    /// ```
+    pub fn line_at(self, at: f64) -> Line2 {
+        Line2::new(
+            Vec2::ZERO.with_component(self.other().index(), at),
+            Vec2::ZERO.with_component(self.index(), 1.0),
+        )
+    }
+
+    /// The halves of `piece` along this parameter, cut at its middle, in ascending order.
+    ///
+    /// # Preconditions
+    /// `piece` is not empty.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::ParameterAxis;
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// let [low, high] = ParameterAxis::V.halves(Box2::new(Vec2::ZERO, Vec2::new(1.0, 4.0)));
+    /// assert_eq!((low.max, high.min), (Vec2::new(1.0, 2.0), Vec2::new(0.0, 2.0)));
+    /// ```
+    pub fn halves(self, piece: Box2) -> [Box2; 2] {
+        let (low, high) = piece.split(self.index(), piece.center().component(self.index()));
+        [low, high]
     }
 
     /// The band of the parameter plane over `range` in this parameter, unbounded in the other: e.g. to cut a box at the
@@ -251,6 +322,40 @@ impl Domain {
             && same(range.max.y, within.max.y)
     }
 
+    /// True if the range is the whole of `within` up to the resolution of the parameters
+    /// ([`pm_numerics::same_parameter`]): what a Face asks of its Surface, whose Edges run along the end of the Surface
+    /// where that is one of its own, with the rounding of their curves. [`Domain::is_whole`] asks for every place of
+    /// the request.
+    ///
+    /// # Parameters
+    /// - `within`: the request this domain was computed for.
+    ///
+    /// # Returns
+    /// False where the range is empty or ends inside the request at any side by more than the resolution.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Domain;
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// // A surface that ends at v = 1, under a Face that ends there up to rounding, and under one that goes on.
+    /// let cut = Domain { range: Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)), limits: [None; 4] };
+    /// let rounded = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0 + 1e-15));
+    /// assert!(cut.covers(rounded) && !cut.is_whole(rounded));
+    /// assert!(!cut.covers(Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.1))));
+    /// ```
+    pub fn covers(&self, within: Box2) -> bool {
+        let range = self.range;
+        !range.is_empty()
+            && same_parameter(range.min.x, within.min.x)
+            && same_parameter(range.max.x, within.max.x)
+            && same_parameter(range.min.y, within.min.y)
+            && same_parameter(range.max.y, within.max.y)
+    }
+
     /// The bounds the surface puts on a search for a point of it, e.g. a Newton in its parameters: `range` at each side
     /// where the surface ends (a limit), unbounded at a side where only the request ends and the surface goes on.
     ///
@@ -284,23 +389,31 @@ impl Domain {
     /// it: the end of the range is the end, and the side gets its limit. An empty request has no side to cut and no
     /// range in v to meet the fixed one: it stays empty, without limits.
     pub(crate) fn cut_in_v(within: Box2, v_min: f64, v_max: f64, limit: DomainLimit) -> Domain {
+        let ends = |v: f64| v.is_finite().then_some(limit);
+        Domain::cut_to_v(within, Range::new(v_min, v_max), [ends(v_min), ends(v_max)])
+    }
+
+    /// The request cut to `v` as [`Domain::cut_in_v`] cuts it, with a limit of its own at each end of `v`:
+    /// `limits_of_v` at its start and its end, given where that end is finite.
+    pub(crate) fn cut_to_v(within: Box2, v: Range, limits_of_v: [Option<DomainLimit>; 2]) -> Domain {
+        let (v_min, v_max) = v.ends();
         if within.is_empty() {
             return Domain::unlimited(Box2::empty());
         }
         let mut limits = [None; 4];
         if v_min.is_finite() {
             match compare_parameters(within.min.y, v_min) {
-                Comparison::Less | Comparison::Within => limits[SurfaceSide::VMin.index()] = Some(limit),
+                Comparison::Less | Comparison::Within => limits[SurfaceSide::VMin.index()] = limits_of_v[0],
                 Comparison::Greater => {}
             }
         }
         if v_max.is_finite() {
             match compare_parameters(within.max.y, v_max) {
-                Comparison::Within | Comparison::Greater => limits[SurfaceSide::VMax.index()] = Some(limit),
+                Comparison::Within | Comparison::Greater => limits[SurfaceSide::VMax.index()] = limits_of_v[1],
                 Comparison::Less => {}
             }
         }
-        let range = match Range::new(within.min.y, within.max.y).meet_exact(Range::new(v_min, v_max)) {
+        let range = match Range::new(within.min.y, within.max.y).meet_exact(v) {
             Some(v) => Box2::new(
                 pm_numerics::Vec2::new(within.min.x, v.lo()),
                 pm_numerics::Vec2::new(within.max.x, v.hi()),
@@ -417,6 +530,51 @@ impl CurveDomain {
             end: None,
         }
     }
+
+    /// `t`, or the end of the domain it lies beyond by at most `slack`. For a place that comes to the end of a curve by
+    /// another way than the curve does, through a map from another parameter or as a length along a chain, and so lies
+    /// a rounding beside it: beyond an end of its data a curve is not evaluated.
+    ///
+    /// # Parameters
+    /// - `t`: the place, in the request this domain was computed for.
+    /// - `slack`: how far the place is known, at least 0, e.g. [`pm_numerics::parameter_resolution_at`] of it.
+    ///
+    /// # Returns
+    /// `t` itself where it lies in the domain or farther beyond, and where nothing of the request lies in the domain.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveDomain, DomainLimit};
+    /// use pm_numerics::Range;
+    ///
+    /// // A curve whose data end at 1, asked for the whole of its domain.
+    /// let range = Some(Range::new(f64::NEG_INFINITY, 1.0));
+    /// let domain = CurveDomain { range, start: None, end: Some(DomainLimit::EndOfData) };
+    /// assert_eq!(domain.end_within(1.0 + 1e-15, 1e-12), 1.0);
+    /// assert_eq!(domain.end_within(1.1, 1e-12), 1.1);
+    /// ```
+    pub fn end_within(&self, t: f64, slack: f64) -> f64 {
+        let Some(range) = self.range else {
+            return t;
+        };
+        let held = clamp_exact(
+            t,
+            range.lo(),
+            range.hi(),
+            "a parameter held in the range of a curve; a tie changes nothing",
+        );
+        match compare_exact(
+            (held - t).abs(),
+            slack,
+            "how far a parameter lies beyond an end, against its slack",
+        ) {
+            Ordering::Less | Ordering::Equal => held,
+            Ordering::Greater => t,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -444,6 +602,23 @@ mod tests {
             let nearly = along.with_component(across, on.component(across) + 0.1 * pm_numerics::PARAMETER_RESOLUTION);
             assert_eq!(axis.beyond_line(on, nearly), None, "{axis:?}");
         }
+    }
+
+    #[test]
+    fn the_halves_along_a_parameter_are_cut_at_its_middle_and_keep_the_other_range() {
+        let piece = Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 8.0));
+        let halves = |axis: ParameterAxis| axis.halves(piece).map(|half| (half.min, half.max));
+        assert_eq!(
+            halves(ParameterAxis::U),
+            [(piece.min, Vec2::new(1.0, 8.0)), (Vec2::new(1.0, 2.0), piece.max)]
+        );
+        assert_eq!(
+            halves(ParameterAxis::V),
+            [(piece.min, Vec2::new(3.0, 5.0)), (Vec2::new(-1.0, 5.0), piece.max)]
+        );
+        // A piece without a width in the parameter is both its halves.
+        let line = Box2::new(Vec2::new(1.0, 0.0), Vec2::new(1.0, 4.0));
+        assert_eq!(ParameterAxis::U.halves(line), [line, line]);
     }
 
     #[test]
@@ -501,6 +676,26 @@ mod tests {
         // A request the surface does not reach at all is not whole.
         let beyond = Box2::new(Vec2::new(0.0, -9.0), Vec2::new(1.0, -8.0));
         assert!(!cone.domain(beyond).is_whole(beyond));
+    }
+
+    #[test]
+    fn a_place_a_rounding_beyond_an_end_of_a_curve_is_that_end() {
+        let ended = |range, start, end| CurveDomain { range, start, end };
+        let limit = Some(DomainLimit::EndOfData);
+        let data = ended(Some(Range::new(0.0, 1.0)), limit, limit);
+        assert_eq!(data.end_within(1.0 + 1e-10, 1e-9), 1.0);
+        assert_eq!(data.end_within(-1e-10, 1e-9), 0.0);
+        // Inside it stays, on an end too, and farther beyond.
+        for t in [0.0, 0.5, 1.0, 1.0 + 1e-8, -1e-8] {
+            assert_eq!(data.end_within(t, 1e-9), t);
+        }
+        // The domain over a request that reaches no farther than the slack about the place has the same end.
+        let near = ended(Some(Range::new(1.0 - 9e-10, 1.0)), None, limit);
+        assert_eq!(near.end_within(1.0 + 1e-10, 1e-9), 1.0);
+        // Where the request misses the domain there is no end to hold it at, and an unlimited one has none.
+        assert_eq!(ended(None, limit, None).end_within(1.0 + 1e-10, 1e-9), 1.0 + 1e-10);
+        let whole = CurveDomain::unlimited(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(whole.end_within(7.0, 1e-9), 7.0);
     }
 
     #[test]
@@ -613,6 +808,25 @@ mod tests {
         let d = Domain::cut_in_v(Box2::unbounded(), f64::NEG_INFINITY, 1.0, DomainLimit::Pole);
         assert_eq!(d.limit(SurfaceSide::VMin), None);
         assert_eq!(d.limit(SurfaceSide::VMax), Some(DomainLimit::Pole));
+    }
+
+    #[test]
+    fn a_range_in_v_ends_with_the_reason_of_each_of_its_ends() {
+        let within = Box2::new(Vec2::new(0.0, -2.0), Vec2::new(1.0, 2.0));
+        let reasons = [Some(DomainLimit::Pole), Some(DomainLimit::EndOfData)];
+        let d = Domain::cut_to_v(within, Range::new(-1.0, 1.0), reasons);
+        assert_eq!(d.range, Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0)));
+        assert_eq!(
+            [SurfaceSide::VMin, SurfaceSide::VMax].map(|side| d.limit(side)),
+            reasons
+        );
+        // A request up to an end reaches it, one that ends before it does not.
+        let d = Domain::cut_to_v(within, Range::new(-3.0, 2.0), reasons);
+        assert_eq!(d.range, within);
+        assert_eq!(
+            [SurfaceSide::VMin, SurfaceSide::VMax].map(|side| d.limit(side)),
+            [None, reasons[1]]
+        );
     }
 
     #[test]

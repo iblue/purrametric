@@ -120,11 +120,12 @@ describe('the frame of a cage', () => {
   it('colours the surface in a zebra analysis as it colours the faces of the model, in a curvature map not', () => {
     const zebra: FaceAnalysis = {
       kind: 'zebra',
-      mode: 'reflection',
+      mode: 'view',
       light: [0, 0, 1],
       stripes: 8,
       width: 0.5,
       turned: false,
+      normals: new Map(),
     };
     const fake = fakeGl({ parallel: true, complete: () => true });
     const renderer = new Renderer(fake.gl, 'full', 'light');

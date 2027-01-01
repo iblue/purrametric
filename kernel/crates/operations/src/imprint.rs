@@ -64,6 +64,20 @@ pub enum GroupError {
     BelowMinimumSize(VertexId, VertexId),
 }
 
+impl GroupError {
+    /// Where the points lie that cannot be grouped: the position of the group, or the first of the two vertices in
+    /// `world`, in which they live.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn position(&self, world: &World) -> Vec3 {
+        match *self {
+            GroupError::ToleranceExceeded(position, _) => position,
+            GroupError::BelowMinimumSize(vertex, _) => world.vertex(vertex).point(),
+        }
+    }
+}
+
 /// The groups of a set of points.
 ///
 /// Invariant: every member is in exactly one group, `group_of` names it; the groups are numbered by their smallest
@@ -1464,8 +1478,12 @@ mod tests {
         assert_eq!(g.groups[0].position, Vec3::ZERO);
         let error = PointGroups::new(&[with(a, 0.0, 0), with(b, 0.5 * tol, 0)], &[]);
         assert_eq!(error, Err(GroupError::BelowMinimumSize(a, b)));
+        assert_eq!(GroupError::BelowMinimumSize(b, a).position(&world), Vec3::X);
         let wide = PointGroups::new(&[member(0.0, MAX_LOCAL_TOL), member(MAX_LOCAL_TOL, MAX_LOCAL_TOL)], &[]);
-        assert!(matches!(wide, Err(GroupError::ToleranceExceeded(..))));
+        let Err(wide @ GroupError::ToleranceExceeded(middle, _)) = wide else {
+            panic!("two points whose sum of tolerances is above the largest");
+        };
+        assert_eq!(wide.position(&world), middle);
     }
 
     /// A box of 4 × 2 × 3 from an extruded rectangle.

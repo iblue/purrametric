@@ -58,13 +58,20 @@
 //! in the same round: on a face that stays, the side of the ring away from it would be read by the old arc of the edge,
 //! not by the ring, which is not built.
 //!
+//! Where not every edge at the two runs between them, an edge at the one either runs to the other or has its like
+//! there, between the same two of the three faces. Of the edges between the two one is gone, the one whose new curve
+//! lies beyond the image of the third face ([`super::vertex::met_with`]): it is drawn to a point as an edge that
+//! collapses between two corners ([`Gaps::with_collapsed`]). The third face lies twice around that node. Joined to
+//! itself there it parts the other two, and another edge between the two vertices closes to a ring, while two like
+//! edges run on into each other as one. Where two of the edges are gone, the face between them keeps no region.
+//!
 //! The plan of the skin is made on that topology. Around the gaps, the new edge a lane of the faces of the skin lies on
 //! is that of its edge, or of the edge its edge is drawn into ([`Gaps::kept_of`]); a lane of a ring that closes is no
 //! lane of its loop.
 //!
 //! | A face keeps no region | Told by |
 //! |---|---|
-//! | its surface is turned inside out everywhere by its distance (a round of a radius below the thickness) | the surface alone, before any point ([`GeometricAlgorithmsSurface::inverted_by`]) |
+//! | its surface is turned inside out by its distance everywhere over the face, and over what its image grows by beyond the edges at which the images part (a round of a radius below the thickness) | the surface, and for one that is wider beyond the face the points the images meet in there, before any region ([`used_up`](super::reach::used_up)) |
 //! | it is at rest, and a plane beside it moves over all of it | the old geometry alone, before any point ([`super::swept`]) |
 //! | every edge of it has moved past the corner opposite to it | where one of its edges collapses: no point at which two of its new edges cross, its corners among them, lies on its side of all the others ([`keeps_no_region`]) |
 //! | its loops have passed each other everywhere | once the plan is made: no point of a loop lies on the side of another it lay on before (`loop_sides` of the skin) |

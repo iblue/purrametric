@@ -17,12 +17,10 @@
 //! at the boundary of a feature ends the instance here; the host notices the trap, starts a new instance and restores
 //! the part from its last saved state.
 //!
-//! The session gets no trace: the protocol has no request that delivers recordings, so nothing would read them, and
-//! without a trace the kernel reads no clock. WebAssembly without a host has none; the ABI gets an import for one
-//! together with a request for traces.
+//! The session gets no trace.
 //!
-//! [`Kernel`] is the target independent part (the buffers and the session) and is tested natively; only the exports
-//! and the import live in [`exports`], compiled for `wasm32`.
+//! [`Kernel`] contains the buffers and the session and is tested natively.
+//! The WebAssembly exports live in [`exports`].
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 

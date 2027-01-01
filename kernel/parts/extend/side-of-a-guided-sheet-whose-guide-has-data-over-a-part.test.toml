@@ -1,4 +1,4 @@
-description = "The sheet lofted along rails that follow the edges of rounds, the 0.23 long lower edge of its last face moved by 1: a guide of that face follows one piece of its rail alone, whose data reach over a part of the loft only, and the search for the edge beside it on the surface stays within them."
+description = "The sheet lofted along rails that follow the edges of rounds, the 0.23 long lower edge of its last face moved by 1: a guide of that face follows one piece of its rail alone, whose data reach over a part of the loft only, and the search for the edge beside it on the surface stays within them. The solid is imported and its faces are knit again; beside its fitted wall a round ends 0.23 before the vertex and leaves that piece of the edge."
 
 # Checked by hand: without the extension the sheet has 13 edges, 10 vertices and the area 2191.530. The strip beyond the
 # edge is 0.2297 long and 1 wide and gives 0.2244: the face narrows by 0.0106 per millimetre, by which a strip 5 wide
@@ -6,19 +6,19 @@ description = "The sheet lofted along rails that follow the edges of rounds, the
 # an edge of its own, its outer side runs on: 13 + 1 edges, 10 + 1 vertices.
 
 [[bodies]]
-name = "Extrude 1 · Body()"
+name = "Import 1 · Body(Import 1 / Body 1) ‹Unknit 1: Piece, Around(Import 1 · Face(Import 1 / Face 1))›"
 shells = 1
-faces = 21
-edges = 53
-vertices = 33
+faces = 20
+edges = 51
+vertices = 32
 genus = 0
-area = 53789.89751887837
+area = 53789.897518878955
 
 [[bodies]]
-name = "Loft 4 · Body()"
+name = "Loft 1 · Body()"
 shells = 1
 faces = 4
 edges = 14
 vertices = 11
 genus = 0
-area = 2191.7540819028723
+area = 2191.75434898577

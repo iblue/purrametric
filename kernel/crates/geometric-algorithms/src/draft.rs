@@ -158,6 +158,7 @@ pub(crate) fn drafted(
         Surface::Sphere(_)
         | Surface::Torus(_)
         | Surface::Nurbs(_)
+        | Surface::Subd(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
         | Surface::Offset(_)

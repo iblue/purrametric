@@ -1,7 +1,8 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), in the corner OK and Cancel of the open page or
 // sketch and the commands the mode offers there, the messages, the badge of a running request, the editor of a
-// dimension and the request log. The viewport creates the viewer on its canvases, feeds it the model views, tells the
-// store the size of a pixel on the model, and passes pointer, wheel and key events to the controller of the mode.
+// dimension, the value of the handle dragged last and the request log. The viewport creates the viewer on its canvases,
+// feeds it the model views, tells the store the size of a pixel on the model, and passes pointer, wheel and key events to
+// the controller of the mode.
 import {
   activeView,
   type AppState,
@@ -41,8 +42,16 @@ import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } f
 import type { MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import type { PickedObject } from '../features/feature-module';
-import { draftBasePlanes, draftNames, faceMenu, focusOf, placementCommands } from '../features/registry';
+import {
+  draftBasePlanes,
+  draftNames,
+  faceMenu,
+  focusOf,
+  pageVisibility,
+  placementCommands,
+} from '../features/registry';
 import { pickableIn } from '../features/pages';
+import { HandleValueField } from '../modes/handle-value-field';
 import { MODES } from '../modes/registry';
 import { SketchComb } from '../modes/sketch/sketch-comb';
 import { facesOfSurfaceSketch, flatView, stagedView, withRegions, wrappedView } from '../modes/sketch/flat';
@@ -68,25 +77,26 @@ import { useCommandValue } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { shownTheme } from '../theme';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
-import { useEvaluateDisplay } from '../evaluate/use-evaluate-display';
+import { StructuralLegend } from '../evaluate/structural';
+import { useEvaluateDisplay, useViewsOfMap } from '../evaluate/use-evaluate-display';
+
+/** The inputs keys are typed into: every one but a check box, which only the space bar presses. */
+const TYPED = 'input:not([type="checkbox"]), textarea, select, [contenteditable]:not([contenteditable="false"])';
 
 /** Whether a key event belongs to a text field, where keys are typed and are no commands. */
 function typing(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') !==
-      null
-  );
+  return target instanceof Element && target.closest(`${TYPED}, [role="textbox"]`) !== null;
 }
 
 /** What the modifiers held during an event of the pointer or a key say to a pointer input. */
 function modifiersOf(
   event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>,
-): Pick<PointerInput, 'toggle' | 'suppressSnap' | 'behind'> {
+): Pick<PointerInput, 'toggle' | 'suppressSnap' | 'behind' | 'fine'> {
   return {
     toggle: event.ctrlKey || event.metaKey || event.shiftKey,
     suppressSnap: event.ctrlKey || event.metaKey,
     behind: event.altKey,
+    fine: event.shiftKey,
   };
 }
 
@@ -168,9 +178,19 @@ function useViewerState(viewer: Viewer | null) {
   );
   const hover = useAppState((state) => state.hover);
   const hoverReference = useAppState((state) => state.hoverReference);
-  const complete = useAppState((state) => state.views);
-  const hiddenBodies = useAppState((state) => state.hiddenBodies);
-  const views = useMemo(() => visibleViews(complete, hiddenBodies), [complete, hiddenBodies]);
+  const complete = useViewsOfMap();
+  const hiddenBodies = useAppState((state) => state.subd?.baseHidden ?? state.hiddenBodies);
+  const activeField = useUi((state) => state.activeField);
+  const views = useMemo(() => {
+    const input = mode.kind === 'editFeature' ? complete[mode.draft.reference] : complete.Main;
+    const hidden = pageVisibility(
+      mode,
+      activeField,
+      input.bodies.map((body) => body.name),
+      hiddenBodies,
+    );
+    return visibleViews(complete, hidden);
+  }, [complete, hiddenBodies, mode, activeField]);
   const flat = useAppState((state) => state.flat);
   const facesShown = useUi((state) => facesOfSurfaceSketch(state.unwrapped));
   const sketch = useAppState((state) => state.sketch);
@@ -206,7 +226,6 @@ function useViewerState(viewer: Viewer | null) {
   const connection = useAppState((state) => state.connection);
   const basePlanesShown = useUi((state) => state.basePlanesShown);
   const hoverPlane = useUi((state) => state.hoverPlane);
-  const activeField = useUi((state) => state.activeField);
   // The errors of the features the user looks at: their objects emphasized, their places marked.
   const errors = useMemo(() => markedErrors({ mode, part, hover, selection: applied }), [mode, part, hover, applied]);
   const errorObjects = useMemo(() => errors.flatMap((error) => error.objects), [errors]);
@@ -305,7 +324,9 @@ function useViewerState(viewer: Viewer | null) {
     mode,
   ]);
   const assembly = useAppState((state) => state.assembly);
-  const hasBody = views.Main.bodies.length > 0 || (assembly?.view.occurrences.length ?? 0) > 0;
+  const hasBody =
+    (mode.kind === 'editFeature' ? complete : views)[activeView(mode)].bodies.length > 0 ||
+    (assembly?.view.occurrences.length ?? 0) > 0;
   const pickable = useMemo(() => pickableIn(mode, activeField).includes('basePlane'), [mode, activeField]);
   // The base planes and the construction planes leave the view while a planar sketch is edited, as a plane in the plane
   // of the sketch would lie over it; a 3D sketch has no plane of its own and puts points and lines on them.
@@ -526,10 +547,21 @@ function useWheel(viewport: HTMLElement | null, overlay: HTMLCanvasElement | nul
 /** What the browser takes to select all text of the page, which the frame has none of: it does nothing by itself. */
 const SELECT_ALL = ctrl('a');
 
-/** Passes keys to the controller first, then to the shortcuts of the commands. */
+/**
+ * Passes keys to the controller first, then to the shortcuts of the commands. The controller hears of the release of every
+ * key it handled, wherever the focus is by then, and of all of them where the page loses the keyboard.
+ */
 function useKeyboard(controllers: Controllers) {
   const { app, ui, environment, debugger: debug, partTests, bugReporter } = useUiContext();
   useEffect(() => {
+    /** The keys the controller handled that are held, with the controller that did. */
+    const held = new Map<string, ModeController>();
+    const release = (key: string) => {
+      held.get(key)?.keyUp?.({ key });
+      held.delete(key);
+    };
+    const released = (event: KeyboardEvent) => release(event.key);
+    const left = () => [...held.keys()].forEach(release);
     const listener = (event: KeyboardEvent) => {
       // A dimension being typed and an open modal dialog take the keys themselves.
       const { dimension } = ui.getState();
@@ -542,12 +574,16 @@ function useKeyboard(controllers: Controllers) {
         ((event.key === SPACE_KEY || event.key === ENTER_KEY) && event.repeat) ||
         ((event.key === SPACE_KEY || event.key === ENTER_KEY) &&
           event.target instanceof Element &&
-          event.target.closest('button, a[href], summary, [role="button"], dialog, [role="dialog"]') !== null)
+          event.target.closest('button, input, a[href], summary, [role="button"], dialog, [role="dialog"]') !== null)
       ) {
         return;
       }
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
-      const handled = plain && (activeController(controllers)?.keyDown({ key: event.key }) ?? false);
+      const controller = activeController(controllers);
+      const handled = plain && (controller?.keyDown({ key: event.key }) ?? false);
+      if (handled && controller !== null) {
+        held.set(event.key, controller);
+      }
       if (
         handled ||
         runShortcut(event, currentCommandContext(app, ui, environment, debug, partTests, bugReporter)) ||
@@ -557,7 +593,13 @@ function useKeyboard(controllers: Controllers) {
       }
     };
     window.addEventListener('keydown', listener);
-    return () => window.removeEventListener('keydown', listener);
+    window.addEventListener('keyup', released);
+    window.addEventListener('blur', left);
+    return () => {
+      window.removeEventListener('keydown', listener);
+      window.removeEventListener('keyup', released);
+      window.removeEventListener('blur', left);
+    };
   }, [app, ui, environment, debug, partTests, bugReporter, controllers]);
 }
 
@@ -574,7 +616,12 @@ function useModifiers(controllers: Controllers, pointer: RefObject<PointerInput 
         return;
       }
       const now = { ...resting, ...modifiersOf(event) };
-      if (now.toggle !== resting.toggle || now.suppressSnap !== resting.suppressSnap || now.behind !== resting.behind) {
+      if (
+        now.toggle !== resting.toggle ||
+        now.suppressSnap !== resting.suppressSnap ||
+        now.behind !== resting.behind ||
+        now.fine !== resting.fine
+      ) {
         pointer.current = now;
         activeController(controllers)?.pointerMove(now);
       }
@@ -743,7 +790,7 @@ function ShownAnalyses() {
   if (section) {
     shown.push(['command.section', () => ui.setState({ sectionShown: false })]);
   }
-  if (analysis !== null) {
+  if (analysis !== null && analysis !== 'structural') {
     shown.push([`command.${analysis}`, () => ui.setState({ faceAnalysis: null })]);
   }
   if (shown.length === 0) {
@@ -910,12 +957,14 @@ export function Viewport() {
         <ShownAnalyses />
       </div>
       <StrainLegend />
+      <StructuralLegend />
       <SketchComb />
       <Corner />
       <Toasts />
       <BusyBadge />
       <DebugHoverCard />
       <DimensionEditor />
+      <HandleValueField view={overlay} />
       <ViewSelectorTag />
       {logOpen && <RequestLog />}
     </section>

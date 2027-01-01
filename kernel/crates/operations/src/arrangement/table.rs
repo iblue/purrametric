@@ -20,7 +20,7 @@ use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, CurveOverlap, DistanceCheck, Hints, IntersectionBranch, IntersectionPoint,
     Lying, Orientation, PointKind, Verify,
 };
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
+use pm_geometry::{Coincidence, Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Placement, Vec2, Vec3, classify,
     compare_exact, compare_parameters, first_order_reach, floored_tolerance, larger_exact, larger_tolerance,
@@ -70,6 +70,19 @@ impl Carrier {
         faces.sort_unstable();
         faces.dedup();
         faces
+    }
+
+    /// The edges the carrier lies on: the edge, or the edges at the vertex; none for a point in the interior of a face or
+    /// of a cut piece.
+    ///
+    /// # Cost
+    /// O(edges at the vertex), one allocation.
+    fn edges(self, world: &World) -> Vec<EdgeId> {
+        match self {
+            Carrier::OnFace(..) | Carrier::OnCut(..) => Vec::new(),
+            Carrier::OnEdge(e, _) => vec![e],
+            Carrier::OnVertex(v) => world.vertex(v).edges().map(|e| e.id()).collect(),
+        }
     }
 
     /// Where the carrier puts the point in space: on the curve of the edge at t or on the surface of the face at
@@ -139,9 +152,10 @@ impl Event {
 /// What a section lies on in the other participant.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SectionPartner {
-    /// An edge of a participant with a greater index than that of the section's edge. `pcurves`: the curve of the
-    /// section's edge on the surfaces of the faces of `edge`, by face, from the sections of edge against face along a
-    /// lane; joining needs them to move the lanes of `edge` onto the section's edge.
+    /// An edge of a participant with a greater index than that of the section's edge, or another edge of the same
+    /// participant where that is not embedded. `pcurves`: the curve of the section's edge on the surfaces of the faces
+    /// of `edge`, by face, from the sections of edge against face along a lane; joining needs them to move the lanes of
+    /// `edge` onto the section's edge.
     OnEdge {
         edge: EdgeId,
         same_direction: bool,
@@ -160,6 +174,9 @@ struct PlaceOnEdge {
     event: usize,
     /// The faces that the other sides of the events lie on.
     faces: BTreeSet<FaceId>,
+    /// The edges that the other sides of the events lie on, each with whether this edge is the one a section of the two
+    /// is told of: that of the first side of the event.
+    edges: BTreeMap<EdgeId, bool>,
     /// Whether one of the events is among those asked for ([`Table::sections_between_events`]).
     is_new: bool,
 }
@@ -724,19 +741,24 @@ impl Table {
                 }
                 for o in &x.overlaps {
                     let whole = ea.is_ring() && eb.is_ring() && same_parameter(o.t1 - o.t0, ea.t1() - ea.t0());
+                    let (t0, t1) = if same || whole {
+                        (o.t0, o.t1)
+                    } else {
+                        up_to_the_partner(ea, eb, o)
+                    };
                     let ends = (!whole).then(|| {
                         let at = |t: f64, s: f64| {
                             let p = ea.curve().eval(t);
                             sided(pa, pb, on_edge(ea, t, p), on_edge(eb, s, p))
                         };
-                        let start = self.event(world, ea.curve().eval(o.t0), tol, at(o.t0, o.s0));
-                        let end = self.event(world, ea.curve().eval(o.t1), tol, at(o.t1, o.s1));
+                        let start = self.event(world, ea.curve().eval(t0), tol, at(t0, o.s0));
+                        let end = self.event(world, ea.curve().eval(t1), tol, at(t1, o.s1));
                         (start, end)
                     });
                     self.sections.push(Section {
                         edge: a,
-                        t0: o.t0,
-                        t1: o.t1,
+                        t0,
+                        t1,
                         partner: SectionPartner::OnEdge {
                             edge: b,
                             same_direction: o.same_direction,
@@ -851,7 +873,8 @@ impl Table {
     /// [`ArrangementError::IntersectionFailed`] if a section cannot be parameterized on a partner face.
     ///
     /// # Cost
-    /// One restricted curve × surface intersection per section and partner face not covered by the whole-edge answer,
+    /// One restricted curve × surface intersection per section and partner face not covered by the whole-edge answer, and
+    /// the fit of a curve on the surface where the edge only touches it,
     /// all asked at once ([`map_slots_until`], none behind the first that fails) and taken in the order of the sections.
     fn parameterize_sections(&mut self, world: &World) -> Result<(), ArrangementError> {
         // The questions: a section on an edge and a face of its partner that has no curve of it yet, once per face.
@@ -883,9 +906,24 @@ impl Table {
                 let section = x
                     .sections
                     .into_iter()
-                    .find(|p| same_parameter(p.t0, s.t0) && same_parameter(p.t1, s.t1))
-                    .ok_or_else(|| fail(IntersectionError::Unsupported(source.curve().eval((s.t0 + s.t1) / 2.0))))?;
-                Ok((section.tolerance(), section.pcurve))
+                    .find(|p| same_parameter(p.t0, s.t0) && same_parameter(p.t1, s.t1));
+                if let Some(section) = section {
+                    return Ok((section.tolerance(), section.pcurve));
+                }
+                // Where the source touches the surface, the intersection answers with the point of the touch. The section
+                // lies on the partner edge and with it on the surface, whose curve follows from that.
+                let (pcurve, _) = source
+                    .curve()
+                    .pcurve_on(face.surface(), s.t0, s.t1, false)
+                    .map_err(fail)?;
+                let deviation = source.curve().deviation_on_surface(face.surface(), &pcurve, s.t0, s.t1);
+                match classify(deviation, tol) {
+                    Comparison::Less | Comparison::Within => Ok((deviation, pcurve)),
+                    Comparison::Greater => {
+                        let middle = source.curve().eval((s.t0 + s.t1) / 2.0);
+                        Err(fail(IntersectionError::Unsupported(middle)))
+                    }
+                }
             },
             |answer: &Result<(f64, PCurve), ArrangementError>| answer.is_err(),
         );
@@ -978,6 +1016,60 @@ impl Table {
         false
     }
 
+    /// Whether the faces `faces`, which lie on one surface, share the region beside the section `section` of the pair: an
+    /// edge of one in the interior of the other bounds such a region on the side of its own face, and an edge of each
+    /// on the other bounds one where both faces lie on the same side of it. On opposite sides they only touch there.
+    ///
+    /// # Cost
+    /// O(lanes of both faces); for two edges a projection and the directions into both faces.
+    fn bounds_common_region(&self, world: &World, faces: [FaceRef<'_>; 2], section: usize) -> bool {
+        let s = &self.sections[section];
+        let partner = match &s.partner {
+            SectionPartner::OnFace { .. } => return true,
+            SectionPartner::OnEdge { edge, .. } => world.edge(*edge),
+        };
+        let middle = (s.t0 + s.t1) / 2.0;
+        let place = world.edge(s.edge).curve().eval(middle);
+        let (on_partner, _) = partner.curve().project(place, partner.t0(), partner.t1());
+        let into = |face: FaceRef<'_>| -> Vec<Vec3> {
+            face.lanes()
+                .filter_map(|lane| match lane.edge().id() {
+                    e if e == s.edge => lane.inward(middle).normalized(),
+                    e if e == partner.id() => lane.inward(on_partner).normalized(),
+                    _ => None,
+                })
+                .collect()
+        };
+        let [into_a, into_b] = faces.map(into);
+        // Both directions are perpendicular to the edges, which lie on each other, in one tangent plane: along each
+        // other or against each other.
+        into_a.iter().any(|a| {
+            into_b.iter().any(|b| match classify(a.dot(*b), ANGULAR_RESOLUTION) {
+                Comparison::Greater => true,
+                Comparison::Less | Comparison::Within => false,
+            })
+        })
+    }
+
+    /// The place of an end of one of the sections `sections` that no other of them shares: where their chain is open. The
+    /// first of them; the start of the first section where every end is shared.
+    ///
+    /// # Preconditions
+    /// `sections` is not empty, and has no whole ring edge.
+    ///
+    /// # Cost
+    /// O(sections²), for a failure only.
+    fn open_end(&self, sections: &[usize]) -> Vec3 {
+        let ends: Vec<usize> = sections
+            .iter()
+            .filter_map(|&i| self.sections[i].ends)
+            .flat_map(|(start, end)| [start, end])
+            .collect();
+        let is_open = |k: usize| (0..ends.len()).all(|j| j == k || !self.events_coincide(ends[j], ends[k]));
+        let open = (0..ends.len()).find(|&k| is_open(k)).unwrap_or(0);
+        self.events[ends[open]].position
+    }
+
     /// The events whose carrier on the participant `of[0]` lies on `a` and whose carrier on the participant `of[1]`
     /// lies on `b`, ascending: from the index of the events by face.
     fn events_on(&self, a: FaceId, b: FaceId, of: [ParticipantId; 2]) -> Vec<usize> {
@@ -1025,6 +1117,14 @@ impl Table {
     }
 
     /// The answer of [`Table::ask_cut`] for the faces `a` and `b` with `events` the events of the pair.
+    ///
+    /// # Errors
+    /// Those of the intersection; [`IntersectionError::Coincident`] at an open end of the sections where the faces lie on
+    /// one surface and share a region that the sections on the pair do not enclose.
+    ///
+    /// # Cost
+    /// The intersection of the faces; [`FaceAlgorithmsFaceRef::coincidence`] where the sections on the pair close a ring,
+    /// otherwise [`lie_on_one_surface`], and for faces that do [`Table::bounds_common_region`] per section.
     fn cut_through(
         &self,
         world: &World,
@@ -1059,17 +1159,17 @@ impl Table {
                 SectionPartner::OnFace { face, pcurve } if *face == b => (lane_pcurve(fa, s.edge), pcurve.clone()),
                 SectionPartner::OnFace { pcurve, .. } => (pcurve.clone(), lane_pcurve(fb, s.edge)),
                 SectionPartner::OnEdge { pcurves, .. } => {
-                    let on_b = pcurves
-                        .iter()
-                        .find(|(f, _)| *f == b)
-                        .map(|(_, p)| p.clone())
-                        .unwrap_or_else(|| {
-                            inconsistent(
-                                face_names(world, [a, b]),
-                                "a section on an edge lacks the curve on its face".to_string(),
-                            )
-                        });
-                    (lane_pcurve(fa, s.edge), on_b)
+                    let on = |face: FaceId| pcurves.iter().find(|(f, _)| *f == face).map(|(_, p)| p.clone());
+                    let at_edge = |face: FaceRef<'_>| face.lanes().any(|lane| lane.edge().id() == s.edge);
+                    // Of two faces of one participant either is the one at the edge of the section.
+                    match (on(b), on(a)) {
+                        (Some(on_b), _) if at_edge(fa) => (lane_pcurve(fa, s.edge), on_b),
+                        (_, Some(on_a)) if at_edge(fb) => (on_a, lane_pcurve(fb, s.edge)),
+                        _ => inconsistent(
+                            face_names(world, [a, b]),
+                            "a section on an edge lacks the curve on its face".to_string(),
+                        ),
+                    }
                 }
             };
             let contact = contact_along(fa, fb, edge.curve(), (&pcurve_a, &pcurve_b), (s.t0, s.t1));
@@ -1084,7 +1184,8 @@ impl Table {
                 deviation: s.deviation,
             });
         }
-        if !on_pair.is_empty() && self.has_ring(&on_pair) {
+        let closes = !on_pair.is_empty() && self.has_ring(&on_pair);
+        if closes {
             let [la, lb] = [a, b].map(|f| {
                 let cache = self.lane_indices.get_or_build(f, || Arc::new(Cache::new()));
                 (cache, f)
@@ -1093,6 +1194,13 @@ impl Table {
             if let Some(orientation) = fa.coincidence(fb, &known, indices.map(Some)) {
                 return Ok(Cut::Coincident(orientation));
             }
+        } else if !on_pair.is_empty()
+            && lie_on_one_surface(fa, fb)
+            && on_pair.iter().any(|&i| self.bounds_common_region(world, [fa, fb], i))
+        {
+            // Faces on one surface whose sections close no ring only touch. If they share a region all the same, a part
+            // of its boundary is missing among the sections, and taken as a touch the region would be on both solids.
+            return Err(IntersectionError::Coincident(self.open_end(&on_pair)));
         }
         // Two faces of one participant meet along their common edges and at their vertices by the topology: the edges
         // are known branches of the pair, their vertices hints after the events, an event of the pair only where a
@@ -1511,7 +1619,8 @@ impl Table {
     }
 
     /// Phase 2a: the stretches of the edges between two neighbouring events that lie on a face over their whole length
-    /// ([`FaceAlgorithmsEdgeRef::section_over`]), as sections on that face: those with an event of an index from `since`
+    /// ([`FaceAlgorithmsEdgeRef::section_over`]), as sections on that face, and those that lie on another edge
+    /// ([`runs_on`]), as sections on that edge: those with an event of an index from `since`
     /// on at one of their ends. Asked of all events before phase 3, whose questions know the sections, and after it of
     /// those that it added.
     ///
@@ -1524,6 +1633,10 @@ impl Table {
     /// the other would run along the edge within the tolerance, where it is no piece of its own
     /// ([`FaceAlgorithmsFaceRef::intersect`]). Without the section the cuts that end at either place end in the open.
     ///
+    /// An edge that touches another edge meets it in a point too, and the same holds for the stretch about it: the arc
+    /// that runs out of a wall and the edge of another wall that ends shortly beyond the start of the arc. That stretch
+    /// runs along the boundary of the faces at the other edge, not inside them, and is no section on these faces.
+    ///
     /// A stretch is no section where phase 2 has one on that face or on an edge of it, and where a cut of one of the
     /// faces at the edge with that face joins the two events beside it already. A cut that joins them along it, within
     /// the tolerances, is the edge itself: the section takes its place, because between the two would remain a piece of
@@ -1531,19 +1644,26 @@ impl Table {
     ///
     /// # Errors
     /// [`ArrangementError::IntersectionFailed`] with the pair of the edge and the face where the curve on the face
-    /// cannot be fitted.
+    /// cannot be fitted, or on the faces at the edge a stretch lies on ([`Table::parameterize_sections`]).
     ///
     /// # Cost
     /// O(events · log events) for the events by edge; per stretch and face that both its ends lie on a projection and a
     /// classification, and for one that lies on the face a fit, a pass over the cut pieces and the distance of two
-    /// curves per piece that joins its ends.
+    /// curves per piece that joins its ends. Per stretch and edge that both its ends lie on [`runs_on`].
     fn sections_between_events(&mut self, world: &World, since: usize) -> Result<(), ArrangementError> {
-        // Per edge its events by parameter, each with the faces the other side of it lies on.
-        let mut on_edge: BTreeMap<EdgeId, Vec<(f64, usize, Vec<FaceId>)>> = BTreeMap::new();
+        // Per edge its events by parameter, each with the faces and edges the other side of it lies on.
+        let mut on_edge: BTreeMap<EdgeId, Vec<PlaceOnEdge>> = BTreeMap::new();
         for (i, event) in self.events.iter().enumerate() {
             for (own, other) in [(0, 1), (1, 0)] {
                 let mut add = |e: EdgeId, t: f64| {
-                    on_edge.entry(e).or_default().push((t, i, event.on[other].faces(world)));
+                    let edges = event.on[other].edges(world);
+                    on_edge.entry(e).or_default().push(PlaceOnEdge {
+                        t,
+                        event: i,
+                        faces: event.on[other].faces(world).into_iter().collect(),
+                        edges: edges.into_iter().filter(|&p| p != e).map(|p| (p, own == 0)).collect(),
+                        is_new: i >= since,
+                    });
                 };
                 match event.on[own] {
                     Carrier::OnEdge(e, t) => add(e, t),
@@ -1564,26 +1684,22 @@ impl Table {
         for (e, mut at) in on_edge {
             at.sort_by(|x, y| {
                 compare_exact(
-                    x.0,
-                    y.0,
+                    x.t,
+                    y.t,
                     "parameters of events on one edge, sorted exactly: a tolerance would not be transitive",
                 )
             });
             let edge = world.edge(e);
             let own: Vec<FaceId> = edge.faces().map(|f| f.id()).collect();
             let mut places: Vec<PlaceOnEdge> = Vec::new();
-            for (t, i, faces) in at {
+            for place in at {
                 match places.last_mut() {
-                    Some(last) if same_parameter(last.t, t) || self.events_coincide(last.event, i) => {
-                        last.faces.extend(faces);
-                        last.is_new |= i >= since;
+                    Some(last) if same_parameter(last.t, place.t) || self.events_coincide(last.event, place.event) => {
+                        last.faces.extend(place.faces);
+                        last.edges.extend(place.edges);
+                        last.is_new |= place.is_new;
                     }
-                    _ => places.push(PlaceOnEdge {
-                        t,
-                        event: i,
-                        faces: faces.into_iter().collect(),
-                        is_new: i >= since,
-                    }),
+                    _ => places.push(place),
                 }
             }
             // A ring edge goes on across its start.
@@ -1603,7 +1719,45 @@ impl Table {
                 if !from.is_new && !to.is_new {
                     continue;
                 }
-                for &f in from.faces.intersection(&to.faces).filter(|f| !own.contains(f)) {
+                // The faces at the edges the stretch lies on: it runs along their boundary, not inside them.
+                let mut at_partner: BTreeSet<FaceId> = BTreeSet::new();
+                for (&p, &told) in from.edges.iter().filter(|(p, _)| to.edges.contains_key(p)) {
+                    let partner = world.edge(p);
+                    let faces: Vec<FaceId> = partner.faces().map(|f| f.id()).collect();
+                    let known = own.first().zip(faces.first());
+                    if known.is_some_and(|(&g, &f)| self.is_section_over(world, edge, (from.t, to.t), [f, g])) {
+                        continue;
+                    }
+                    let Some((same_direction, deviation)) = runs_on(edge, (from.t, to.t), partner) else {
+                        continue;
+                    };
+                    at_partner.extend(&faces);
+                    // The edge of the first participant has the section, or gets it at its own turn.
+                    if !told {
+                        continue;
+                    }
+                    let Some(along) = self.replaced_by(&faces, &own, edge, [from, to]) else {
+                        continue;
+                    };
+                    replaced.extend(along);
+                    found.push(Section {
+                        edge: e,
+                        t0: from.t,
+                        t1: to.t,
+                        partner: SectionPartner::OnEdge {
+                            edge: p,
+                            same_direction,
+                            pcurves: Vec::new(),
+                        },
+                        ends: Some((from.event, to.event)),
+                        deviation,
+                    });
+                }
+                for &f in from
+                    .faces
+                    .intersection(&to.faces)
+                    .filter(|f| !own.contains(f) && !at_partner.contains(f))
+                {
                     let known = own
                         .first()
                         .is_some_and(|&g| self.is_section_over(world, edge, (from.t, to.t), [f, g]));
@@ -1613,32 +1767,31 @@ impl Table {
                     let section = edge
                         .section_over(world.face(f), from.t, to.t)
                         .map_err(|x| ArrangementError::IntersectionFailed(CandidatePair::EdgeFace(e, f), x))?;
-                    if let Some(s) = section {
-                        let joining = self.cuts_between(f, &own, [from.event, to.event]);
-                        let along = |&p: &usize| self.runs_along(&self.pieces[p], edge, (from.t, to.t));
-                        let (along, beside): (Vec<usize>, Vec<usize>) = joining.into_iter().partition(along);
-                        if along.is_empty() && !beside.is_empty() {
-                            continue;
-                        }
-                        replaced.extend(along);
-                        let deviation = s.tolerance();
-                        found.push(Section {
-                            edge: e,
-                            t0: from.t,
-                            t1: to.t,
-                            partner: SectionPartner::OnFace {
-                                face: f,
-                                pcurve: s.pcurve,
-                            },
-                            ends: Some((from.event, to.event)),
-                            deviation,
-                        });
-                    }
+                    let Some(s) = section else {
+                        continue;
+                    };
+                    let Some(along) = self.replaced_by(&[f], &own, edge, [from, to]) else {
+                        continue;
+                    };
+                    replaced.extend(along);
+                    let deviation = s.tolerance();
+                    found.push(Section {
+                        edge: e,
+                        t0: from.t,
+                        t1: to.t,
+                        partner: SectionPartner::OnFace {
+                            face: f,
+                            pcurve: s.pcurve,
+                        },
+                        ends: Some((from.event, to.event)),
+                        deviation,
+                    });
                 }
             }
         }
         if !found.is_empty() {
             self.sections.extend(found);
+            self.parameterize_sections(world)?;
             self.index_sections(world);
         }
         let pieces = std::mem::take(&mut self.pieces).into_iter().enumerate();
@@ -1678,6 +1831,28 @@ impl Table {
                     SectionPartner::OnEdge { .. } => false,
                 }
             })
+    }
+
+    /// The cut pieces that a section of `edge` between the places `ends` takes the place of, of those that join these
+    /// places on one of the faces `faces` with one of the faces `own` at the edge: the ones that run along the edge.
+    /// Empty where cuts join the places and none of them runs along the edge: they part the face there, and the edge
+    /// beside them is no section.
+    ///
+    /// # Cost
+    /// O(pieces) per face, and the distance of two curves per piece that joins the places.
+    fn replaced_by(
+        &self,
+        faces: &[FaceId],
+        own: &[FaceId],
+        edge: EdgeRef<'_>,
+        [from, to]: [&PlaceOnEdge; 2],
+    ) -> Option<Vec<usize>> {
+        let joining = faces
+            .iter()
+            .flat_map(|&f| self.cuts_between(f, own, [from.event, to.event]));
+        let (along, beside): (Vec<usize>, Vec<usize>) =
+            joining.partition(|&p| self.runs_along(&self.pieces[p], edge, (from.t, to.t)));
+        (!along.is_empty() || beside.is_empty()).then_some(along)
     }
 
     /// The cut pieces of the face `face` with one of the faces `others` that join the two events `ends`, ascending.
@@ -1722,13 +1897,18 @@ impl Table {
     }
 
     /// Phase 3b: every cut piece of phase 3 against the surface of every face whose box meets the box of the piece and
-    /// that is neither of its faces, over the range of that face. A hit inside the face, or on its rim, is a place
-    /// where three faces meet: an event with the carriers [`Carrier::OnCut`] and the place on the face (its interior,
-    /// or the edge or vertex of its rim there), at which phase 4 splits the piece. A hit within the tolerances of an
-    /// event at an end of the piece is that end. Two cut pieces on one face that cross meet there with the face of
-    /// each other: each is hit by the face of the other, and the groups join both events. A closed piece on a curve
-    /// without a period that is hit gets an event at the start of its range as well, its seam, where its last stretch
-    /// ends and its first begins.
+    /// that is neither of its faces, over the range of that face:
+    ///
+    /// | The piece and the third face | Events |
+    /// |---|---|
+    /// | they meet in a point, inside the face or on its rim | that point: three faces meet there |
+    /// | the piece runs on the face: three faces meet in one curve, e.g. two on one surface with one that crosses both | every place at which it passes the rim of the face, and both ends of a stretch along the rim: between two such places the cuts of each two of the three run together |
+    ///
+    /// An event has the carriers [`Carrier::OnCut`] and the place on the face (its interior, or the edge or vertex of
+    /// its rim there), and phase 4 splits the piece at it. A place within the tolerances of an event at an end of the
+    /// piece is that end. Two cut pieces on one face that cross meet there with the face of each other: each is hit by
+    /// the face of the other, and the groups join both events. A closed piece on a curve without a period that is hit
+    /// gets an event at the start of its range as well, its seam, where its last stretch ends and its first begins.
     ///
     /// The question is the curve of the piece against the surface, knowing the surfaces of the piece with their curves
     /// there ([`GeometricAlgorithmsCurve::intersect_surface_knowing`]), at the sum of the deviation of the piece and
@@ -1739,15 +1919,15 @@ impl Table {
     /// ([`crate::arrangement::ParticipantSpec::embedded`]); for two embedded participants nothing is asked.
     ///
     /// # Errors
-    /// [`ArrangementError::IntersectionFailed`] with [`CandidatePair::CutFace`] where the question fails or the piece
-    /// lies on the face over a stretch ([`IntersectionError::Coincident`] at the middle of that stretch).
+    /// [`ArrangementError::IntersectionFailed`] with [`CandidatePair::CutFace`] where the question fails, or where the
+    /// piece runs on the face and leaves its surface inside it ([`IntersectionError::Coincident`] at that place): there
+    /// nothing tells the end of the common stretch to the cuts of the other two pairs.
     ///
     /// # Cost
     /// A box tree over the faces of the participants, a query per piece, a curve × surface per hit of the boxes and a
     /// classification per point.
     fn events_on_cuts(&mut self, world: &World, participants: &Participants) -> Result<(), ArrangementError> {
-        // Two embedded participants: every face is one of the participant of a face of each piece.
-        if participants.list.len() == 2 && participants.list.iter().all(|p| p.embedded) {
+        if !participants.third_faces_meet() {
             return Ok(());
         }
         let faces: Vec<(FaceId, ParticipantId)> = participants
@@ -1798,25 +1978,37 @@ impl Table {
                         (end.position, end.tol + tol)
                     })
                 });
+                let mut met: Vec<(f64, Vec3, Carrier)> = Vec::new();
                 let at_an_end = |position: Vec3| {
                     ends.is_some_and(|pair| pair.iter().any(|&(point, reach)| point.coincides(position, reach)))
                 };
-                // The section may miss the trim except for ends already present in the event table.
                 for section in &x.sections {
-                    let ends = [section.t0, section.t1].map(|t| at_an_end(piece.curve.eval(t)));
-                    if face
-                        .meets_except_ends(
-                            &piece.curve,
-                            &section.pcurve,
-                            section.t0,
-                            section.t1,
-                            section.tolerance(),
-                            ends,
-                        )
+                    let (curve, pcurve, off) = (&piece.curve, &section.pcurve, section.tolerance());
+                    let ends = [section.t0, section.t1].map(|t| at_an_end(curve.eval(t)));
+                    // The section may miss the trim except for ends already present in the event table.
+                    if !face
+                        .meets_except_ends(curve, pcurve, section.t0, section.t1, off, ends)
                         .map_err(fail)?
                     {
-                        let mid = (section.t0 + section.t1) / 2.0;
-                        return Err(fail(IntersectionError::Coincident(piece.curve.eval(mid))));
+                        continue;
+                    }
+                    let is_whole_ring = piece.ends.is_none()
+                        && same_parameter(section.t0, piece.t0)
+                        && same_parameter(section.t1, piece.t1);
+                    for (t, is_end) in [section.t0, section.t1].into_iter().zip(ends) {
+                        if !is_end && !is_whole_ring && face.classify(pcurve.eval(t)) == Containment::Inside {
+                            return Err(fail(IntersectionError::Coincident(curve.eval(t))));
+                        }
+                    }
+                    let passed = face
+                        .crossings(curve, pcurve, section.t0, section.t1, off)
+                        .map_err(fail)?;
+                    for span in passed.iter().flat_map(|crossing| &crossing.lanes) {
+                        let rim = face.lane_at(span.lane).edge();
+                        for (t, on_rim) in [(span.t0, span.lane_t0), (span.t1, span.lane_t1)] {
+                            let position = curve.eval(t);
+                            met.push((t, position, on_edge(rim, on_rim, position)));
+                        }
                     }
                 }
                 for hit in &x.points {
@@ -1829,11 +2021,11 @@ impl Table {
                         }
                         Containment::Outside => continue,
                     };
-                    if at_an_end(hit.position) {
-                        continue;
-                    }
-                    let on = sided(piece.of[0], of_z, Carrier::OnCut(c, hit.t), on_face);
-                    self.event(world, hit.position, tol, on);
+                    met.push((hit.t, hit.position, on_face));
+                }
+                for (t, position, on_face) in met.into_iter().filter(|&(_, position, _)| !at_an_end(position)) {
+                    let on = sided(piece.of[0], of_z, Carrier::OnCut(c, t), on_face);
+                    self.event(world, position, tol, on);
                     hit_any = true;
                 }
             }
@@ -2270,6 +2462,86 @@ fn sided(
     }
 }
 
+/// Whether the stretch [t0, t1] of `edge` lies on `partner` over its whole length: every point of it within the sum of
+/// their tolerances of the piece of `partner` between the feet of its ends, and every point of that piece as near to
+/// the stretch. Then whether both run the same way, and the larger of the two distances. Empty where one leaves the
+/// other in between, where the feet of the ends are one place, and where the curves are perpendicular at the middle of
+/// the stretch, which only a stretch within the tolerances is.
+///
+/// # Cost
+/// Three projections; for a stretch whose middle lies on `partner` the distance of two curves, twice.
+fn runs_on(edge: EdgeRef<'_>, (t0, t1): (f64, f64), partner: EdgeRef<'_>) -> Option<(bool, f64)> {
+    let tol = edge.tolerance() + partner.tolerance();
+    let (own, other) = (edge.curve(), partner.curve());
+    let foot = |t: f64| other.project(own.eval(t), partner.t0(), partner.t1());
+    let middle = (t0 + t1) / 2.0;
+    let (at_middle, distance) = foot(middle);
+    match classify(distance, tol) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return None,
+    }
+    let [along, along_other] = [own.derivative(middle), other.derivative(at_middle)].map(Vec3::normalized);
+    let same_direction = match classify(along?.dot(along_other?), ANGULAR_RESOLUTION) {
+        Comparison::Greater => true,
+        Comparison::Less => false,
+        Comparison::Within => return None,
+    };
+    let ends = [t0, t1].map(|t| foot(t).0);
+    let [mut s0, mut s1] = if same_direction { ends } else { [ends[1], ends[0]] };
+    // A ring edge goes on across its start: the feet of the ends lie on both sides of that of the middle.
+    if partner.is_ring() && partner.repeats_over_range() {
+        let period = partner.t1() - partner.t0();
+        let before = |s: f64, bound: f64| match compare_parameters(s, bound) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        };
+        if before(at_middle, s0) {
+            s0 -= period;
+        }
+        if before(s1, at_middle) {
+            s1 += period;
+        }
+    }
+    match compare_parameters(s0, s1) {
+        Comparison::Less => {}
+        Comparison::Within | Comparison::Greater => return None,
+    }
+    let there = own.max_distance_to_piece(other, t0, t1, s0, s1, tol);
+    let back = other.max_distance_to_piece(own, s0, s1, t0, t1, tol);
+    match (there, back) {
+        (DistanceCheck::Within(there), DistanceCheck::Within(back)) => {
+            Some((same_direction, larger_tolerance(there, back)))
+        }
+        (DistanceCheck::Exceeds(..), _) | (_, DistanceCheck::Exceeds(..)) => None,
+    }
+}
+
+/// The range of the overlap `overlap` of `edge` with `partner` on `edge`, up to the places of the vertices at which
+/// `partner` ends. An overlap runs on beyond the end of the partner for as long as `edge` stays within the sum of their
+/// tolerances of it, over a stretch along which the partner and the faces at it have nothing: their surfaces may end
+/// with it. So at an end where the partner ends, the section ends at the point of `edge` nearest to its vertex, the
+/// place the question of that vertex and `edge` gives ([`FaceAlgorithmsVertexRef::on_edge`]). The end of the overlap
+/// stays where `edge` ends there as well, and both do where the vertices leave nothing between them.
+///
+/// # Cost
+/// A projection onto `edge` per end at which the partner ends.
+fn up_to_the_partner(edge: EdgeRef<'_>, partner: EdgeRef<'_>, overlap: &CurveOverlap) -> (f64, f64) {
+    let period = edge.curve().period();
+    let place = |s: f64| {
+        [(partner.start(), partner.t0()), (partner.end(), partner.t1())]
+            .into_iter()
+            .filter(|&(_, end)| same_parameter(s, end))
+            .find_map(|(vertex, _)| vertex?.on_edge(edge))
+            .and_then(|t| representative_in(t, overlap.t0, overlap.t1, period))
+    };
+    let t0 = place(overlap.s0).unwrap_or(overlap.t0);
+    let t1 = place(overlap.s1).unwrap_or(overlap.t1);
+    match compare_parameters(t0, t1) {
+        Comparison::Less => (t0, t1),
+        Comparison::Within | Comparison::Greater => (overlap.t0, overlap.t1),
+    }
+}
+
 /// The carrier of a point `p` of another object at t of an edge: its vertex if the point lies within the tolerance of
 /// one of its vertices or t is an end of the edge, otherwise the interior of the edge. An overlap of two edges runs on
 /// beyond the end of one of them for as long as the other stays within the sum of their tolerances of it, so its end
@@ -2320,6 +2592,23 @@ fn lane_pcurve(face: FaceRef<'_>, edge: EdgeId) -> PCurve {
                 format!("the edge {edge:?} has no lane in the face {:?}", face.id()),
             )
         })
+}
+
+/// Whether the definitions of the surfaces of `a` and `b` show that they are one surface
+/// ([`pm_geometry::Surface::coincidence`]), within the tolerance with which the faces are intersected. False where the
+/// definitions do not tell, e.g. for two offsets of one map. Surfaces that only touch are two, however long they stay
+/// within the tolerance of each other: the wall that a front runs out of, and that front.
+///
+/// # Cost
+/// O(lanes) for the tolerance and that of the comparison of the definitions; the boxes of both faces where a direction
+/// decides.
+fn lie_on_one_surface(a: FaceRef<'_>, b: FaceRef<'_>) -> bool {
+    let tol = a.intersection_tolerance(b);
+    let size = || a.space_box().union(&b.space_box()).diagonal();
+    match a.surface().coincidence(b.surface(), tol, size) {
+        Coincidence::Same => true,
+        Coincidence::Apart | Coincidence::Undecided => false,
+    }
 }
 
 /// How the faces `a` and `b` lie on each other where both are the whole of a closed surface (faces without loops, a
@@ -2555,11 +2844,12 @@ mod tests {
 
     use super::*;
     use crate::OperationsWorld;
-    use crate::arrangement::NearFaces;
     use crate::arrangement::stamp::Stamping;
     use crate::arrangement::tests::imprinted;
+    use crate::arrangement::{NearFaces, ParticipantSpec};
     use crate::boolean::BoolOp;
-    use crate::boolean_tests::{block, column, extruded, extruded_along};
+    use crate::boolean_tests::{block, column, extruded, extruded_along, prism_at};
+    use crate::imprint::PointGroup;
     use crate::knit_tests::{p, polygon};
     use crate::tests::segment;
     use crate::{ProfileLoop, ProfileSegment};
@@ -2737,6 +3027,120 @@ mod tests {
     }
 
     #[test]
+    fn a_stretch_of_an_edge_that_lies_on_an_edge_of_the_other_participant_is_a_section_on_that_edge() {
+        // The upper edges of a block of 10 by 10 by 1 at y = 0, and those of a second one beside it, which run along the
+        // edge of the first one.
+        let mut world = World::new();
+        let first = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let beside = |offset: f64| (Vec3::new(0.0, offset - 10.0, 0.0), Vec3::new(10.0, offset, 1.0));
+        let edge = edge_through(&world, first, Vec3::new(5.0, 0.0, 1.0));
+        for (n, offset) in [(2, 0.0), (3, 1.5 * LINEAR_RESOLUTION)] {
+            let (low, high) = beside(offset);
+            let second = block(&mut world, n, low, high);
+            let partner = edge_through(&world, second, Vec3::new(5.0, offset, 1.0));
+            let (e, p) = (world.edge(edge), world.edge(partner));
+            let mut table = Table::empty();
+            for x in [2.0, 6.0] {
+                let at = Vec3::new(x, 0.0, 1.0);
+                let (t, s) = (
+                    e.curve().project(at, e.t0(), e.t1()).0,
+                    p.curve().project(at, p.t0(), p.t1()).0,
+                );
+                let on = [Carrier::OnEdge(edge, t), Carrier::OnEdge(partner, s)];
+                table.event(
+                    &world,
+                    at,
+                    LINEAR_RESOLUTION,
+                    (on, [ParticipantId(0), ParticipantId(1)]),
+                );
+            }
+            table.sections_between_events(&world, 0).expect("lines on planes");
+            assert_eq!(table.sections.len(), 1, "{offset}");
+            for s in &table.sections {
+                assert_eq!(s.edge, edge, "told of the edge of the first participant");
+                let SectionPartner::OnEdge {
+                    edge: on,
+                    same_direction,
+                    pcurves,
+                } = &s.partner
+                else {
+                    panic!("a section on the edge: {s:?}");
+                };
+                let along = e.curve().derivative(s.t0).dot(p.curve().derivative(p.t0()));
+                assert_eq!((*on, *same_direction, pcurves.len()), (partner, along > 0.0, 2));
+            }
+            // Asked again it is known.
+            table.sections_between_events(&world, 0).expect("lines on planes");
+            assert_eq!(table.sections.len(), 1, "{offset}");
+        }
+        // Beside each other by more than their tolerances neither lies on the other.
+        let (low, high) = beside(3.0 * LINEAR_RESOLUTION);
+        let second = block(&mut world, 4, low, high);
+        let partner = edge_through(&world, second, Vec3::new(5.0, 3.0 * LINEAR_RESOLUTION, 1.0));
+        assert_eq!(runs_on(world.edge(edge), (2.0, 6.0), world.edge(partner)), None);
+    }
+
+    #[test]
+    fn a_stretch_lies_on_a_ring_edge_across_its_start_and_not_on_the_other_side_of_it() {
+        let mut world = World::new();
+        let rim = |world: &World, body: BodyId| {
+            let ring = world
+                .body(body)
+                .edges()
+                .find(|e| e.is_ring() && e.curve().eval(e.t0()).z < 2.0);
+            ring.expect("the lower rim").id()
+        };
+        let pin = column(&mut world, 1, 0.0, 0.0, 2.0, 1.0, 3.0);
+        let other = column(&mut world, 2, 0.0, 0.0, 2.0, 1.0, 5.0);
+        let wide = column(&mut world, 3, 0.0, 0.0, 2.1, 1.0, 3.0);
+        let [ring, same, wide] = [pin, other, wide].map(|b| rim(&world, b));
+        let (ring, same, wide) = (world.edge(ring), world.edge(same), world.edge(wide));
+        for (t0, t1) in [(1.0, 2.0), (6.0, 7.0), (1.0, 5.0)] {
+            let (same_direction, deviation) = runs_on(ring, (t0, t1), same).expect("one circle");
+            assert!(same_direction && deviation < LINEAR_RESOLUTION, "[{t0}, {t1}]");
+            assert_eq!(runs_on(ring, (t0, t1), wide), None, "a tenth beside it");
+        }
+    }
+
+    #[test]
+    fn faces_on_one_plane_that_share_a_region_without_a_closed_boundary_are_no_touch() {
+        // A block stands on another one: its foot lies in the top, bounded by the four edges of the foot.
+        let mut world = World::new();
+        let large = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let small = block(&mut world, 2, Vec3::new(2.0, 2.0, 1.0), Vec3::new(8.0, 5.0, 3.0));
+        let (top, foot) = (face_at_height(&world, large, 1.0), face_at_height(&world, small, 1.0));
+        let faces = [large, small].map(|b| world.body(b).faces().map(|f| f.id()).collect::<Vec<_>>());
+        let participants = Participants::new(&world, specs(faces.to_vec(), &[true, true]));
+        let mut table = Table::build(&world, &participants, Neighbours::Intersected).expect("two blocks");
+        let answer = |table: &Table| table.ask_cut(&world, &participants, top, foot).cut;
+        assert!(matches!(answer(&table), Ok(Cut::Coincident(Orientation::Opposite))));
+        let missing = table.sections.pop().expect("the edges of the foot");
+        table.index_sections(&world);
+        let (start, end) = missing.ends.expect("an edge between two corners");
+        let Err(IntersectionError::Coincident(at)) = answer(&table) else {
+            panic!("the boundary of the foot is open");
+        };
+        assert!(
+            [start, end]
+                .iter()
+                .any(|&e| table.events[e].position.coincides(at, LINEAR_RESOLUTION))
+        );
+
+        // Side by side their tops lie in one plane and share an edge only.
+        let mut world = World::new();
+        let left = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let right = block(&mut world, 2, Vec3::new(10.0, 0.0, 0.0), Vec3::new(15.0, 6.0, 1.0));
+        let (a, b) = (face_at_height(&world, left, 1.0), face_at_height(&world, right, 1.0));
+        let faces = [left, right].map(|b| world.body(b).faces().map(|f| f.id()).collect::<Vec<_>>());
+        let participants = Participants::new(&world, specs(faces.to_vec(), &[true, true]));
+        let table = Table::build(&world, &participants, Neighbours::Intersected).expect("two blocks");
+        assert!(matches!(
+            table.ask_cut(&world, &participants, a, b).cut,
+            Ok(Cut::Crossing { .. })
+        ));
+    }
+
+    #[test]
     fn the_stretches_of_a_ring_edge_go_on_across_its_start() {
         let mut world = World::new();
         let large = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
@@ -2869,6 +3273,49 @@ mod tests {
                 .iter()
                 .all(|p| !p.faces.contains(&top) || !p.faces.contains(&side))
         );
+    }
+
+    #[test]
+    fn a_section_on_an_edge_that_ends_first_ends_at_its_vertex() {
+        // Two blocks with an edge on one line within the resolution, the one of the second ending inside the other at
+        // both ends: where the stretch over which they lie on each other runs on beyond them by up to the sum of
+        // the tolerances, the section ends at the places of the vertices.
+        let mut world = World::new();
+        let coarse = 10.0 * LINEAR_RESOLUTION;
+        let large = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let small = block(&mut world, 2, Vec3::new(2.0, 0.0, 1.0), Vec3::new(8.0, 5.0, 3.0));
+        let [long, short] = [
+            edge_through(&world, large, Vec3::new(5.0, 0.0, 1.0)),
+            edge_through(&world, small, Vec3::new(5.0, 0.0, 1.0)),
+        ];
+        world.edge_mut(short).set_tol(coarse);
+        let (long, short) = (world.edge(long), world.edge(short));
+        let x = long.intersect_edge(short).expect("two lines");
+        let [found] = x.overlaps[..] else {
+            panic!("one stretch, not {:?}", x.overlaps)
+        };
+        let places = short.vertices().map(|v| long.project(v.point()).0);
+        let (first, last) = places.fold((f64::MAX, f64::MIN), |(lo, hi), t| (lo.min(t), hi.max(t)));
+        // As two curves that leave each other slowly are found.
+        let overlap = CurveOverlap {
+            t0: first - coarse / 2.0,
+            t1: last + coarse / 2.0,
+            ..found
+        };
+        assert_eq!(up_to_the_partner(long, short, &overlap), (first, last));
+        // From the short edge the other goes on at both ends: nothing changes.
+        let x = short.intersect_edge(long).expect("two lines");
+        assert_eq!(
+            up_to_the_partner(short, long, &x.overlaps[0]),
+            (x.overlaps[0].t0, x.overlaps[0].t1)
+        );
+        // Where only one end is that of the partner, only that one moves.
+        let cut = CurveOverlap {
+            t0: first + 1.0,
+            s0: (overlap.s0 + overlap.s1) / 2.0,
+            ..overlap
+        };
+        assert_eq!(up_to_the_partner(long, short, &cut), (first + 1.0, last));
     }
 
     #[test]
@@ -3117,6 +3564,109 @@ mod tests {
         area
     }
 
+    /// Asserts that the three bodies, stamped by `table`, are split along nets that close: their pieces outside the
+    /// other two bodies bound the union, as two booleans one after the other give it. The edges planned for the faces,
+    /// before they are inserted, with their world.
+    fn assert_bounds_the_union(world: &World, bodies: &[BodyId; 3], table: &Table) -> (World, Stamping) {
+        let participants = Participants::new(world, imprinted(world.faces_of_bodies(bodies)));
+        let mut stamped = world.clone();
+        let stamping = Stamping::plan(&mut stamped, &participants, table).expect("every edge has its curves");
+        let planned = (stamped.clone(), stamping.clone());
+        stamping
+            .imprint(&mut stamped)
+            .expect("the nets are planar and close their rings");
+        let mut united = world.clone();
+        let [a, b, c] = *bodies;
+        let first = united.boolean(a, &[b], BoolOp::Unite).expect("the first two");
+        let second = united
+            .boolean(first.bodies[0], &[c], BoolOp::Unite)
+            .expect("and with the third");
+        let union: f64 = {
+            use pm_analysis::prelude::*;
+            second
+                .bodies
+                .iter()
+                .map(|&b| united.body(b).area(1e-9).expect("the area integrates"))
+                .sum()
+        };
+        let area = outside_area(&stamped, bodies);
+        assert!((area - union).abs() < 1e-6 * union, "{area} against {union}");
+        planned
+    }
+
+    /// The stretches of z between the ends `ends` of pieces that lie on the upright line through (2, 1), ascending, to
+    /// a millionth.
+    fn along_the_line(ends: impl Iterator<Item = [Vec3; 2]>) -> Vec<(f64, f64)> {
+        let on_line = |p: &Vec3| (p.x - 2.0).abs() < 1e-9 && (p.y - 1.0).abs() < 1e-9;
+        let mut found: Vec<(f64, f64)> = ends
+            .filter(|ends| ends.iter().all(on_line))
+            .map(|ends| ends.map(|p| (p.z * 1e6).round() / 1e6))
+            .map(|[a, b]| (a.min(b), a.max(b)))
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found
+    }
+
+    /// The stretches of that line that the edges planned for the faces of the participant `of` cover.
+    fn planned_along_the_line((world, stamping): &(World, Stamping), of: usize) -> Vec<(f64, f64)> {
+        let imprints = stamping.imprints_of(ParticipantId(of)).values().flatten();
+        along_the_line(imprints.filter_map(|imprint| {
+            let edge = world.edge(imprint.edge);
+            Some([edge.start()?.point(), edge.end()?.point()])
+        }))
+    }
+
+    #[test]
+    fn three_faces_that_meet_along_a_line_are_cut_along_it_once() {
+        // The face x = 2 of A up to z = 2, the face y = 1 of B from z = 1 on, and a side of C askew to both from z =
+        // 0.5 to 1.5 pass through the upright line at (2, 1). The cut of A and B ends at z = 1 and 2 and is parted at
+        // 1.5, where C ends; that of A and C at 0.5 and 1.5, parted at 1; that of B and C runs from 1 to 1.5. Between 1
+        // and 1.5 each face gets one edge for its two cuts.
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 3.0, 2.0));
+        let b = block(&mut world, 2, Vec3::new(1.0, 1.0, 1.0), Vec3::new(3.0, 4.0, 3.0));
+        let askew = [(2.5, -0.5), (4.0, 1.0), (3.0, 2.0), (1.5, 0.5)];
+        let c = prism_at(&mut world, 3, &askew, 0.5, 1.0);
+        let bodies = [a, b, c];
+        let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&bodies)));
+        let table = Table::build(&world, &participants, Neighbours::Intersected).expect("the lines are parted");
+        let stretches = |of: [usize; 2]| {
+            let pieces = table.pieces.iter().filter(|piece| piece.of == of.map(ParticipantId));
+            along_the_line(pieces.map(|piece| [piece.t0, piece.t1].map(|t| piece.curve.eval(t))))
+        };
+        assert_eq!(stretches([0, 1]), vec![(1.0, 1.5), (1.5, 2.0)]);
+        assert_eq!(stretches([0, 2]), vec![(0.5, 1.0), (1.0, 1.5)]);
+        assert_eq!(stretches([1, 2]), vec![(1.0, 1.5)]);
+        let planned = assert_bounds_the_union(&world, &bodies, &table);
+        assert_eq!(
+            planned_along_the_line(&planned, 0),
+            vec![(0.5, 1.0), (1.0, 1.5), (1.5, 2.0)]
+        );
+        assert_eq!(planned_along_the_line(&planned, 1), vec![(1.0, 1.5), (1.5, 2.0)]);
+        assert_eq!(planned_along_the_line(&planned, 2), vec![(0.5, 1.0), (1.0, 1.5)]);
+    }
+
+    #[test]
+    fn a_face_that_crosses_two_on_one_plane_is_cut_once_where_they_lie_on_each_other() {
+        // A up to z = 2 and D from z = 1.5 to 3 touch in the plane x = 2, over 1.5 ≤ z ≤ 2. The face y = 1 of B, from
+        // z = 1 on, crosses both: the cuts run along each other there, and B gets one edge for them.
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 3.0, 2.0));
+        let d = block(&mut world, 2, Vec3::new(2.0, 0.5, 1.5), Vec3::new(4.0, 2.5, 3.0));
+        let b = block(&mut world, 3, Vec3::new(1.0, 1.0, 1.0), Vec3::new(3.0, 4.0, 3.5));
+        let bodies = [a, d, b];
+        let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&bodies)));
+        let table = Table::build(&world, &participants, Neighbours::Intersected).expect("the lines are parted");
+        assert_eq!(table.coincident.len(), 1);
+        let planned = assert_bounds_the_union(&world, &bodies, &table);
+        assert_eq!(planned_along_the_line(&planned, 0), vec![(1.0, 1.5), (1.5, 2.0)]);
+        assert_eq!(planned_along_the_line(&planned, 1), vec![(1.5, 2.0), (2.0, 3.0)]);
+        assert_eq!(
+            planned_along_the_line(&planned, 2),
+            vec![(1.0, 1.5), (1.5, 2.0), (2.0, 3.0)]
+        );
+    }
+
     #[test]
     fn three_faces_meeting_in_a_point_split_the_cuts_there() {
         // The precondition the table had: no three faces meet at a point inside them. Phase 3b makes the point an
@@ -3156,29 +3706,64 @@ mod tests {
                 "three cuts, each split there into two pieces ending at the place"
             );
         }
-        // Stamped, every face is split along its net; the faces outside the other two blocks bound the union, as two
-        // booleans one after the other give it.
-        let mut stamped = world.clone();
-        Stamping::plan(&mut stamped, &participants, &table)
-            .and_then(|s| s.imprint(&mut stamped))
-            .expect("the nets are planar and close their rings");
-        let mut united = world.clone();
-        let first = united
-            .boolean(bodies[0], &[bodies[1]], BoolOp::Unite)
-            .expect("A with B");
-        let second = united
-            .boolean(first.bodies[0], &[bodies[2]], BoolOp::Unite)
-            .expect("and with C");
-        let union: f64 = {
-            use pm_analysis::prelude::*;
-            second
-                .bodies
-                .iter()
-                .map(|&b| united.body(b).area(1e-9).expect("the area integrates"))
-                .sum()
+        assert_bounds_the_union(&world, &bodies, &table);
+    }
+
+    #[test]
+    fn a_cut_of_two_others_found_beside_their_cuts_with_a_face_leaves_no_vertex_without_edges_in_it() {
+        // The blocks B and C as one participant whose faces may cross and are not imprinted, as the zone of a pipe cut.
+        // The cut between them passes through the face x = 2 of A where their cuts with that face meet. Its event is
+        // put a tenth of a thousandth beside theirs into a group of its own, as a cut is found that meets the face at a
+        // shallow angle.
+        let mut world = World::new();
+        let [a, b, c] = three_crossing_blocks(&mut world);
+        let [target, first, second] = world.faces_of_bodies(&[a, b, c])[..]
+            .to_vec()
+            .try_into()
+            .expect("three bodies");
+        let participants = Participants::new(
+            &world,
+            vec![
+                ParticipantSpec {
+                    faces: target,
+                    imprint: Imprint::Faces,
+                    embedded: true,
+                },
+                ParticipantSpec {
+                    faces: [first, second].concat(),
+                    imprint: Imprint::EdgesOnly,
+                    embedded: false,
+                },
+            ],
+        );
+        let mut table = Table::build(&world, &participants, Neighbours::Intersected).expect("in general position");
+        let corner = Vec3::new(2.0, 1.0, 1.5);
+        let through_the_face = |e: &Event| {
+            e.position.coincides(corner, e.tol) && matches!(e.on, [Carrier::OnFace(..), Carrier::OnCut(..)])
         };
-        let area = outside_area(&stamped, &bodies);
-        assert!((area - union).abs() < 1e-6 * union, "{area} against {union}");
+        let event = table.events.iter().position(through_the_face).expect("an event");
+        let place = table.group_of_event(event);
+        let position = corner + Vec3::Z * 1e-4;
+        table.events[event].position = position;
+        table.groups.groups[place].members.retain(|&member| member != event);
+        table.groups.group_of[event] = table.groups.groups.len();
+        table.groups.groups.push(PointGroup {
+            members: vec![event],
+            position,
+            tol: LINEAR_RESOLUTION,
+            vertex: None,
+        });
+        table.used.push(true);
+        let stamped = Stamping::plan(&mut world, &participants, &table)
+            .expect("every edge has its curves")
+            .imprint(&mut world)
+            .expect("the cuts of the face close its net");
+        assert!(stamped.group_vertex[0].contains_key(&place));
+        assert!(!stamped.group_vertex[0].contains_key(&table.group_of_event(event)));
+        for (v, _) in world.vertices().iter() {
+            let vertex = world.vertex(v);
+            assert!(vertex.edges().next().is_some(), "nothing around {:?}", vertex.point());
+        }
     }
 
     #[test]
@@ -3215,27 +3800,7 @@ mod tests {
             (length - std::f64::consts::TAU).abs() < 1e-9,
             "the stretches cover the circle once: {length}"
         );
-        let mut stamped = world.clone();
-        Stamping::plan(&mut stamped, &participants, &table)
-            .and_then(|s| s.imprint(&mut stamped))
-            .expect("the nets are planar and close their rings");
-        let mut united = world.clone();
-        let first = united
-            .boolean(slab, &[column], BoolOp::Unite)
-            .expect("the slab with the column");
-        let second = united
-            .boolean(first.bodies[0], &[wall], BoolOp::Unite)
-            .expect("and with the wall");
-        let union: f64 = {
-            use pm_analysis::prelude::*;
-            second
-                .bodies
-                .iter()
-                .map(|&b| united.body(b).area(1e-9).expect("the area integrates"))
-                .sum()
-        };
-        let area = outside_area(&stamped, &bodies);
-        assert!((area - union).abs() < 1e-6 * union, "{area} against {union}");
+        assert_bounds_the_union(&world, &bodies, &table);
     }
 
     #[test]

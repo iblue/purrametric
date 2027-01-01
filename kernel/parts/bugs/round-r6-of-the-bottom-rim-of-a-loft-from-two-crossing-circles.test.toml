@@ -1,0 +1,15 @@
+description = "Bug report 2026-12-26-193518: Fillet 3 (r = 6) along the bottom rim of a Loft from two crossing circles to a rectangle failed. The reporter expected it to build; it builds now."
+
+# The volume by the sizes below: a polynomial through the volumes at r = 5.0, 5.2 … 5.8 gives 669518.33835 at 6. The
+# round takes 6705.7 of 676224.04. The Loft has 8 Faces, and each of its six bottom Edges adds one.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 0
+volume = 669518.3381484549
+area = 47954.836213454415
+centroid = [-1.3885144635347577, -0.002669123039973593, 29.641682813062353]

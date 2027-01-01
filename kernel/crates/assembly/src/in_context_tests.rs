@@ -486,8 +486,8 @@ fn what_the_user_hangs_on_an_edge_around_goes_along_with_it() {
         },
         SketchEdit::AddConstraint {
             constraint: Constraint::Geometric(GeometricConstraint::Perpendicular {
-                line_a: SketchRef::Name(line[FIRST_YIELDED].clone()),
-                line_b: point(1),
+                curve_a: SketchRef::Name(line[FIRST_YIELDED].clone()),
+                curve_b: point(1),
             }),
         },
         SketchEdit::AddConstraint {

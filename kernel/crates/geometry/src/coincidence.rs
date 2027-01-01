@@ -153,7 +153,10 @@ impl Surface {
             }
             (Surface::Extrusion(a), Surface::Extrusion(b)) => extrusions(a, b, tol, size),
             (Surface::Sweep(a), Surface::Sweep(b)) => sweeps(a, b, tol, size),
-            (Surface::Nurbs(a), Surface::Nurbs(b)) => nurbs_surfaces(a, b, tol),
+            (
+                Surface::Nurbs(a) | Surface::Subd(crate::SubdChart { net: a, .. }),
+                Surface::Nurbs(b) | Surface::Subd(crate::SubdChart { net: b, .. }),
+            ) => nurbs_surfaces(a, b, tol),
             _ if self.is_analytic() && other.is_analytic() => Coincidence::Apart,
             _ => Coincidence::Undecided,
         }
@@ -236,7 +239,10 @@ impl Surface {
         }
         let along_u = |b: Box2| Range::new(b.min.x, b.max.x);
         match (self, other) {
-            (Surface::Nurbs(a), Surface::Nurbs(b)) => nurbs_surfaces(a, b, tol) == Coincidence::Same,
+            (
+                Surface::Nurbs(a) | Surface::Subd(crate::SubdChart { net: a, .. }),
+                Surface::Nurbs(b) | Surface::Subd(crate::SubdChart { net: b, .. }),
+            ) => nurbs_surfaces(a, b, tol) == Coincidence::Same,
             (Surface::Loft(a), Surface::Loft(b)) => a.is_one_map_over(b, [along_u(own), along_u(theirs)]),
             (Surface::Offset(a), Surface::Offset(b)) => {
                 same_length(a.distance(), b.distance(), tol) && a.base().equals_within_over(b.base(), ranges, 0.0)

@@ -1,0 +1,14 @@
+# By hand 7806.685430 mm³: the chord of each cross section and the area it cuts off, integrated along the four Edges, and
+# the two ends against their walls. The chamfer takes 14.262719 mm³.
+description = "A hollow loft with rounded Edges, cut by an upright plane, and a chamfer of 0.3 along the rim of the cut. The cut of the chamfer with an older round begins in the corner of two contact Curves and runs along that of the chamfer for some ten thousandths of a millimetre."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 44
+edges = 103
+vertices = 61
+genus = 0
+volume = 7806.685362204408
+area = 10882.556733700461
+centroid = [-13.234457549044832, -5.029239768079895, 52.15732154507005]

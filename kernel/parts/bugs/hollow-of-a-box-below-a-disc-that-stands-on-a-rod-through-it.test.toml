@@ -1,0 +1,16 @@
+description = "A rounded box of 102 × 56 × 38.5 with a rod of radius 15.5 through it, whose top looks out of it, and a disc of radius 13.5 that stands on the rod 0.00385 above the box, hollowed by 2.5 from the open bottom. The images of the box and of the disc meet in the rod, and a wall of 2.004 parts the cavity of the disc from the one below."
+
+# Checked by hand: the box, the rod and the disc have 244,291.7411 together. The cavity is that of the box and the rod,
+# each smaller by 2.5 on every side but the open one, 192,699.3196, and that of the disc, 1,900.6636, whose floor lies
+# at z = 41.004, above the top of the smaller rod at z = 39: 49,691.7579 are left.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 2
+faces = 34
+edges = 73
+vertices = 44
+genus = 0
+volume = 49691.75793426906
+area = 40302.06759282916
+centroid = [-1.8005379099293746, -0.00000000000000662401951673104, 26.206772981147463]

@@ -20,12 +20,16 @@ const THIN: f64 = 0.75e-5;
 fn the_layout_of_a_version_is_kept_and_survives_a_change_of_positions() {
     let cage = grid(3, 3, |i, j| 0.1 * (i * j) as f64);
     let layout = cage.layout(SubdFaces::Merged).expect("a layout");
+    let compact = cage.compact_layout().expect("a compact layout");
+    assert_eq!(compact.faces_option(), SubdFaces::Merged);
+    assert!(!Arc::ptr_eq(&layout, &compact));
     assert!(Arc::ptr_eq(&layout, &cage.layout(SubdFaces::Merged).expect("kept")));
     let mut builder = CageBuilder::new(&cage);
     let vertex = cage.vertices().next().expect("a vertex").0;
     builder.set_position(vertex, Vec3::new(0.1, 0.2, 0.3));
     let moved = builder.finish().cage;
     assert!(Arc::ptr_eq(&layout, &moved.layout(SubdFaces::Merged).expect("kept")));
+    assert!(Arc::ptr_eq(&compact, &moved.compact_layout().expect("kept")));
     // The other option is another layout.
     let per_face = cage.layout(SubdFaces::PerCageFace).expect("a layout");
     assert!(!Arc::ptr_eq(&layout, &per_face));
@@ -57,6 +61,7 @@ fn a_change_of_tags_or_of_connectivity_is_a_new_layout() {
 #[test]
 fn a_cage_without_a_face_has_no_surface() {
     assert_eq!(Cage::new().layout(SubdFaces::Merged).err(), Some(SubdError::Empty));
+    assert_eq!(Cage::new().compact_layout().err(), Some(SubdError::Empty));
 }
 
 #[test]

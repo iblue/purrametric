@@ -193,16 +193,9 @@ impl<'s> BlendCourse<'s> {
 
     /// The ends of the spans of the course over [t0, t1], with t0 and t1: those of the spine where it is read, otherwise
     /// those of the edge and of each piece over its part, the joints between them once, as far as they lie apart in
-    /// space.
-    ///
-    /// An end whose point lies within the linear resolution of the end before it, or of the point at t1, is none:
-    /// closer than that two points are one, and the span between them is no span of its own. The ends of a range are
-    /// parameters of points known within that resolution (the start of an edge at its vertex), so a boundary of the
-    /// curve (a quarter of a circle, a knot) may lie beside one by far more than the parameter resolution and far
-    /// less than anything the model resolves. What is built through the ends of the spans, the march of the cross
-    /// sections and their fit, would take such a span for one of the curve: an interpolation with continuous second
-    /// derivatives divides the rounding of its values by the square of the width of a span, and beside a span of the
-    /// width 10⁻¹⁰ its second derivative is rounding alone.
+    /// space ([`BlendCourse::apart`]). The ends of a range are parameters of points known within the linear resolution
+    /// (the start of an edge at its vertex), so a boundary of the curve (a quarter of a circle, a knot) may lie beside
+    /// one by far more than the parameter resolution and far less than anything the model resolves.
     ///
     /// # Preconditions
     /// [t0, t1] lies in the domain of the course.
@@ -222,28 +215,42 @@ impl<'s> BlendCourse<'s> {
                 ends
             }
         };
-        let (Some(&first), Some(&last)) = (ends.first(), ends.last()) else {
+        self.apart(ends)
+    }
+
+    /// The `ends` of spans along the course that lie apart in space, with the first and the last: one whose point lies
+    /// within the linear resolution of the point of the one kept before it, or of the last, is none. Closer than that
+    /// two points are one, and the span between them is no span of its own. What is built through the ends of the
+    /// spans, the march of the cross sections and their fit, would take such a span for one of the curve: an
+    /// interpolation with continuous second derivatives divides the rounding of its values by the square of the width
+    /// of a span, and beside a span of the width 10⁻¹⁰ its second derivative is rounding alone.
+    ///
+    /// Fewer than three ends are returned as they are.
+    ///
+    /// # Preconditions
+    /// The ends ascend and lie in the domain of the course.
+    ///
+    /// # Cost
+    /// One point of the course per end.
+    pub fn apart(&self, ends: Vec<f64>) -> Vec<f64> {
+        let [first, inner @ .., last] = &ends[..] else {
             return ends;
         };
         // Each end against the one kept before it, then the ends kept against the last: neighbours along the course,
         // whose distance in space is that along it.
-        let mut apart: Vec<(f64, Vec3)> = vec![(first, self.eval(first))];
-        for &t in &ends[1..ends.len() - 1] {
+        let mut apart: Vec<(f64, Vec3)> = vec![(*first, self.eval(*first))];
+        for &t in inner {
             let p = self.eval(t);
             let (_, before) = apart[apart.len() - 1];
             if !p.coincides(before, LINEAR_RESOLUTION) {
                 apart.push((t, p));
             }
         }
-        let end = self.eval(last);
+        let end = self.eval(*last);
         while apart.len() > 1 && apart[apart.len() - 1].1.coincides(end, LINEAR_RESOLUTION) {
             apart.pop();
         }
-        let mut out: Vec<f64> = apart.into_iter().map(|(t, _)| t).collect();
-        if ends.len() > 1 {
-            out.push(last);
-        }
-        out
+        apart.into_iter().map(|(t, _)| t).chain([*last]).collect()
     }
 
     /// The length of the course of the edge over [t0, t1], the sum over its parts.
@@ -300,7 +307,7 @@ impl<'s> BlendCourse<'s> {
 #[cfg(test)]
 mod tests {
 
-    use pm_numerics::{Range, SolveError, Vec2, Vec3};
+    use pm_numerics::{LINEAR_RESOLUTION, Range, SolveError, Vec2, Vec3};
 
     use super::super::tests::{circular, seeds};
     use super::super::{BlendBuild, BlendDefinition, BlendRunOuts, BlendStart, RunOutEnd, RunOutStart};
@@ -311,6 +318,36 @@ mod tests {
     use crate::test_support::plane;
 
     use crate::test_support::blend_fixtures::box_edge_as_data;
+
+    #[test]
+    fn the_ends_of_spans_that_lie_apart_are_kept_with_the_first_and_the_last() {
+        let (front, top, edge, _) = box_edge_as_data((-100.0, 100.0));
+        let definition = BlendDefinition::new(
+            BlendSupport::Surface(front.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(2.0)),
+            edge.clone(),
+            (0.0, 10.0),
+            BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
+        )
+        .expect("a circle");
+        let build = BlendBuild::new(definition.clone(), None).expect("a hull");
+        let course = BlendCourse::of(&definition, build.data());
+        // Along the edge of unit speed: half a resolution from the first, from the one kept before and from the last.
+        let near = LINEAR_RESOLUTION / 2.0;
+        assert_eq!(
+            course.apart(vec![0.0, near, 3.0, 3.0 + near, 7.0, 10.0 - near, 10.0]),
+            vec![0.0, 3.0, 7.0, 10.0]
+        );
+        // The ends of the range stay however near they are; fewer than three ends are no choice.
+        assert_eq!(
+            course.apart(vec![3.0, 3.0 + near / 2.0, 3.0 + near]),
+            vec![3.0, 3.0 + near]
+        );
+        for few in [vec![], vec![3.0], vec![3.0, 3.0 + near]] {
+            assert_eq!(course.apart(few.clone()), few);
+        }
+    }
 
     #[test]
     fn data_hold_a_continuation_where_their_creator_gave_one() {

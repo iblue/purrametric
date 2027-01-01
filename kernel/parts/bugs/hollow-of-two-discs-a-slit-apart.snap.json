@@ -1,0 +1,113 @@
+{
+  "test": "bugs/hollow-of-two-discs-a-slit-apart",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 2,
+      "faces": 11,
+      "edges": 10,
+      "vertices": 2,
+      "genus": 0,
+      "volume": 37830.19363022443,
+      "area": 24018.11793921446,
+      "centroid": [
+        -6.099041207558207e-16,
+        0.0018172718353172928,
+        -3.1158921557665797
+      ],
+      "min": [
+        -23.25,
+        -23.25,
+        -32.00730262366276
+      ],
+      "max": [
+        23.25,
+        23.260051948984625,
+        32.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Circle 1))",
+        "Hollow 1 · Offset(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))",
+        "Hollow 1 · Offset(Transform 1 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Hollow 1 · Offset(Transform 1 · Copy(Extrude 1 · Side(Sketch 1 / Circle 1)))",
+        "Hollow 1 · Offset(Transform 1 · Copy(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Transform 1 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))",
+        "Transform 1 · Copy(Extrude 1 · Side(Sketch 1 / Circle 1))",
+        "Transform 1 · Copy(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 85,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Transform 1",
+      "counters": {
+        "CurveEvaluations": 72,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CandidatePairs": 9,
+        "Classifications": 675,
+        "CurveEvaluations": 4491,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 3,
+        "Fits": 4,
+        "IsolationParts": 1984,
+        "LeafCopies": 16,
+        "MatrixRounds": 102,
+        "NewtonSolves": 396,
+        "NewtonSteps": 384,
+        "Projections": 1194,
+        "RootSteps": 24,
+        "SurfaceEvaluations": 2246,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "CandidatePairs": 163,
+        "Classifications": 4029,
+        "CurveEvaluations": 41267,
+        "CurveSurfaceIntersections": 119,
+        "FaceIntersections": 66,
+        "Fits": 12,
+        "IsolationParts": 16519,
+        "LeafCopies": 4,
+        "MarchingSteps": 133,
+        "MatrixRounds": 265,
+        "NewtonSolves": 3915,
+        "NewtonSteps": 6201,
+        "NotConverged": 32,
+        "Projections": 13713,
+        "QuadratureIntervals": 238,
+        "RootSteps": 409,
+        "SubdivisionPairs": 119,
+        "SurfaceEvaluations": 67165,
+        "SurfaceIntersections": 77
+      }
+    }
+  ]
+}

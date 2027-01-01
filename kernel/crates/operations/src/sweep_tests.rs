@@ -17,7 +17,7 @@ use pm_topology::{BodyId, CheckScope, Closedness, Direction, EdgeId, World};
 
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, circle, entity, name, name_edges_and_vertices, segment, sheet};
-use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
+use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepOrientation, SweepPath};
 
 /// The axis of the revolutions: the y axis, in the ground plane of the profiles.
 pub(crate) fn y_axis() -> Line {
@@ -1017,6 +1017,7 @@ fn a_nurbs_path_in_space_is_carried_by_the_frame_that_does_not_turn_or_by_a_dire
         ),
         directions: vec![None],
         twist: 0.0,
+        orientation: SweepOrientation::FollowsPath,
     };
     let length = path_length(&path);
     let lean = Vec3::new(0.5, 1.0, 3.0).normalized().expect("not zero").z;
@@ -1094,6 +1095,7 @@ fn rounded_skew_quadrilateral() -> (SweepPath, f64) {
         chain: CurveChain::new(pieces.iter().map(|(p, _)| p.clone()).collect(), true),
         directions: pieces.iter().map(|&(_, d)| Some(d)).collect(),
         twist: 0.0,
+        orientation: SweepOrientation::FollowsPath,
     };
     (path, holonomy)
 }
@@ -1154,6 +1156,7 @@ fn a_closed_path_in_space_without_corners_closes_by_the_least_twist_and_one_with
         ),
         directions: vec![None; 4],
         twist: 0.0,
+        orientation: SweepOrientation::FollowsPath,
     };
     assert_eq!(skew.frames_closed().expect("lines have motions"), skew);
     // An open path and one in a plane are left as they are.
@@ -1678,7 +1681,7 @@ pub(crate) fn square_ring_cut_by(world: &mut World, min: Vec3, max: Vec3) -> (Bo
         .edges()
         .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Plane(_))))
         .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Sweep(_))))
-        .filter(|e| matches!(e.convexity((e.t0() + e.t1()) / 2.0), Convexity::Convex(_)))
+        .filter(|e| e.middle_convexity().is_convex())
         .map(|e| e.id())
         .collect();
     (body, cut)
@@ -1720,7 +1723,7 @@ fn lost_along(world: &World, edge: EdgeId, area: impl Fn(f64) -> f64) -> f64 {
     (0..LOST_SAMPLES)
         .map(|k| {
             let t = e.t0() + (k as f64 + 0.5) * step;
-            let Convexity::Convex(phi) = e.convexity(t) else {
+            let Convexity::Convex(phi) = e.convexity(t, 1.0) else {
                 panic!("{edge:?} is convex at {t}");
             };
             area(phi) * e.curve().derivative(t).length() * step
@@ -1893,6 +1896,7 @@ fn spring_path(left: bool, taper: f64) -> SweepPath {
         chain: CurveChain::new(vec![piece], false),
         directions: vec![Some(Vec3::X)],
         twist: 0.0,
+        orientation: SweepOrientation::FollowsPath,
     }
 }
 

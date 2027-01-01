@@ -38,16 +38,16 @@ use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, Vec2, Vec3, classify as classify_value, compare_exact,
-    larger_exact, larger_tolerance, second_order_angle, sqrt,
+    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, Vec2, Vec3, classify as classify_value, compare_exact, larger_exact,
+    larger_tolerance, second_order_angle, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::arrangement::stamp::{Against, Stamped};
+use crate::arrangement::stamp::{Against, Stamped, pieces_between};
 use crate::arrangement::table::Table;
-use crate::arrangement::{face_names, inconsistent};
+use crate::arrangement::{ParticipantId, face_names, inconsistent};
 use crate::boolean::{BooleanError, Operands};
 
 /// The class of a region relative to the other operand.
@@ -105,38 +105,12 @@ pub(crate) fn classify(
     stamped: &Stamped,
 ) -> Result<Classes, BooleanError> {
     Trace::span(Span::BooleanClassify, Module::Operations, || {
-        let mut seams: BTreeMap<EdgeId, Vec<Against>> = BTreeMap::new();
-        for p in &stamped.pairs {
-            seams.entry(p.edges[0]).or_default().push(Against::Edge(p.edges[1]));
-            seams.entry(p.edges[1]).or_default().push(Against::Edge(p.edges[0]));
-        }
-        for (&edge, against) in &stamped.lonely {
-            seams.entry(edge).or_default().push(against.clone());
-        }
+        let seams = stamped.seams();
         let on = coincident_pieces(world, table, stamped)?;
         let mut of_face = BTreeMap::new();
         for side in 0..2 {
-            let faces: Vec<FaceId> = stamped
-                .root
-                .iter()
-                .filter(|&(_, root)| ops.side_of_face(*root) == Some(side))
-                .map(|(&f, _)| f)
-                .collect();
-            let mut sets = DisjointSets::new(faces.len());
-            for (i, &f) in faces.iter().enumerate() {
-                for lane in world.face(f).lanes() {
-                    let e = lane.edge().id();
-                    if seams.contains_key(&e) {
-                        continue;
-                    }
-                    if let Some(partner) = lane.partner()
-                        && let Ok(j) = faces.binary_search(&partner.face().id())
-                    {
-                        sets.union(i, j);
-                    }
-                }
-            }
-            let regions = sets.groups_of(&faces);
+            let faces = stamped.faces_of(&ops.participants, ParticipantId(side));
+            let regions = pieces_between(world, &faces, |edge| seams.contains_key(&edge));
             if ops.sheet_result && side == 1 {
                 // The faces of the tool of a sheet target all go; nothing decides about them.
                 for region in regions.iter() {
@@ -440,7 +414,11 @@ impl<'w> OtherSide<'w> {
 /// perpendicular to the normals by the rule for directions over the seam (the tolerances of both edges, at least the
 /// angular resolution, over its length), and
 /// at an edge whose two faces meet with opposite normals (a cusp).
-fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<Class> {
+///
+/// The size over which that edge has a side ([`FaceAlgorithmsEdgeRef::convexity`]) is the length of the seam, the lever
+/// of the directions here: a Boolean makes nothing at the edge that would have a size of its own. Without a side over
+/// it the edge is no wedge but flat, and both normals must agree on the class.
+pub(crate) fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<Class> {
     let edge = lane.edge();
     let t = (edge.t0() + edge.t1()) / 2.0;
     let x = edge.curve().eval(t);
@@ -465,15 +443,12 @@ fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<
             "unit normals parallel within the angular resolution, whose dot product is ±1 to it",
         ) == Ordering::Less
     };
-    // The convexity of the edge where its two faces meet at an angle; empty where the other operand is flat there.
+    // The side of the edge where the normals of its two faces differ; empty where the other operand has one normal there.
     let wedge = match (normals[..].len(), other.edge) {
         (1, _) => None,
         (2, Some(_)) if parallel(normals[0], normals[1]) && opposite(normals[0], normals[1]) => return None,
         (2, Some(_)) if parallel(normals[0], normals[1]) => None,
-        (2, Some((c, s))) => match c.convexity(s) {
-            Convexity::Smooth => None,
-            convexity => Some(convexity),
-        },
+        (2, Some((c, s))) => Some(c.convexity(s, size)),
         _ => inconsistent(
             face_names(world, other.faces.iter().map(|(face, _)| face.id())),
             "an edge of a solid has one or two lanes".to_string(),
@@ -493,6 +468,8 @@ fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<
         Convexity::Convex(_) if d1 == along || d2 == along => Some(Class::Outside),
         Convexity::Concave(_) if d1 == against || d2 == against => Some(Class::Inside),
         Convexity::Concave(_) if d1 == along && d2 == along => Some(Class::Outside),
+        Convexity::Smooth if d1 == against && d2 == against => Some(Class::Inside),
+        Convexity::Smooth if d1 == along && d2 == along => Some(Class::Outside),
         Convexity::Convex(_) | Convexity::Concave(_) | Convexity::Smooth => None,
     }
 }

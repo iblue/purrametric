@@ -1,6 +1,8 @@
 // The conversions of colours between the packed sRGB values of the palette and the looks, the linear values the
-// shaders compute with and back, and the reflectance of a dielectric from its index of refraction.
+// shaders compute with and back, the luminance of a colour, and the reflectance of a dielectric from its index of
+// refraction.
 import type { Vec3 } from '../api';
+import { dot } from '../math/vec3';
 
 /** The largest value of an 8-bit colour channel. */
 const CHANNEL_MAX = 255;
@@ -59,6 +61,14 @@ export function linearColor(c: Vec3): Vec3 {
 /** The sRGB colour of a linear colour. */
 export function srgbColor(c: Vec3): Vec3 {
   return [linearToSrgb(c[0]), linearToSrgb(c[1]), linearToSrgb(c[2])];
+}
+
+/** The weights of the linear components of a colour in its luminance (ITU-R BT.709). */
+export const LUMINANCE_WEIGHTS: Vec3 = [0.2126, 0.7152, 0.0722];
+
+/** The relative luminance of an sRGB colour: 0 for black, 1 for white. */
+export function luminance(c: Vec3): number {
+  return dot(linearColor(c), LUMINANCE_WEIGHTS);
 }
 
 /** The reflectance at normal incidence of a dielectric with index of refraction `ior` against air (Fresnel). */

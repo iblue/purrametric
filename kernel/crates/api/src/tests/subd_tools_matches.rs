@@ -165,7 +165,11 @@ fn the_matches_survive_the_file_and_a_broken_one_is_refused() {
         quality: None,
     }));
     let feature = opened.features.last().expect("the cage").name;
-    let ReplyBody::Subd { subd, .. } = ui.send(RequestBody::OpenSubd { feature, quality: None }) else {
+    let ReplyBody::Subd { subd, .. } = ui.send(RequestBody::OpenSubd {
+        feature,
+        thickness: None,
+        quality: None,
+    }) else {
         panic!("the cage")
     };
     assert_eq!(subd.matches.len(), 1);

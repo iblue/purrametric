@@ -86,6 +86,26 @@ describe('CageModel', () => {
     expect(model.edgeKinds[0]).toBe(0);
   });
 
+  it('takes the influence of a move: only its vertices and their edges are touched, and an equal one touches nothing', () => {
+    const model = new CageModel(cubeCage());
+    expect([...model.vertexInfluence]).toEqual(Array(8).fill(0));
+    const influence = { indices: Uint32Array.from([7, 3]), weights: Float32Array.from([0.5, 4]) };
+    const delta = model.applyChanges({ influence });
+    expect(new Set(delta.vertices)).toEqual(new Set([3, 7]));
+    const touched = [...delta.edges];
+    expect(touched).toHaveLength(5);
+    expect(touched.every((edge) => [0, 1].some((k) => [3, 7].includes(model.edgeVertices[2 * edge + k] ?? -1)))).toBe(
+      true,
+    );
+    expect([delta.faces.length, delta.faceStates.length]).toEqual([0, 0]);
+    // Beyond the whole of it, it is the whole.
+    expect([model.vertexInfluence[7], model.vertexInfluence[3]]).toEqual([0.5, 1]);
+    expect(touchesNothing(model.applyChanges({ influence }))).toBe(true);
+    const beyond = { indices: Uint32Array.from([8]), weights: Float32Array.from([1]) };
+    expect(() => model.applyChanges({ influence: beyond })).toThrow(ViewerBug);
+    expect(() => model.applyChanges({ influence: { ...influence, weights: new Float32Array(1) } })).toThrow(ViewerBug);
+  });
+
   it('applies a move: only the vertices, edges and faces that use the vertex are touched, and the faces are retriangulated', () => {
     const model = new CageModel(cubeCage());
     const before = model.triangles.slice();

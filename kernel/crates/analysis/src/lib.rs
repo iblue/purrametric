@@ -22,39 +22,46 @@ mod columns;
 mod continuity;
 mod curvature;
 mod distance;
+mod face_maps;
 mod inquiry;
 mod mass;
 mod mesh;
+mod model_face;
 mod nearest;
 mod surface_curvature;
 mod tessellate;
 mod traced;
+mod value_lattice;
 
 pub use body_mesh::{BodyMesh, BodyMeshError};
 pub use check::DeepCheckError;
 pub use continuity::{
-    CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
-    CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR, ContinuitySample, ContinuityStatus,
-    ContinuityTolerances, EdgeContinuity, EdgeKind, Worst,
+    CONTINUITY_BESIDE_SHARE, CONTINUITY_CORNER_FACTOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
+    CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR, ContinuitySample, ContinuityStatus, EdgeContinuity, EdgeKind,
+    JointMismatch, MissedOrder, OpenJoint, Worst,
 };
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
+pub use face_maps::{CURVATURE_MAP_TOLERANCE, CurvatureMap, CurvatureScale, NORMAL_MAP_TOLERANCE, NormalMap};
 pub use inquiry::{PairMeasure, Shape};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
 pub use mesh::{BoundaryMesh, FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
+pub use model_face::AnalysisModelFace;
 pub use nearest::NearestPoint;
 pub use surface_curvature::{
-    CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP, CurvatureRanges,
-    PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS, RADIUS_RANGE_WITHOUT_CURVATURE,
+    CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP,
+    CURVATURE_RANGE_WITHOUT_CURVATURE, CurvatureQuantity, CurvatureRanges, PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS,
+    RADIUS_RANGE_WITHOUT_CURVATURE, weighted_percentile,
 };
 pub use tessellate::{FINEST_BOUNDARY_CHORD, finer_boundary_chord};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
+pub use value_lattice::{LATTICE_LEVELS, LATTICE_MAX_VALUES, Meshed, ValueLattice, lattice_nodes};
 
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CombTooth, Continuity, ParameterAxis};
+use pm_geometry::{CombTooth, Continuity, ContinuityTolerances, ParameterAxis};
 use pm_numerics::{Box3, QuadratureTarget, SolveError, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexRef, World};
+use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexRef, World};
 
 /// The extension of [`FaceRef`].
 pub trait AnalysisFaceRef {
@@ -148,7 +155,8 @@ pub trait AnalysisFaceRef {
     /// `uv` lies in the domain of the surface.
     ///
     /// # Cost
-    /// One evaluation of the second derivatives, one more per step off a pole.
+    /// One evaluation of the second derivatives; at a pole also the box of the range of the face
+    /// ([`OrientedFaceRef::uv_box`]) and one evaluation per step off it.
     fn curvature_at(self, uv: Vec2) -> Option<PointCurvature>;
 
     /// The principal curvatures (k1, k2) of the face at every point of `mesh`, in the order of its points, as
@@ -158,7 +166,7 @@ pub trait AnalysisFaceRef {
     /// `mesh` is a mesh of this face.
     ///
     /// # Cost
-    /// One evaluation of the second derivatives per point.
+    /// That of [`AnalysisFaceRef::curvature_at`] per point.
     fn mesh_curvatures(self, mesh: &FaceMesh) -> Vec<[f64; 2]>;
 
     /// The point of the surface of the face over its range nearest to `p` ([`GeometricAlgorithmsSurface::project`])
@@ -195,6 +203,31 @@ pub trait AnalysisFaceRef {
         lines: usize,
         density: usize,
     ) -> Result<Vec<Vec<CombTooth>>, IntersectionError>;
+}
+
+/// The extension of [`LaneRef`].
+pub trait AnalysisLaneRef {
+    /// How far the face of this lane is from continuing the face of `target`, a lane of another edge that runs beside
+    /// this one (two sheets that meet without sharing an edge): per level the largest mismatch over the samples of this
+    /// edge, each against the point of the edge of `target` nearest to it. The faces may face either way: which side
+    /// of `target` continues this one follows from the senses of the two lanes.
+    ///
+    /// # Parameters
+    /// - `segments`: the samples lie at `segments` + 1 places at equal steps of the parameter, the ends among them.
+    ///
+    /// # Preconditions
+    /// `segments` ≥ 1.
+    ///
+    /// # Cost
+    /// The boxes of the two faces, and per sample a projection onto the curve of `target` and the derivatives of both
+    /// surfaces up to the third order.
+    fn joint_mismatch_to(self, target: LaneRef<'_>, segments: usize) -> JointMismatch;
+}
+
+impl AnalysisLaneRef for LaneRef<'_> {
+    fn joint_mismatch_to(self, target: LaneRef<'_>, segments: usize) -> JointMismatch {
+        continuity::joint_mismatch_to(self, target, segments)
+    }
 }
 
 /// The extension of [`EdgeRef`].
@@ -266,6 +299,34 @@ pub trait AnalysisEdgeRef {
     /// ```
     fn below_minimum_size(self) -> Option<f64>;
 
+    /// The largest tolerance the edge and its vertices may have: [`pm_numerics::MAX_LOCAL_TOL`], and for a shorter edge
+    /// the one whose minimum size is its length ([`Self::below_minimum_size`]). The tolerances it has do not count.
+    ///
+    /// # Cost
+    /// Two or three evaluations of the curve where a chord proves the edge long enough for every tolerance; otherwise
+    /// its length.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::{MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3};
+    /// use pm_topology::World;
+    ///
+    /// // An edge as long as the minimum size at half of the largest local tolerance, and one of 1 mm.
+    /// let mut world = World::new();
+    /// let mut edge_of = |length: f64| {
+    ///     let start = world.add_vertex(Vec3::ZERO, None, None);
+    ///     let end = world.add_vertex(Vec3::new(length, 0.0, 0.0), None, None);
+    ///     let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    ///     world.add_edge(line, 0.0, length, Some(start), Some(end), None, None)
+    /// };
+    /// let (short, long) = (edge_of(MIN_FEATURE_FACTOR * MAX_LOCAL_TOL / 2.0), edge_of(1.0));
+    /// assert_eq!(world.edge(short).largest_tolerance_borne(), MAX_LOCAL_TOL / 2.0);
+    /// assert_eq!(world.edge(long).largest_tolerance_borne(), MAX_LOCAL_TOL);
+    /// ```
+    fn largest_tolerance_borne(self) -> f64;
+
     /// Whether the edge joins two faces whose normals come within [`CONTINUITY_NEAR_SMOOTH_ANGLE`] of each other at
     /// one of [`CONTINUITY_NEAR_SMOOTH_PROBES`] probes along it, or that are stored as joining smoothly: the edges a
     /// judgement of continuity over a whole body takes. False for an edge with one face and for a slit.
@@ -274,8 +335,8 @@ pub trait AnalysisEdgeRef {
     /// Two normals per probe.
     fn joins_near_smoothly(self) -> bool;
 
-    /// The lowest order from G1 up to `required` at which the two faces of the edge miss the kernel's tolerance of
-    /// continuity, with its largest mismatch over the samples; none where every order up to `required` holds. The
+    /// The orders from G1 up to `required` at which the two faces of the edge miss the kernel's tolerance of
+    /// continuity, each with its largest mismatch over the samples; none where every order up to `required` holds. The
     /// rule is one for all orders: the mismatch of order k times lever^k / k!, the gap it makes over the lever, within
     /// the tolerance of the edge ([`pm_numerics::agrees_to_order_within`]); the lever is the diagonal of the box of
     /// the two faces, as for [`pm_face_algorithms::FaceAlgorithmsEdgeRef::joins_smoothly_along`]. The mismatch of G1
@@ -290,17 +351,36 @@ pub trait AnalysisEdgeRef {
     /// - `segments`: the samples lie at `segments` + 1 places at equal steps of the parameter, the ends among them.
     ///
     /// # Returns
-    /// The order missed first and its largest mismatch; none also for an edge without two lanes, which is not judged.
+    /// The orders missed, the lowest first; none also for an edge without two lanes, which is not judged.
     ///
     /// # Preconditions
     /// `segments` ≥ 1.
     ///
-    /// # Errors
-    /// [`SolveError`] where the length of a piece of the edge does not converge.
+    /// # Cost
+    /// The boxes of the two faces, and per sample both normals; for G2 and G3 the derivatives of both surfaces up to
+    /// the third order besides.
+    fn missed_continuity(self, required: Continuity, segments: usize) -> Vec<MissedOrder>;
+
+    /// How far the two faces of the edge are from continuing each other: per level the largest mismatch over the
+    /// samples of [`AnalysisEdgeRef::missed_continuity`], which judges them. None for an edge without two lanes.
+    ///
+    /// # Preconditions
+    /// `segments` ≥ 1.
     ///
     /// # Cost
-    /// The boxes of the two faces, and per sample the derivatives of both surfaces up to the third order.
-    fn missed_continuity(self, required: Continuity, segments: usize) -> Result<Option<(Continuity, f64)>, SolveError>;
+    /// As for [`AnalysisEdgeRef::missed_continuity`] up to G3.
+    fn joint_mismatch(self, segments: usize) -> Option<JointMismatch>;
+
+    /// The place of the edge at which its two faces turn most against each other: its parameter and the angle between the
+    /// normals there, in rad from 0 to π, over the samples of [`AnalysisEdgeRef::missed_continuity`]; the first of
+    /// equal ones. None for an edge without two lanes.
+    ///
+    /// # Preconditions
+    /// `segments` ≥ 1.
+    ///
+    /// # Cost
+    /// Per sample both normals.
+    fn sharpest_place(self, segments: usize) -> Option<(f64, f64)>;
 
     /// The curvature comb of the curve of the edge over its range ([`pm_geometry::Curve::comb`]): about `density`
     /// teeth, one run per span.
@@ -583,7 +663,8 @@ pub trait AnalysisWorld {
     fn check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError>;
 
     /// The faces of a body, or of the whole world if `body` is empty, whose surface folds over itself inside them
-    /// ([`DeepCheckError::FaceFolds`]), in the order of their IDs. A face on an analytic surface never does.
+    /// ([`DeepCheckError::FaceFolds`]), in the order of their IDs. A face on an analytic surface never does; one on an
+    /// offset surface does where its distance has reached a centre of curvature of its base.
     ///
     /// A check of the faces of the result that the full check leaves out for its cost, since the full check
     /// runs at the end of every feature; the tests of parts ask it of every body they measure. A fold that collapses
@@ -591,11 +672,12 @@ pub trait AnalysisWorld {
     /// point) is not found: the place of the fold is no point inside the face there.
     ///
     /// # Cost
-    /// Per face on a surface that can fold ([`pm_geometry::Surface::can_fold`]) the cells of its (u, v) range down to where the normal cone
-    /// of each is narrower than a quarter turn (a handful on a regular face, about its area over h₀² for h₀ the size at
-    /// which the cone of every cell off a fold is that narrow), a normal cone and five normals per cell; along a fold
-    /// about two cells per halving down to the minimum size, up to the first fold. One layout of the face for its
-    /// range. At most (diagonal of the face in space / minimum size)² cells for a normal cone that never narrows.
+    /// Per face on a surface that can fold ([`pm_geometry::Surface::can_fold`]) the cells of its (u, v) range down to
+    /// where each is known to be regular, its normal cone narrower than a quarter turn or, on an offset surface, all of
+    /// it clear of the centres of curvature of the base (a handful on a regular face, about its area over h₀² for h₀
+    /// the size at which that holds for every cell off a fold), that question and at most five normals per cell; along
+    /// a fold about two cells per halving down to the minimum size, up to the first fold. One layout of the face for
+    /// its range. At most (diagonal of the face in space / minimum size)² cells for a normal cone that never narrows.
     fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
 
     /// The part of [`AnalysisWorld::fold_check`] for `faces` alone: those of them whose surface folds over itself inside
@@ -882,6 +964,43 @@ pub trait AnalysisWorld {
         tolerances: &ContinuityTolerances,
         segments: usize,
     ) -> Vec<Result<EdgeContinuity, SolveError>>;
+
+    /// The open edges of `bodies` that lie along an open edge of another face, each with the nearest such edge: two
+    /// sheets that meet without sharing an edge. An edge lies along another where nine probes of it, the ends among
+    /// them, are within [`CONTINUITY_BESIDE_SHARE`] of its length from the other, which may be longer: then only the
+    /// shorter one lies along the longer. In the order of the bodies and of their edges.
+    ///
+    /// # Preconditions
+    /// The bodies exist.
+    ///
+    /// # Cost
+    /// O(n log n) for n open edges to find those whose boxes come near, then nine projections onto the curve of each;
+    /// the edges in parallel. An edge of two faces costs nothing.
+    fn open_joints(&self, bodies: &[BodyId]) -> Vec<OpenJoint>;
+
+    /// The continuity between the faces of the two edges of each of `joints`, as [`AnalysisWorld::continuity`] gives it
+    /// for the faces of one edge, each sample of the edge against the nearest point of the one it lies along: G0 is the
+    /// distance between the sheets. The faces may face either way.
+    ///
+    /// # Parameters
+    /// As for [`AnalysisWorld::continuity`], with the joints in the place of the edges.
+    ///
+    /// # Preconditions
+    /// As for [`AnalysisWorld::continuity`]; both edges of a joint bound exactly one face
+    /// ([`AnalysisWorld::open_joints`] gives such).
+    ///
+    /// # Errors
+    /// As [`AnalysisWorld::continuity`].
+    ///
+    /// # Cost
+    /// That of [`AnalysisWorld::continuity`], and a projection onto a curve per sample.
+    fn continuity_beside(
+        &self,
+        joints: &[OpenJoint],
+        required: Continuity,
+        tolerances: &ContinuityTolerances,
+        segments: usize,
+    ) -> Vec<Result<EdgeContinuity, SolveError>>;
 }
 
 impl AnalysisFaceRef for FaceRef<'_> {
@@ -967,8 +1086,20 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
         check::below_minimum_size(self)
     }
 
-    fn missed_continuity(self, required: Continuity, segments: usize) -> Result<Option<(Continuity, f64)>, SolveError> {
+    fn largest_tolerance_borne(self) -> f64 {
+        check::largest_tolerance_borne(self)
+    }
+
+    fn missed_continuity(self, required: Continuity, segments: usize) -> Vec<MissedOrder> {
         continuity::missed_continuity(self, required, segments)
+    }
+
+    fn joint_mismatch(self, segments: usize) -> Option<JointMismatch> {
+        continuity::joint_mismatch(self, segments)
+    }
+
+    fn sharpest_place(self, segments: usize) -> Option<(f64, f64)> {
+        continuity::sharpest_place(self, segments)
     }
 
     fn joins_near_smoothly(self) -> bool {
@@ -1090,11 +1221,28 @@ impl AnalysisWorld for World {
     ) -> Vec<Result<EdgeContinuity, SolveError>> {
         continuity::continuity(self, edges, required, tolerances, segments)
     }
+
+    fn open_joints(&self, bodies: &[BodyId]) -> Vec<OpenJoint> {
+        continuity::open_joints(self, bodies)
+    }
+
+    fn continuity_beside(
+        &self,
+        joints: &[OpenJoint],
+        required: Continuity,
+        tolerances: &ContinuityTolerances,
+        segments: usize,
+    ) -> Vec<Result<EdgeContinuity, SolveError>> {
+        continuity::continuity_beside(self, joints, required, tolerances, segments)
+    }
 }
 
 /// The extensions of this layer, to import with `use pm_analysis::prelude::*`.
 pub mod prelude {
-    pub use crate::{AnalysisBodyRef, AnalysisEdgeRef, AnalysisFaceRef, AnalysisVertexRef, AnalysisWorld};
+    pub use crate::{
+        AnalysisBodyRef, AnalysisEdgeRef, AnalysisFaceRef, AnalysisLaneRef, AnalysisModelFace, AnalysisVertexRef,
+        AnalysisWorld,
+    };
 }
 
 #[cfg(test)]

@@ -150,7 +150,7 @@ impl Sketch {
                     points: points[..at.len()].to_vec(),
                     nodes: Some(nodes),
                 });
-                let joints = self.smooth_joints_of(entity);
+                let joints = self.joints_of(entity);
                 names.extend(self.reshape(entity, &e.geometry, new)?);
                 self.relate_by_legs(entity, &joints);
                 Ok(names)

@@ -139,6 +139,7 @@ export function squareSketch(
   ];
   return {
     feature,
+    regionGaps: [],
     pieces: [],
     frame: { ...WORLD_FRAME, origin: [0, 0, z] },
     points: [],
@@ -154,6 +155,7 @@ export function squareSketch(
         positions: Float32Array.from(square.flat()),
         triangles: Uint32Array.from([0, 1, 2, 0, 2, 3]),
         inSketchProfile: true,
+        startsReversed: false,
         laid: null,
       },
     ],

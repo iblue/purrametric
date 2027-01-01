@@ -1,5 +1,5 @@
 //! Tests of the projection of a contour onto Faces: lines over a box and a cylinder, open and closed, with the order of
-//! the chain, its several chains and its misses.
+//! the chains, several of them and their misses.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -53,6 +53,12 @@ fn face_at(world: &World, body: BodyId, z: f64) -> FaceId {
         .expect("a Face at that height")
 }
 
+/// The one chain of a projection that has no other.
+fn only(chains: Vec<Projection>) -> Projection {
+    let [chain] = <[Projection; 1]>::try_from(chains).unwrap_or_else(|all| panic!("one chain, got {}", all.len()));
+    chain
+}
+
 /// The length of a piece.
 fn length(projection: &Projection, k: usize) -> f64 {
     let piece = &projection.pieces[k];
@@ -64,9 +70,11 @@ fn a_line_inside_the_top_of_a_box_projects_onto_it_as_the_same_line() {
     let (world, body, _) = cube();
     let top = face_at(&world, body, 10.0);
     let contour = line(Vec3::new(2.0, 5.0, 20.0), Vec3::new(8.0, 5.0, 20.0));
-    let projection = world
-        .projection(&above(), &contour, (5.0, 25.0), &[top])
-        .expect("one piece");
+    let projection = only(
+        world
+            .projection(&above(), &contour, (5.0, 25.0), &[top])
+            .expect("one piece"),
+    );
     assert_eq!((projection.pieces.len(), projection.closed), (1, false));
     let piece = &projection.pieces[0];
     assert!(matches!(piece.curve, Curve::Line(_)) && piece.face == top && piece.source == 0);
@@ -76,16 +84,75 @@ fn a_line_inside_the_top_of_a_box_projects_onto_it_as_the_same_line() {
 }
 
 #[test]
-fn a_line_inside_the_top_onto_every_face_meets_the_top_and_the_bottom_apart() {
-    let (world, _, faces) = cube();
+fn a_line_inside_the_top_onto_every_face_is_a_curve_on_the_top_and_one_on_the_bottom() {
+    let (world, body, faces) = cube();
     let contour = line(Vec3::new(2.0, 5.0, 20.0), Vec3::new(8.0, 5.0, 20.0));
-    match world.projection(&above(), &contour, (5.0, 25.0), &faces) {
-        Err(ProjectionError::Several { count, at, .. }) => {
-            assert_eq!(count, 2);
-            // The first loose end in (s, h): the start of the source over the top.
-            assert!(at.dist(Vec3::new(2.0, 5.0, 10.0)) < 1e-9, "{at:?}");
-        }
-        other => panic!("several chains, got {other:?}"),
+    let chains = world
+        .projection(&above(), &contour, (5.0, 25.0), &faces)
+        .expect("two chains");
+    // In the order of their starts, over the same place the lesser height first: the top, then the bottom.
+    assert_eq!(chains.len(), 2);
+    for (chain, z) in chains.iter().zip([10.0, 0.0]) {
+        assert_eq!((chain.pieces.len(), chain.closed), (1, false));
+        let piece = &chain.pieces[0];
+        assert_eq!(piece.face, face_at(&world, body, z));
+        assert!(piece.ends[0].at.dist(Vec3::new(2.0, 5.0, z)) < 1e-9, "{piece:?}");
+        assert!(piece.ends[1].at.dist(Vec3::new(8.0, 5.0, z)) < 1e-9, "{piece:?}");
+    }
+}
+
+#[test]
+fn a_circle_inside_the_top_onto_every_face_is_a_closed_curve_on_the_top_and_one_on_the_bottom() {
+    let (world, _, faces) = cube();
+    let circle = Circle::new(
+        Frame::new(Vec3::new(5.0, 5.0, 20.0), -Vec3::Z, Vec3::X).expect("a frame"),
+        2.0,
+    );
+    let contour = ProfileContour {
+        segments: vec![ProfileSegment {
+            curve: Curve::Circle(circle),
+            t0: 0.0,
+            t1: TAU,
+            direction: Direction::Along,
+            name: Name::numbered(None, Token::Circle, 1),
+        }],
+        corners: Vec::new(),
+        ends: None,
+    };
+    let chains = world
+        .projection(&above(), &contour, (5.0, 25.0), &faces)
+        .expect("two chains");
+    assert_eq!(chains.len(), 2);
+    for (chain, z) in chains.iter().zip([10.0, 0.0]) {
+        assert_eq!((chain.pieces.len(), chain.closed), (1, true));
+        // Each starts under the start of the circle.
+        let start = chain.pieces[0].ends[0].at;
+        assert!(start.dist(Vec3::new(7.0, 5.0, z)) < 1e-6, "{start:?}");
+    }
+}
+
+#[test]
+fn a_line_over_two_boxes_apart_is_a_curve_on_each_in_the_order_of_the_line() {
+    // Two boxes beside each other, a gap between them from x = 10 to 14, the line over both from the right to the left.
+    let mut world = World::new();
+    let left = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    let right = block(&mut world, 2, Vec3::new(14.0, 0.0, 0.0), Vec3::new(24.0, 10.0, 10.0));
+    name_edges_and_vertices(&mut world);
+    let tops = [face_at(&world, left, 10.0), face_at(&world, right, 10.0)];
+    let contour = line(Vec3::new(22.0, 5.0, 20.0), Vec3::new(2.0, 5.0, 20.0));
+    let chains = world
+        .projection(&above(), &contour, (5.0, 25.0), &tops)
+        .expect("two chains");
+    let spans: Vec<[f64; 2]> = chains
+        .iter()
+        .map(|chain| [0, 1].map(|end| chain.pieces[0].ends[end].at.x))
+        .collect();
+    assert_eq!(chains.len(), 2);
+    for (span, expected) in spans.iter().zip([[22.0, 14.0], [10.0, 2.0]]) {
+        assert!(
+            (span[0] - expected[0]).abs() < 1e-9 && (span[1] - expected[1]).abs() < 1e-9,
+            "{spans:?}"
+        );
     }
 }
 
@@ -93,9 +160,11 @@ fn a_line_inside_the_top_onto_every_face_meets_the_top_and_the_bottom_apart() {
 fn a_line_across_a_box_onto_every_face_is_one_closed_curve_from_its_first_joint() {
     let (world, _, faces) = cube();
     let contour = line(Vec3::new(-5.0, 5.0, 20.0), Vec3::new(15.0, 5.0, 20.0));
-    let projection = world
-        .projection(&above(), &contour, (5.0, 25.0), &faces)
-        .expect("one chain");
+    let projection = only(
+        world
+            .projection(&above(), &contour, (5.0, 25.0), &faces)
+            .expect("one chain"),
+    );
     assert_eq!((projection.pieces.len(), projection.closed), (4, true));
     // The start: over x = 0 (the least s), at the top (the least h); first along the top, where s grows.
     let ends: Vec<Vec3> = projection.pieces.iter().map(|p| p.ends[0].at).collect();
@@ -122,9 +191,11 @@ fn a_line_drawn_backwards_starts_where_its_own_parameter_starts() {
     let (world, body, _) = cube();
     let top = face_at(&world, body, 10.0);
     let contour = line(Vec3::new(15.0, 5.0, 20.0), Vec3::new(-5.0, 5.0, 20.0));
-    let projection = world
-        .projection(&above(), &contour, (5.0, 25.0), &[top])
-        .expect("one piece");
+    let projection = only(
+        world
+            .projection(&above(), &contour, (5.0, 25.0), &[top])
+            .expect("one piece"),
+    );
     let piece = &projection.pieces[0];
     assert!(piece.ends[0].at.dist(Vec3::new(10.0, 5.0, 10.0)) < 1e-9);
     assert!(piece.ends[1].at.dist(Vec3::new(0.0, 5.0, 10.0)) < 1e-9);
@@ -178,9 +249,11 @@ fn a_line_across_a_full_cylinder_is_one_closed_curve_over_both_sides() {
         .expect("a side");
     // A line across the axis at x = 5, skew: its sheet cuts the cylinder in an ellipse.
     let contour = line(Vec3::new(2.0, -8.0, 20.0), Vec3::new(8.0, 8.0, 20.0));
-    let projection = world
-        .projection(&above(), &contour, (5.0, 30.0), &[side])
-        .expect("one closed curve");
+    let projection = only(
+        world
+            .projection(&above(), &contour, (5.0, 30.0), &[side])
+            .expect("one closed curve"),
+    );
     assert!(projection.closed && projection.pieces.len() == 1);
     // One closed piece without a joint starts at its first point: its least s, over y = −3, where its tangent lies
     // along d; from there it runs the way along which h grows, away from the plane (d is −z).
@@ -228,9 +301,11 @@ fn a_circle_onto_the_near_side_of_a_cylinder_is_one_closed_piece() {
         ends: None,
     };
     // Only the near side counts: the heights from the plane down to the axis.
-    let projection = world
-        .projection(&above(), &contour, (5.0, 20.0), &[side])
-        .expect("one closed piece");
+    let projection = only(
+        world
+            .projection(&above(), &contour, (5.0, 20.0), &[side])
+            .expect("one closed piece"),
+    );
     assert_eq!((projection.pieces.len(), projection.closed), (1, true));
     let piece = &projection.pieces[0];
     for k in 0..=8 {
@@ -302,9 +377,11 @@ fn a_line_ending_over_a_wall_runs_down_the_wall_from_the_side_edge_of_the_sheet(
     let (world, body, _) = cube();
     let (top, wall) = (face_at(&world, body, 10.0), wall_at(&world, body, 10.0));
     let contour = line(Vec3::new(2.0, 5.0, 20.0), Vec3::new(10.0, 5.0, 20.0));
-    let projection = world
-        .projection(&above(), &contour, (5.0, 25.0), &[top, wall])
-        .expect("one chain");
+    let projection = only(
+        world
+            .projection(&above(), &contour, (5.0, 25.0), &[top, wall])
+            .expect("one chain"),
+    );
     assert_eq!((projection.pieces.len(), projection.closed), (2, false));
     assert_eq!((projection.pieces[0].face, projection.pieces[1].face), (top, wall));
     assert!((length(&projection, 1) - 10.0).abs() < 1e-9);
@@ -328,9 +405,11 @@ fn a_line_over_an_edge_of_the_top_runs_along_that_edge_once() {
     let (world, body, _) = cube();
     let top = face_at(&world, body, 10.0);
     let contour = line(Vec3::new(10.0, -5.0, 20.0), Vec3::new(10.0, 15.0, 20.0));
-    let projection = world
-        .projection(&above(), &contour, (5.0, 25.0), &[top])
-        .expect("one piece");
+    let projection = only(
+        world
+            .projection(&above(), &contour, (5.0, 25.0), &[top])
+            .expect("one piece"),
+    );
     assert_eq!(projection.pieces.len(), 1);
     assert_eq!(projection.pieces[0].face, top);
     assert!((length(&projection, 0) - 10.0).abs() < 1e-9);
@@ -358,9 +437,11 @@ fn a_figure_of_eight_whose_crossing_lies_beside_the_faces_projects() {
     let top = face_at(&world, body, 10.0);
     let at = |x: f64, y: f64| Vec3::new(x, y, 20.0);
     let contour = polyline(&[at(2.0, 2.0), at(8.0, 8.0), at(8.0, 2.0), at(2.0, 8.0)]);
-    let projection = world
-        .projection(&above(), &contour, (5.0, 25.0), &[top])
-        .expect("one chain");
+    let projection = only(
+        world
+            .projection(&above(), &contour, (5.0, 25.0), &[top])
+            .expect("one chain"),
+    );
     assert_eq!((projection.pieces.len(), projection.closed), (3, false));
     assert_eq!(
         projection.pieces.iter().map(|p| p.source).collect::<Vec<_>>(),
@@ -418,9 +499,11 @@ fn the_start_of_a_closed_piece_follows_the_face_as_it_changes_a_little() {
             corners: Vec::new(),
             ends: None,
         };
-        let projection = world
-            .projection(&above(), &contour, (5.0, 20.0), &[side])
-            .expect("one closed piece");
+        let projection = only(
+            world
+                .projection(&above(), &contour, (5.0, 20.0), &[side])
+                .expect("one closed piece"),
+        );
         projection.pieces[0].ends[0].at
     };
     let (a, b) = (start(0.0), start(0.01));
@@ -443,9 +526,11 @@ fn the_first_point_of_a_closed_piece_that_does_not_go_around_follows_the_face() 
             .map(|f| f.id())
             .expect("a side");
         let contour = line(Vec3::new(2.0, -8.0, 20.0), Vec3::new(8.0, 8.0, 20.0));
-        let projection = world
-            .projection(&above(), &contour, (5.0, 30.0), &[side])
-            .expect("one closed curve");
+        let projection = only(
+            world
+                .projection(&above(), &contour, (5.0, 30.0), &[side])
+                .expect("one closed curve"),
+        );
         projection.pieces[0].ends[0].at
     };
     let moved = start(0.01) - start(0.0);

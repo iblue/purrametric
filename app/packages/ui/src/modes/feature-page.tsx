@@ -11,7 +11,7 @@ import { changeDraft } from '../features/pages';
 import { IconSelectField, type IconSelectOption } from '../features/fields';
 import { withFeature } from '../features/registry';
 import { errorMessage, requestErrorMessage, warningMessage } from '../i18n/errors';
-import type { Message } from '../i18n/i18n';
+import { type Message, translateMessage } from '../i18n/i18n';
 import type { ModeConfirmation, ModePageProps } from './mode';
 
 /** The display modes of a draft, from showing the least of the change to showing all of it. */
@@ -72,6 +72,7 @@ function DraftPage({ draft, confirmation }: { readonly draft: FeatureDraft; read
   const nameText = useNameText();
   const context = useCommandContext();
   const { app } = context;
+  const locale = useUi((state) => state.locale);
   const error = useDraftError(draft);
   const warnings = useDraftWarnings(draft);
   const ok = commandAction(context, confirmation.ok);
@@ -94,6 +95,7 @@ function DraftPage({ draft, confirmation }: { readonly draft: FeatureDraft; read
           />
         </div>
       )}
+      {draft.preview.status === 'lost' && <ErrorBox message={translateMessage(locale, 'preview.lost')} />}
       {error && <ErrorBox message={error} />}
       {warnings.map((warning) => (
         <WarningBox key={JSON.stringify(warning)} message={warning} />

@@ -43,6 +43,12 @@
 //! Where the offset on a continuation would cross that side at the new corner, [`Offsets::curve_with_sides`]
 //! restores the original angle on the continuation and leaves the distance law on the old Edge unchanged.
 //!
+//! **A new vertex holds all that ends at it.** It is a point of one curve. The other curve comes within the linear
+//! resolution of it and is fitted to it, and a lane lies beside its curve by up to the tolerance of its edge, also
+//! where the edge grows. The vertex takes the largest distance measured as its tolerance ([`hold_ends`]). An operation
+//! leaves no more than [`pm_numerics::MAX_LOCAL_TOL`]: a side whose curve leaves the surface of its face by more, on
+//! the way or at its new end, does not close the boundary.
+//!
 //! **Around a periodic surface.** A face whose boundary has sides in a periodic direction of its surface may grow
 //! there by less than what is left of a turn: after a whole turn it would lie on itself. A boundary that runs around
 //! the surface (the rim of a tube) has no sides in that direction and is not bound by it.
@@ -50,7 +56,7 @@
 //! The world is changed only after every new boundary is known.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use pm_analysis::prelude::*;
@@ -64,12 +70,14 @@ use pm_geometry::{
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, Range,
-    Vec2, Vec3, clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, floored_tolerance,
-    larger_exact, larger_tolerance, parameter_resolution_at, smaller_exact,
+    Vec2, Vec3, clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, exceeds_local_tolerance,
+    exceeds_stored_tolerance, floored_tolerance, larger_exact, larger_tolerance, parameter_resolution_at,
+    smaller_exact, smallest_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, LaneId, LaneRef, LaneSpec, VertexId, World};
 
+use crate::arrangement::join::seal_vertices;
 use crate::sheet::Side;
 
 /// Why a sheet could not be extended. All are failures, not bugs: they depend on the model.
@@ -82,7 +90,9 @@ pub enum ExtendError {
     /// The surface of the face ends before the distance, for this reason.
     SurfaceEnds(FaceId, DomainLimit),
     /// What joins the moved edge at an end does not reach the distance from it (it runs beside the moved edge), or
-    /// the new ends of this edge pass each other: its sides run together and meet before the distance.
+    /// the new ends of this edge pass each other: its sides run together and meet before the distance. Or what joins
+    /// it lies farther from the surface of the face, on the way to its new end or there, than an edge or a vertex that
+    /// an operation makes may hold ([`pm_numerics::MAX_LOCAL_TOL`]).
     SidesDoNotMeet(EdgeId),
     /// The new boundary of this face would cover a place of its surface twice: the moved edge would run back on
     /// itself (the distance reaches a centre of its curvature on the side it moves to) or over itself (what joins it
@@ -692,6 +702,139 @@ fn grown(lane: LaneRef<'_>, at: f64, beyond: f64, distance: f64, known: &mut Gro
     Ok(end)
 }
 
+/// An edge between two faces as it runs on beyond its ends along both of them ([`run_on`]).
+#[derive(Clone, Debug)]
+pub(crate) struct RunOn {
+    /// The curve of the edge, with more of it where its data end before the new ends.
+    pub(crate) curve: Curve,
+    /// The parameters of the new ends: that of an end which stays is its own.
+    pub(crate) ends: [f64; 2],
+    /// The curves of its lanes in the parameter planes of their faces, in the order of the lanes.
+    pub(crate) pcurves: [PCurve; 2],
+    /// The largest distance of the curve from the image of one of these.
+    pub(crate) deviation: f64,
+}
+
+/// The edge `edge` between two faces run on beyond its start by the length `by[0]` and beyond its end by `by[1]`, as an
+/// edge between two faces of a sheet grows (see the module), on one curve; where a length is 0 the end stays. The
+/// curves in the parameter planes may lie on more of the surfaces than the faces have data for
+/// ([`GeometricAlgorithmsSurface::with_data_over`]).
+///
+/// # Preconditions
+/// The edge has two lanes; the lengths are not negative.
+///
+/// # Errors
+/// [`ExtendError::EdgeEnds`] where the curve has no more data and no continuation, or where it leaves one of the two
+/// surfaces, along which only another curve goes on; [`ExtendError::CrossesItself`] where the edge would come around to
+/// its other end on a closed curve.
+///
+/// # Cost
+/// That of the growth of each end that moves ([`grown`]), and of a curve in the parameter plane per lane.
+pub(crate) fn run_on(edge: EdgeRef<'_>, by: [f64; 2]) -> Result<RunOn, ExtendError> {
+    let failed = ExtendError::EdgeEnds(edge.id());
+    let [first, second] = both_lanes(edge);
+    let mut growths = Growths::default();
+    let mut ends = [edge.t0(), edge.t1()];
+    for (end, beyond) in [-1.0, 1.0].into_iter().enumerate() {
+        if compare_exact(by[end], 0.0, "a length as given: 0 for an end that stays") == Ordering::Greater {
+            grown(first, ends[end], beyond, by[end], &mut growths)?;
+            let key = (edge.id(), end);
+            if growths.separate.contains_key(&key) {
+                return Err(failed);
+            }
+            ends[end] = growths.to[&key];
+        }
+    }
+    let along = growths.along.get(&edge.id());
+    let curve = along.map_or(edge.curve(), |along| &along.curve).clone();
+    let joined = along.and_then(|along| along.joined.as_ref());
+    along_both([first, second], curve, joined, ends)
+}
+
+/// The edge `edge` between two faces run on beyond its end `end` (0 at t0, 1 at t1) as by [`run_on`], over all that it
+/// leaves of its closed curve: up to its own other end.
+///
+/// # Preconditions
+/// The edge has two lanes.
+///
+/// # Errors
+/// [`ExtendError::EdgeEnds`] where its curve is not closed or has no data over the rest, or where it leaves one of the
+/// two surfaces there.
+///
+/// # Cost
+/// A curve in the parameter plane per lane.
+pub(crate) fn run_around(edge: EdgeRef<'_>, end: usize) -> Result<RunOn, ExtendError> {
+    let failed = ExtendError::EdgeEnds(edge.id());
+    let [first, second] = both_lanes(edge);
+    let curve = edge.curve().clone();
+    let period = curve.period().ok_or(failed)?;
+    let mut ends = [edge.t0(), edge.t1()];
+    let at = ends[end];
+    ends[end] = ends[1 - end] + [-period, period][end];
+    if !reaches(&curve, at, ends[end]) {
+        return Err(failed);
+    }
+    along_both([first, second], curve, None, ends)
+}
+
+/// The two lanes of an edge that runs on.
+///
+/// # Preconditions
+/// The edge has two lanes.
+fn both_lanes(edge: EdgeRef<'_>) -> [LaneRef<'_>; 2] {
+    let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
+    let &[first, second] = lanes.as_slice() else {
+        panic!(
+            "an edge that runs on along two faces has two lanes, got {}",
+            lanes.len()
+        );
+    };
+    [first, second]
+}
+
+/// The edge of the lanes `lanes` as it runs on along their faces on `curve` between the parameters `ends`: with the
+/// curves in the parameter planes that `joined` holds, where the curve has grown with them, and otherwise with those of
+/// the lanes, continued.
+///
+/// # Errors
+/// [`ExtendError::EdgeEnds`] where one of these has no continuation.
+fn along_both(
+    lanes: [LaneRef<'_>; 2],
+    curve: Curve,
+    joined: Option<&[(FaceId, PCurve); 2]>,
+    ends: [f64; 2],
+) -> Result<RunOn, ExtendError> {
+    let edge = lanes[0].edge();
+    let failed = ExtendError::EdgeEnds(edge.id());
+    let mut deviation = edge.tolerance();
+    let mut pcurves = Vec::with_capacity(2);
+    for (k, lane) in lanes.into_iter().enumerate() {
+        let surface = lane.face().surface();
+        let (pcurve, off) = match joined {
+            Some(joined) => {
+                let pcurve = joined[k].1.clone();
+                // The curve has grown on more of the surface than the face has.
+                let larger = surface.with_data_over(pcurve.bounding_box(ends[0], ends[1]));
+                let surface = larger.as_ref().unwrap_or(surface);
+                let off = curve.deviation_on_surface(surface, &pcurve, ends[0], ends[1]);
+                (pcurve, off)
+            }
+            None => curve
+                .continued_pcurve(surface, lane.pcurve(), (ends[0], ends[1]), edge.t0(), edge.tolerance())
+                .map_err(|_| failed)?,
+        };
+        deviation = larger_tolerance(deviation, off);
+        pcurves.push(pcurve);
+    }
+    let pcurves = <[PCurve; 2]>::try_from(pcurves).expect("one curve per lane");
+    Ok(RunOn {
+        curve,
+        ends,
+        pcurves,
+        deviation,
+    })
+}
+
 /// The curves `ask` gives up to a parameter beyond `at`, asked for as far as `reached` finds its place on them, with
 /// that place: first up to `at + step`, then each time [`REACH_GROWTH`] times as far, at most [`REACH_ATTEMPTS`] times.
 /// None where `ask` gives none on the way or the last do not hold the place.
@@ -1004,10 +1147,11 @@ pub(crate) fn extend_edges(world: &mut World, edges: &[EdgeId], distance: f64) -
 /// Extends the sheets of `world` at `edges` ([`extend_edges`]); with an error the world is left as it happens to be.
 ///
 /// The surfaces first: a face whose surface has data over a window only gets more of them from its definition, as
-/// often as the plan ends where those data end. Then the plan is applied, and every face that grew is checked to be
-/// a valid face ([`AnalysisWorld::check_faces`]): a boundary that is none covers a place of the surface twice; and whose
-/// surface does not fold over itself inside it ([`AnalysisWorld::fold_check_faces`]): its definition goes on regularly
-/// only so far.
+/// often as the plan ends where those data end. Then the plan is applied, the vertices of the new boundaries take the
+/// tolerance that holds their ends ([`hold_ends`]), and every face that grew is checked to be a valid face
+/// ([`AnalysisWorld::check_faces`]): a boundary that is none covers a place of the surface twice; and whose surface
+/// does not fold over itself inside it ([`AnalysisWorld::fold_check_faces`]): its definition goes on regularly only so
+/// far.
 fn grown_and_checked(world: &mut World, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError> {
     let plan = loop {
         match planned(world, edges, distance) {
@@ -1024,6 +1168,7 @@ fn grown_and_checked(world: &mut World, edges: &[EdgeId], distance: f64) -> Resu
     grown.sort_unstable();
     grown.dedup();
     let extended = applied(world, plan, edges);
+    hold_ends(world, edges, &extended)?;
     for face in grown {
         if !world.check_faces(&[face]).is_empty() {
             return Err(ExtendError::CrossesItself(face));
@@ -1033,6 +1178,61 @@ fn grown_and_checked(world: &mut World, edges: &[EdgeId], distance: f64) -> Resu
         }
     }
     Ok(extended)
+}
+
+/// Raises the tolerance of the vertices of the new boundaries of `extended` to what lies off them (see the module). One
+/// that holds its ends keeps its tolerance, also where a file gave it more than an operation may.
+///
+/// # Errors
+/// [`ExtendError::SidesDoNotMeet`] where a vertex would need more than [`pm_numerics::MAX_LOCAL_TOL`], with the edge of
+/// `edges` whose new edge ends nearest to it, the first of several.
+///
+/// # Cost
+/// One evaluation per edge and per lane at each of the vertices, and at those raised once more.
+fn hold_ends(world: &mut World, edges: &[EdgeId], extended: &Extended) -> Result<(), ExtendError> {
+    let loose: BTreeSet<VertexId> = extended
+        .edges
+        .iter()
+        .flat_map(|&edge| world.edge(edge).vertices())
+        .filter(|vertex| exceeds_stored_tolerance(vertex.deviation(), vertex.tolerance()))
+        .map(|vertex| vertex.id())
+        .collect();
+    seal_vertices(world, loose).map_err(|at| {
+        let away = |moved: EdgeId| {
+            let ends = world.edge(moved).vertices().map(|v| v.point().dist(at.position));
+            total_order_key(smallest_exact(
+                ends,
+                f64::INFINITY,
+                "distances to the ends of an edge, the smaller of which counts",
+            ))
+        };
+        let chosen = edges.iter().zip(&extended.moved);
+        let (&nearest, _) = chosen
+            .min_by_key(|&(_, &moved)| away(moved))
+            .expect("the edges that moved are those chosen");
+        ExtendError::SidesDoNotMeet(nearest)
+    })
+}
+
+/// The tolerance of a new part of `edge` whose curve in the parameter plane lies off it by `deviation`: at least that
+/// of the edge, which it keeps also where a file gave it more than an operation may.
+///
+/// # Errors
+/// [`ExtendError::SidesDoNotMeet`] where it lies off by more than the edge and than [`pm_numerics::MAX_LOCAL_TOL`]: the
+/// curve left the surface of the face on the way to its new end.
+///
+/// # Cost
+/// O(1).
+fn grown_tolerance(edge: EdgeRef<'_>, deviation: f64) -> Result<f64, ExtendError> {
+    let farther = compare_exact(
+        deviation,
+        edge.tolerance(),
+        "a measured deviation against the tolerance the edge has, which its new part keeps",
+    ) == Ordering::Greater;
+    if farther && exceeds_local_tolerance(deviation) {
+        return Err(ExtendError::SidesDoNotMeet(edge.id()));
+    }
+    Ok(floored_tolerance(larger_tolerance(edge.tolerance(), deviation)))
 }
 
 /// The plan of the new boundaries of the faces at `edges`, read from the world without changing it.
@@ -1559,7 +1759,7 @@ fn new_lane(
             t0: lo,
             t1: hi,
             ends: [start, end],
-            tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
+            tol: grown_tolerance(edge, deviation)?,
             name,
         });
         return Ok(PlannedLane {
@@ -1783,7 +1983,7 @@ fn lateral_lanes(
                     } else {
                         [Some(second), Some(first)]
                     },
-                    tol: floored_tolerance(larger_tolerance(on.tolerance(), deviation)),
+                    tol: grown_tolerance(on, deviation)?,
                     name: None,
                 });
                 Ok::<_, ExtendError>((lane, index))

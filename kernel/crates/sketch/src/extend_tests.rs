@@ -318,7 +318,7 @@ fn what_is_said_of_the_old_end_stays_true() {
 }
 
 #[test]
-fn the_new_end_is_the_end_of_the_target_that_lies_there_and_free_on_a_spline() {
+fn the_new_end_is_the_end_of_the_target_that_lies_there_and_held_on_a_spline() {
     let (s, spline, [_, end]) = sketch_with(Made::Natural);
     let curve = curve_of(&s, &spline);
     let goal = curve.curve.eval(curve.t1) + curve.curve.derivative(curve.t1) * 0.5;
@@ -326,7 +326,7 @@ fn the_new_end_is_the_end_of_the_target_that_lies_there_and_free_on_a_spline() {
     let (after, names) = with.edit(&[extend(&spline, &end, named(&line))]).expect("extends");
     assert_eq!(ends_of(&after, &spline)[1], ends_of(&after, &line)[0]);
     assert!(names[0].is_empty(), "nothing new: {:?}", names[0]);
-    // A spline as the target takes no point on it.
+    // Inside a spline as the target it is a new point, held on it.
     let mut edits = spline_edits(
         0,
         &[(16.0, 0.0), (17.0, 10.0), (16.0, 30.0)],
@@ -334,8 +334,8 @@ fn the_new_end_is_the_end_of_the_target_that_lies_there_and_free_on_a_spline() {
     );
     edits.push(extend(&spline, &end, created(3, 0)));
     let (after, names) = s.edit(&edits).expect("extends");
-    assert_eq!(after.constraints().count(), s.constraints().count());
-    assert_eq!(names[4].len(), 1, "its new end");
+    assert_eq!(after.constraints().count(), s.constraints().count() + 1);
+    assert_eq!(names[4].len(), 2, "its new end and what holds it");
 }
 
 #[test]

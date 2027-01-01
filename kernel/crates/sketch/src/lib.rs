@@ -25,16 +25,16 @@
 //! A sketch is planar or spatial ([`SketchSpace`]). The points of a planar sketch lie in the plane z = 0 of its frame,
 //! and z is no unknown. A spatial sketch has x, y and z of every point as unknowns and takes points, lines, arcs (in
 //! the plane of their three points) and splines; what works in the plane (circles, ellipses, conics, texts, the shapes
-//! but the arcs, mirrors, patterns about a point, derivations but Convert, regions) it refuses with
-//! [`SketchError::PlanarOnly`] or, for regions, has none. An arc is tangent in it only to a curve it shares an end with
+//! but the arcs, mirrors, patterns about a point, derivations but Convert) it refuses with
+//! [`SketchError::PlanarOnly`]. Its flat closed contours bound regions, each in its own plane ([`Region::plane`]). An arc is tangent in it only to a curve it shares an end with
 //! ([`SketchError::NoSharedEnd`]). It is split, trimmed and extended where curves meet in space. The constraints are the same in both; a condition at a point has a row per
 //! coordinate, a condition across a direction one row per component across it (one in the plane, two in space), and
 //! distances from lines and angles have no side or sense in space. Ellipses, splines and texts take fewer constraints
 //! and edits than lines and arcs: an ellipse and a text are not extended, a text is not split or trimmed and takes no
-//! constraint of its own, an ellipse takes a point on it, a spline by control points continuity at its ends, and a
-//! spline through points tangency and perpendicularity at its ends, by the legs of its handles
-//! ([`Sketch::relate_spline_ends`]). A text is one entity with many curves, the strokes of its outline, which the
-//! sketch names after the text.
+//! constraint of its own, an ellipse takes a point on it, a spline by control points a point on it and continuity at
+//! its ends, and a spline through points a point on it and tangency and perpendicularity at its ends, by the legs of
+//! its handles ([`Sketch::relate_spline_ends`]). A text is one entity with many curves, the strokes of its outline,
+//! which the sketch names after the text.
 //!
 //! # Interface
 //!
@@ -79,6 +79,7 @@ mod end_relation;
 mod entity;
 mod error;
 mod fillet;
+mod flat;
 mod followed;
 mod graph;
 mod hanging;
@@ -89,6 +90,7 @@ mod lengths;
 mod linked;
 mod loops;
 mod mirror;
+mod moving_curve;
 mod offset;
 mod order;
 mod own_nodes;
@@ -130,6 +132,9 @@ mod spatial_sequence_tests;
 
 #[cfg(test)]
 mod test_support;
+
+#[cfg(test)]
+mod flat_tests;
 
 #[cfg(test)]
 mod sketch_tests;
@@ -189,7 +194,11 @@ mod own_offset_tests;
 #[cfg(test)]
 mod pattern_tests;
 #[cfg(test)]
+mod perpendicular_tests;
+#[cfg(test)]
 mod place_tests;
+#[cfg(test)]
+mod point_on_spline_tests;
 #[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]
@@ -245,6 +254,7 @@ pub use entity::{
 };
 pub use error::SketchError;
 pub use fillet::FILLET_CREATES;
+pub use flat::{RegionGap, SketchRegions};
 pub use graph::{Arrangement, ArrangementEdge, EntityIntersection, OtherCurve};
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
@@ -266,7 +276,7 @@ pub use released::ReleasedEntity;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
 pub use sight::Pointer;
 pub use sketch::{FramePlane, Sketch, SketchSpace};
-pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, snap_points};
+pub use snap_points::{SegmentEnd, SnapAxis, SnapCurve, SnapKind, SnapPoint, snap_points};
 pub use solve::DragPull;
 pub use sources::PointOnSource;
 pub use taken::SourceInUse;

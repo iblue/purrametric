@@ -18,6 +18,7 @@ import {
   type RequestLogEntry,
   type RequestOptions,
   type RequestOutcome,
+  type SessionLossCause,
   type Transport,
 } from '@purrametric/kernel-client';
 import {
@@ -29,6 +30,7 @@ import {
   type CapturedName,
   type CapturedObject,
   type CopyLossView,
+  type CurveImageKind,
   type DebugInspection,
   type DimensionCandidate,
   type DimensionPick,
@@ -42,6 +44,7 @@ import {
   EMPTY_VIEWS,
   type InterferenceOptionsView,
   type InterferenceRegionView,
+  type LightestNetView,
   type MateKindCode,
   type MateReferenceView,
   type MeshQualityView,
@@ -49,6 +52,9 @@ import {
   type ModelViews,
   type NameId,
   type NumberKindView,
+  type ElementSection,
+  type ElementSizeView,
+  type OptimizationProgress,
   type OccurrenceSolidView,
   type OccurrenceView,
   type PartView,
@@ -65,6 +71,7 @@ import {
   type SubdKinds,
   type SubdOp,
   type SubdSelectQuery,
+  type SubdSoftSelection,
   sendsMeshOf,
   type UnwrapStageView,
   type VariableView,
@@ -82,6 +89,15 @@ import {
   withPlaced,
 } from './assembly';
 
+import {
+  type DraftHistory,
+  type DraftMove,
+  draftAfter,
+  draftBefore,
+  EMPTY_DRAFT_HISTORY,
+  stepRecorder,
+  withStep,
+} from './draft-history';
 import { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 import {
   type IndexField,
@@ -95,11 +111,14 @@ import type { Font, FontLibrary } from './fonts';
 import {
   type DraftPick,
   type DraftPicks,
+  type CageStep,
   type FeatureDraft,
   isDecided,
+  solvedDraft,
   type Mode,
   MODEL_MODE,
   type PreviewMode,
+  type PreviewState,
   type Spec,
 } from './mode';
 import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
@@ -109,6 +128,7 @@ import type { PartLibrary, StoredPart, StoreResult } from './part-library';
 import { type Neighbour, neighbourAt, outsideObjects } from './outside';
 import { shownAnswer, sketchHolds } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
+import { studyInputs, StudyVisibility } from './optimization';
 import { dragQuality, fineQuality } from './mesh-quality';
 import { isTopologyOf, sketchProfile } from './views';
 import { keptFlat, type OpenFlat } from './surface-sketch';
@@ -119,6 +139,7 @@ import {
   EMPTY_SUBD,
   heldSelection,
   holdsElement,
+  keptAfter,
   selectionOf,
   type SubdDisplay,
   type SubdState,
@@ -239,8 +260,15 @@ export interface AppState {
    */
   readonly assembly: AssemblyDocument | null;
   readonly views: ModelViews;
+  /**
+   * Counts the changes of the views but for those of the quality of their meshes alone: views with the same number show
+   * the same objects in the same shape.
+   */
+  readonly viewsShape: number;
   /** Bodies hidden for display in this document session. The input to modeling commands stays complete. */
   readonly hiddenBodies: ReadonlySet<NameId>;
+  /** Where a running optimization cuts its elements for display; none shows their number alone. */
+  readonly elementSection: ElementSection | null;
   readonly names: NameTable;
   /** The selected objects. In the model: Bodies, Faces, Edges, Vertices, regions, features; in a sketch: its objects. */
   readonly selection: readonly NameId[];
@@ -268,6 +296,14 @@ export interface AppState {
    * them (see `AppActions.meetNeighbour`); empty without an open sketch and outside an edit in context.
    */
   readonly neighbours: readonly Neighbour[];
+  /** The steps of the open page of a feature, which its undo goes back over; empty without one. */
+  readonly draftHistory: DraftHistory;
+  /**
+   * What the curves outside the open sketch become in it, by their names, as the kernel said with the points to snap to
+   * (see `AppActions.snapPoints`); without a curve the sketch cannot take or sees as a point. Empty without an open
+   * sketch, before the first answer and in a Surface Sketch.
+   */
+  readonly curveImages: ReadonlyMap<NameId, Revived<CurveImageKind>>;
   /** Messages for the user, oldest first. */
   readonly notices: readonly Notice[];
   readonly requestLog: readonly RequestLogEntry[];
@@ -282,8 +318,8 @@ export interface AppState {
 /**
  * The questions about the model that the Evaluate tools ask the kernel, each answered by a reply of the same type: mass
  * properties, the measure of picked objects, the direction of a plane or line, the continuity of edges, curvature
- * combs, the curvature map of the shown meshes, the curvature at a point, which solids interfere, and the region of a
- * pair of them.
+ * combs, the maps of the curvatures and of the normals over the shown meshes, the curvature at a point, which solids
+ * interfere, and the region of a pair of them.
  */
 export type EvaluationKind =
   | 'massProperties'
@@ -291,10 +327,14 @@ export type EvaluationKind =
   | 'direction'
   | 'continuity'
   | 'comb'
+  | 'optimizationGuides'
+  | 'optimizationMap'
   | 'curvatureMap'
+  | 'normalMap'
   | 'curvatureAt'
   | 'interference'
-  | 'interferenceRegion';
+  | 'interferenceRegion'
+  | 'xray';
 
 /** The kinds of evaluations, each once. */
 export const EVALUATION_KINDS: readonly EvaluationKind[] = [
@@ -303,10 +343,14 @@ export const EVALUATION_KINDS: readonly EvaluationKind[] = [
   'direction',
   'continuity',
   'comb',
+  'optimizationGuides',
+  'optimizationMap',
   'curvatureMap',
+  'normalMap',
   'curvatureAt',
   'interference',
   'interferenceRegion',
+  'xray',
 ];
 
 /** The Faces a Surface Sketch can take next, as the kernel finds them (see `AppActions.smoothNeighbours`). */
@@ -332,6 +376,17 @@ export type EvaluationQuery<K extends EvaluationKind> = Extract<Revived<RequestB
 export type EvaluationAnswer<K extends EvaluationKind> = Extract<Revived<ReplyBody>, { readonly type: K }>;
 
 /**
+ * An answer of the kernel about the meshes it held, with these meshes: the views are those of the replies before it, which
+ * the kernel answers one after the other.
+ */
+export interface ShownAnswer<K extends EvaluationKind> {
+  readonly value: EvaluationAnswer<K>;
+  readonly views: ModelViews;
+  /** See `AppState.viewsShape`. */
+  readonly viewsShape: number;
+}
+
+/**
  * An evaluation: what was asked, and how it ended.
  *
  * Invariant: `value` and `error` are both none while `pending`, and not both set afterwards; both none after a
@@ -343,6 +398,11 @@ export interface Evaluation<K extends EvaluationKind> {
   readonly pending: boolean;
   /** What the kernel answered, of the part as it was when asked. */
   readonly value: EvaluationAnswer<K> | null;
+  /**
+   * What to show that must not go blank while an answer is awaited: the answer; while `pending`, and after a request that
+   * got none, the one shown for the question before; none after a refusal.
+   */
+  readonly shown: ShownAnswer<K> | null;
   /** Why the kernel refused, e.g. a body whose integrals do not converge or an object without a direction. */
   readonly error: Revived<RequestError> | null;
 }
@@ -357,10 +417,14 @@ export const NO_EVALUATIONS: Evaluations = {
   direction: null,
   continuity: null,
   comb: null,
+  optimizationGuides: null,
+  optimizationMap: null,
   curvatureMap: null,
+  normalMap: null,
   curvatureAt: null,
   interference: null,
   interferenceRegion: null,
+  xray: null,
 };
 
 /** An object of the main view and what the kernel knows about it. */
@@ -578,8 +642,8 @@ export interface AppActions {
   undo(): Promise<void>;
   redo(): Promise<void>;
   /**
-   * Asks the kernel what it knows about a face, an edge or a vertex of the main view, for the inspectors (the X-Ray and
-   * the debug tools), and keeps the answer in `inspection`. Anything else, or none, ends the inspection without a
+   * Asks the kernel what it knows about a face, an edge or a vertex of the main view, for the inspector of the debug
+   * tools, and keeps the answer in `inspection`. Anything else, or none, ends the inspection without a
    * request. A later call replaces an answer still awaited.
    */
   inspect(object: NameId | null): Promise<void>;
@@ -601,7 +665,18 @@ export interface AppActions {
   setBodiesHidden(bodies: readonly NameId[], hidden: boolean): void;
   /** Sets hover without a kernel request; reference fields request visible source geometry even behind the model. */
   setHover(name: NameId | null, reference?: boolean): void;
-  /** What the application holds by name now, with the nodes of the names (see `held`). */
+  /**
+   * Tells that the user did something, whatever it is (a click, a key, a turn of the wheel): what is sent from then on
+   * may be a request the kernel ended on before (see `KernelClient.acted`).
+   *
+   * # Preconditions
+   * Called for every action of the user, before what the action does, and for nothing else.
+   */
+  userActed(): void;
+  /**
+   * What the application holds by name now, with the nodes of the names (see `held`), or what it is about to bring back
+   * while a session opens the part again.
+   */
   held(): Held;
   /**
    * Brings back what the application held in a session that ended (after a reload of the page): the kernel gives the
@@ -627,6 +702,12 @@ export interface AppActions {
     expressions?: readonly Revived<DriverView>[],
     picks?: readonly DraftPick[],
   ): void;
+  /** Runs the open study to its final preview. A changed input cancels the loop. */
+  runOptimization(): Promise<void>;
+  /** Stops the active step and drops its intermediate results, leaving the page open. */
+  stopOptimization(): void;
+  /** Where the next steps of an optimization cut its elements for display; none shows their number alone. */
+  setElementSection(section: ElementSection | null): void;
   /**
    * Sets the expression of the number `number` of the draft to `text`, or removes it with none, and previews the
    * draft as it is previewable. The kernel evaluates it with the preview and the edit.
@@ -662,6 +743,17 @@ export interface AppActions {
     variables: readonly Revived<VariableView>[],
     renames: readonly (readonly [string, string])[],
   ): Promise<VariablesOutcome>;
+  /** Shows the input of the open page in place of its preview while `compared`, and the preview again after. */
+  setCompared(compared: boolean): void;
+  /**
+   * The net with the fewest control points that stays within `tolerance` mm of the face at the index `face` of the
+   * Freeform of the open page, with its direction, corners and conditions; none if none of those the kernel tries does,
+   * without the page of a Freeform, and where the kernel refuses to build one, which it reports. Changes nothing.
+   *
+   * # Preconditions
+   * `tolerance` is above 0.
+   */
+  lightestFreeform(face: number, tolerance: number): Promise<Revived<LightestNetView> | null>;
   /** Changes the display mode of the current edit. None drops queued previews locally and sends no request. */
   setPreviewMode(mode: PreviewMode): void;
   /**
@@ -679,14 +771,27 @@ export interface AppActions {
    */
   tryDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
   /**
+   * Puts `spec` in the place of the parameters of the open page where both give the same result, e.g. the sum the kernel
+   * reported in the place of its summands: the preview shown stays, and it is no step of the page.
+   *
+   * # Preconditions
+   * The kernel reported with the preview shown that `spec` gives the same result as the parameters of the draft.
+   */
+  settleDraft(spec: Spec): void;
+  /** Takes the last change of the open page back and previews it; nothing without one. */
+  undoDraft(): void;
+  /** Makes the change of the open page taken back last again and previews it; nothing without one. */
+  redoDraft(): void;
+  /**
    * Applies the draft and closes the page; a new sketch, planar or 3D, opens for editing. Resolves whether it was
    * applied. A call for the same page before the kernel has answered the one before applies nothing more and resolves
    * as that one, so that the two clicks of a double click make one feature.
+   * Passing `setup` explicitly saves only the current optimization inputs, even after a failed solve.
    *
    * # Errors
    * Resolves false without a request while the draft awaits a field, and when the kernel refused the draft.
    */
-  commitFeature(): Promise<boolean>;
+  commitFeature(save?: 'setup'): Promise<boolean>;
   /** Closes the page without applying the draft. */
   cancelFeature(): Promise<void>;
   /**
@@ -773,8 +878,9 @@ export interface AppActions {
   /**
    * The points of the open sketch, of the model before it and of the edges of the components around it knows (see
    * `AppState.neighbours`) that the pointer snaps to, as the sketch's history has them now, with the tangent points and
-   * feet from where a line starts. None if the kernel did not answer; a refusal is not
-   * reported, as the pointer then only snaps to less.
+   * feet from where a line starts. The answer also says what the curves outside the sketch become in it, which
+   * `AppState.curveImages` keeps. None if the kernel did not answer; a refusal is not reported, as the pointer then only
+   * snaps to less.
    */
   snapPoints(anchor: SketchPosition | null): Promise<readonly Revived<SnapPointView>[] | null>;
   /**
@@ -811,13 +917,19 @@ export interface AppActions {
    * feature again. Resolves whether the cage opened.
    */
   createSubd(): Promise<boolean>;
-  /** Opens the cage of a `Subd` feature for editing; resolves whether it opened. */
-  openSubd(feature: NameId): Promise<boolean>;
+  /** Opens a native cage for editing. Set `thickness` for the thickness cage of an optimization. */
+  openSubd(feature: NameId, thickness?: boolean): Promise<boolean>;
   /**
    * Applies a batch of operations to the open cage, all or none, as one step of its history; the elements the batch
    * leaves selected become the selection.
    */
   editSubd(ops: readonly Revived<SubdOp>[]): Promise<SubdOpResult>;
+  /**
+   * Applies a batch of operations to the cage as it was before the last step of its history and puts the result in the
+   * place of that step, e.g. the last drag with the length typed instead; the selection becomes what the last one leaves
+   * selected. A refusal is kept as for `editSubd` and leaves the step as it is.
+   */
+  replaceSubdEdit(ops: readonly Revived<SubdOp>[]): Promise<SubdOpResult>;
   /**
    * Shows the open cage with a batch of operations applied, without a step in its history, until `endSubdPreview`,
    * another preview, an edit, an undo or a redo; only the newest waiting preview is sent. A refusal is kept as the
@@ -833,6 +945,14 @@ export interface AppActions {
    * Normal stands and which way its axes point (see `RequestBody.subdFrame`); none if the kernel refused it.
    */
   subdFrame(elements: readonly Revived<SubdElement>[]): Promise<Revived<FrameView> | null>;
+  /**
+   * The share of its motion each vertex takes in a Transform of some elements with a soft selection, by the number of the
+   * vertex; vertices that stay are not in it (see `RequestBody.subdInfluence`); none if the kernel refused it.
+   */
+  subdInfluence(
+    elements: readonly Revived<SubdElement>[],
+    soft: Revived<SubdSoftSelection>,
+  ): Promise<ReadonlyMap<number, number> | null>;
   /** Removes the match at a position of `SubdState.matches` as one step of the history of the cage. */
   removeSubdMatch(index: number): Promise<SubdOpResult>;
   undoSubd(): Promise<void>;
@@ -867,6 +987,8 @@ export interface AppActions {
   setSubdValues(values: Readonly<Record<string, SubdValue>>): void;
   /** Sets the elements drawn as hovered, those of the cage the pointer is over or an error names. */
   setSubdHover(elements: readonly Revived<SubdElement>[]): void;
+  /** Shows the shape of the open cage before its last change, or the cage as it is again (see `shownSubd`). */
+  lookBackSubd(looking: boolean): void;
   /** Chooses the option of the feature that Finish gives it. */
   setSubdFaces(faces: SubdState['facesOption']): void;
   /**
@@ -881,6 +1003,12 @@ export interface AppActions {
    * `pixel` is positive and finite.
    */
   setPixelSize(pixel: number): void;
+  /**
+   * Tells whether the surfaces are judged by lines laid over them now (contour lines, zebra stripes), which show errors
+   * of the meshes far below a pixel. While they are, the views and the previews are asked for finer (see
+   * `JUDGED_REFINEMENT`), the views at once as after a zoom in; the finer meshes shown stay when it ends.
+   */
+  setJudging(judging: boolean): void;
   /**
    * Tells whether the user drags a value of the open page now, e.g. at the knob of a mark. While dragging, previews are
    * coarse (see `dragQuality`), so that they follow the pointer; when the drag ends, the draft is previewed once more
@@ -927,6 +1055,9 @@ export interface AppDependencies {
   readonly earlier: EarlierFiles | null;
 }
 
+/** Nothing known about what the curves outside the open sketch become in it. */
+export const NO_CURVE_IMAGES: AppState['curveImages'] = new Map();
+
 const INITIAL_STATE: AppState = {
   connection: { status: 'connecting' },
   canCancel: false,
@@ -934,7 +1065,9 @@ const INITIAL_STATE: AppState = {
   locating: null,
   part: null,
   views: EMPTY_VIEWS,
+  viewsShape: 0,
   hiddenBodies: new Set(),
+  elementSection: { side: 'shortest', position: 0.5 },
   names: EMPTY_NAMES,
   selection: [],
   hover: null,
@@ -942,6 +1075,8 @@ const INITIAL_STATE: AppState = {
   mode: MODEL_MODE,
   sketch: null,
   neighbours: [],
+  draftHistory: EMPTY_DRAFT_HISTORY,
+  curveImages: NO_CURVE_IMAGES,
   sketchChanges: 0,
   subd: null,
   flat: null,
@@ -989,6 +1124,7 @@ function heldMode(mode: Mode): HeldMode {
         preview: mode.draft.previewable,
         previewMode: mode.draft.previewMode,
         expressions: mode.draft.expressions,
+        ...(mode.draft.preview.status === 'lost' && { previewLost: true }),
         ...(mode.draft.picks && { picks: mode.draft.picks.objects }),
       };
     case 'assembly':
@@ -998,6 +1134,25 @@ function heldMode(mode: Mode): HeldMode {
     case 'subd':
       return mode;
   }
+}
+
+/** The requests a page makes of its draft: where a session ended on one, the preview of the draft would end the next. */
+const DRAFT_REQUESTS: ReadonlySet<RequestBody['type']> = new Set(['preview', 'edit']);
+
+/**
+ * What was held, `held`, as it comes back after a session that ended for `cause` on a request of the kind `endedOn`:
+ * the page of a feature without its preview where that is what ended the session, or what the user cancelled.
+ */
+function afterLoss(held: Held, cause: SessionLossCause, endedOn: RequestBody['type'] | null): Held {
+  const onDraft = endedOn !== null && DRAFT_REQUESTS.has(endedOn);
+  return held.mode.kind === 'editFeature' && (onDraft || cause === 'cancelled')
+    ? { ...held, mode: { ...held.mode, previewLost: true } }
+    : held;
+}
+
+/** Whether the kernel holds or computes the preview of a draft, which then is to be ended or asked for again. */
+function isPreviewed(preview: PreviewState): boolean {
+  return preview.status !== 'none' && preview.status !== 'lost';
 }
 
 /** `request` asking its meshes at `quality`, if it asks any; the kernel's default for none. */
@@ -1045,8 +1200,12 @@ export function createApp(dependencies: AppDependencies): App {
    * size of a pixel is known.
    */
   let shown: MeshQualityView | null = null;
+  /** Whether the surfaces are judged by lines over them (see `AppActions.setJudging`). */
+  let judging = false;
   /** Whether the user drags a value of the open page (see `AppActions.setDragging`). */
   let dragging = false;
+  /** Which changes of the open page begin a step of its history. */
+  const recorder = stepRecorder();
   /** Whether the preview asked for last was coarse, so that the end of the drag asks for it at rest. */
   let previewedCoarse = false;
   /** The pending refresh of the views once the size of a pixel rested, if one is pending. */
@@ -1057,13 +1216,14 @@ export function createApp(dependencies: AppDependencies): App {
   let starts = false;
   /** Counts the part as another one in `AppState.partNumber`. */
   const nextPart = () => store.setState({ partNumber: store.getState().partNumber + 1 });
-  /** Takes `document` as the document the session holds now, in place of the one before; every Body of it is shown. */
+  const studyVisibility = new StudyVisibility();
+  /** Replaces the document and shows its Bodies with optimized results in front of their inputs. */
   const takeDocument = (document: PartDocument) => {
     nextPart();
-    store.setState(({ documentNumber }) => ({
+    store.setState(({ documentNumber, part }) => ({
       document,
       documentNumber: documentNumber + 1,
-      hiddenBodies: new Set(),
+      hiddenBodies: studyVisibility.reset(part),
     }));
   };
   /** The flows of the library that change the document, one after the other, each on the document the last left. */
@@ -1082,15 +1242,17 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState((state) => ({ notices: [...state.notices, notice] }));
   };
 
-  const applyViews = (views: readonly Revived<ModelView>[]) => {
+  /** Applies the changes of the views; with `finer` they are the same objects in other meshes. */
+  const applyViews = (views: readonly Revived<ModelView>[], finer: boolean) => {
     if (views.length === 0) {
       return;
     }
-    const next = { ...store.getState().views };
+    const { views: before, viewsShape } = store.getState();
+    const next = { ...before };
     for (const view of views) {
       next[view.kind] = composeView(next[view.kind], view);
     }
-    store.setState({ views: next });
+    store.setState({ views: next, viewsShape: finer ? viewsShape : viewsShape + 1 });
   };
 
   /** Counts the evaluations by kind, so that the answer to an earlier one does not replace a later one. */
@@ -1105,13 +1267,15 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({
       names: EMPTY_NAMES,
       views: EMPTY_VIEWS,
-      hiddenBodies: new Set(),
+      viewsShape: store.getState().viewsShape + 1,
+      hiddenBodies: studyVisibility.reset(null),
       selection: [],
       hover: null,
       hoverReference: false,
       mode: MODEL_MODE,
       sketch: null,
       neighbours: [],
+      curveImages: NO_CURVE_IMAGES,
       subd: null,
       flat: null,
       part: null,
@@ -1152,7 +1316,12 @@ export function createApp(dependencies: AppDependencies): App {
     const edited = (held?.view.editing ?? null) !== null;
     store.setState({ assembly });
     if (body.type === 'assembly' && store.getState().part !== null) {
-      store.setState({ part: null, views: EMPTY_VIEWS, hiddenBodies: new Set() });
+      store.setState((state) => ({
+        part: null,
+        views: EMPTY_VIEWS,
+        viewsShape: state.viewsShape + 1,
+        hiddenBodies: studyVisibility.reset(null),
+      }));
     } else if (body.type === 'part') {
       store.setState({ part: body.part });
     }
@@ -1166,7 +1335,7 @@ export function createApp(dependencies: AppDependencies): App {
   const applyPartBody = (request: RequestBody['type'], body: Revived<ReplyBody>) => {
     const part = changedPart(request, body);
     if (part !== null) {
-      store.setState({ part });
+      store.setState((state) => ({ part, hiddenBodies: studyVisibility.changed(part, state.hiddenBodies) }));
     }
   };
 
@@ -1177,8 +1346,17 @@ export function createApp(dependencies: AppDependencies): App {
     return heldNames(held, selection, names, dependencies.specNames);
   };
 
-  /** What was held when the session was lost, to bring back once the part is restored. */
-  let heldAtLoss: Held | null = null;
+  /**
+   * What is to be brought back once a session holds the part, none while the store holds what is open: what was held
+   * when a session was lost, or in an earlier page (see `AppActions.restore`), until this session numbered its names.
+   */
+  let returning: Held | null = null;
+
+  /** Counts the sessions that were lost, so that a flow notices that the names it holds are of one that is gone. */
+  let losses = 0;
+
+  /** The connection to a new session that does not hold the part yet, none outside a restart. */
+  let restarted: Connection | null = null;
 
   const onClientEvent = (event: ClientEvent) => {
     switch (event.type) {
@@ -1188,9 +1366,16 @@ export function createApp(dependencies: AppDependencies): App {
       case 'busy':
         store.setState({ busy: event.busy });
         break;
-      case 'connected':
-        store.setState({ connection: { status: 'ready', build: event.build, basePlanes: event.basePlanes } });
+      case 'connected': {
+        const ready: Connection = { status: 'ready', build: event.build, basePlanes: event.basePlanes };
+        if (returning !== null && store.getState().part === null && store.getState().assembly === null) {
+          // Ready once the part is back: until then the application would look as if it held none.
+          restarted = ready;
+        } else {
+          store.setState({ connection: ready });
+        }
         break;
+      }
       case 'incompatible':
         store.setState({ connection: { status: 'incompatible', kernelVersion: event.kernelVersion } });
         break;
@@ -1200,7 +1385,9 @@ export function createApp(dependencies: AppDependencies): App {
         break;
       case 'sessionLost':
         // What was held when the part was last open, where the session that restores it is lost as well.
-        heldAtLoss ??= heldNow();
+        losses += 1;
+        returning = afterLoss(returning ?? heldNow(), event.cause, event.endedOn);
+        store.setState({ connection: { status: 'connecting' } });
         resetSession();
         notify('error', { kind: 'sessionLost', cause: event.cause });
         break;
@@ -1216,8 +1403,11 @@ export function createApp(dependencies: AppDependencies): App {
         } else {
           store.setState({ assembly: null });
         }
-        const held = heldAtLoss;
-        heldAtLoss = null;
+        if (restarted !== null) {
+          store.setState({ connection: restarted });
+          restarted = null;
+        }
+        const held = returning;
         // The kept part opened again after a loss is the part it was; an empty part instead of one that did not open is
         // not, nor is the first one of the application.
         const document = labelledDocument(event.label);
@@ -1227,12 +1417,17 @@ export function createApp(dependencies: AppDependencies): App {
         store.setState({ unopened: event.unopened, document });
         if (event.unopened !== null) {
           notify('error', { kind: 'autosaveUnopened' });
-        }
-        if (held !== null) {
+          // What was held is of a part the session does not hold.
+          returning = null;
+        } else if (held !== null) {
           void actions.restore(held);
         }
-        // Opened before the size of a pixel was known, the views are at the kernel's default.
-        scheduleRefresh();
+        // Opened before the size of a pixel was known, the views are at the kernel's default, and are asked for again.
+        // Where the client chose the default although it is known, the kernel died on finer meshes: then only the next
+        // change of the view asks for them.
+        if (event.quality !== null || viewQuality() === null) {
+          scheduleRefresh();
+        }
         break;
       }
       case 'log':
@@ -1241,12 +1436,12 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
-  const applyViewsOf = (body: Revived<ReplyBody>) => {
-    applyViews(viewChanges(body));
+  const applyViewsOf = (body: Revived<ReplyBody>, finer = false) => {
+    applyViews(viewChanges(body), finer);
   };
 
   /** The quality of the views of a new or opened part: that of the view, or the kernel's default without one. */
-  const viewQuality = (): MeshQualityView | null => (pixel === null ? null : fineQuality(pixel));
+  const viewQuality = (): MeshQualityView | null => (pixel === null ? null : fineQuality(pixel, judging));
 
   const client = new KernelClient(
     dependencies.transport,
@@ -1328,12 +1523,21 @@ export function createApp(dependencies: AppDependencies): App {
       keepEvaluation(kind, null);
       return;
     }
-    keepEvaluation(kind, { query, pending: true, value: null, error: null });
+    const before = store.getState().evaluations[kind]?.shown ?? null;
+    keepEvaluation(kind, { query, pending: true, value: null, shown: before, error: null });
     const outcome = await send(query, { replace: tag }, false);
     if (asked === evaluationCounts.get(kind)) {
       const value = outcome.kind === 'ok' && isAnswerOf(kind, outcome.body) ? outcome.body : null;
       const error = outcome.kind === 'failed' ? outcome.error : null;
-      keepEvaluation(kind, { query, pending: false, value, error });
+      const { views, viewsShape } = store.getState();
+      const answered = value === null ? null : { value, views, viewsShape };
+      keepEvaluation(kind, {
+        query,
+        pending: false,
+        value,
+        shown: error === null ? (answered ?? before) : null,
+        error,
+      });
     }
   };
 
@@ -1388,16 +1592,18 @@ export function createApp(dependencies: AppDependencies): App {
   /**
    * Sends a request and applies the views of its reply, whatever the caller does with it: the kernel's next view is
    * a change against this one. Reports an unanswered request to the user, a refused one unless `reportRefusal` is
-   * false, and where the translation of a file of the earlier application ended.
+   * false, and where the translation of a file of the earlier application ended. With `finer` the request asks for what
+   * is shown in other meshes.
    */
   const send = async (
     body: Revived<RequestBody>,
     options: RequestOptions = {},
     reportRefusal = true,
+    finer = false,
   ): Promise<RequestOutcome> => {
     const outcome = await client.request(body, options);
     if (outcome.kind === 'ok') {
-      applyViewsOf(outcome.body);
+      applyViewsOf(outcome.body, finer);
       applyAssembly(body, outcome.body);
       followInspection(body.type, outcome.body);
       reportTranslation(outcome.body);
@@ -1498,6 +1704,8 @@ export function createApp(dependencies: AppDependencies): App {
       mode: MODEL_MODE,
       sketch: null,
       neighbours: [],
+      draftHistory: EMPTY_DRAFT_HISTORY,
+      curveImages: NO_CURVE_IMAGES,
       subd: null,
       flat: null,
       selection: [],
@@ -1537,7 +1745,8 @@ export function createApp(dependencies: AppDependencies): App {
   /**
    * Closes the open sketch with `finishSketch` and selects the profile of the sketch as a whole as the main view shows
    * it, so that the next feature takes it as its profile, as a closed sketch stays selected in common modellers. The
-   * sketch's view comes with the reply, before the model is shown.
+   * sketch's view comes with the reply, before the model is shown. A 3D sketch selects nothing: its curves may be a path
+   * as well as a profile, and a path that crosses itself encloses a region that nobody drew as one.
    */
   const finishSketch = async () => {
     const { mode } = store.getState();
@@ -1546,7 +1755,8 @@ export function createApp(dependencies: AppDependencies): App {
       return;
     }
     toModel();
-    if (feature !== null) {
+    const closed = store.getState().part?.features.find(({ name }) => name === feature);
+    if (feature !== null && closed?.spec.type !== 'spatialSketch') {
       store.setState((state) => ({ selection: sketchProfile(state.views.Main, feature) }));
     }
   };
@@ -1579,6 +1789,7 @@ export function createApp(dependencies: AppDependencies): App {
       mode: { kind: 'sketch', feature },
       sketch: outcome.body.sketch,
       neighbours: [],
+      curveImages: NO_CURVE_IMAGES,
       flat: keptFlat(outcome.body.sketch),
       selection: [],
       hover: null,
@@ -1624,6 +1835,7 @@ export function createApp(dependencies: AppDependencies): App {
         error: view.error,
         matches: view.matches,
         ...deviationsAfter(request, body.deviation, open),
+        ...keptAfter(request, held, open),
         refusal: null,
         checked: view.previewing ? open.checked : null,
         hovered: open.hovered.filter((element) => holdsElement(held.cage, element)),
@@ -1666,18 +1878,27 @@ export function createApp(dependencies: AppDependencies): App {
     };
   };
 
-  const openSubd = async (feature: NameId): Promise<boolean> => {
-    const outcome = await send({ type: 'openSubd', feature, quality: shown });
+  const openSubd = async (feature: NameId, thickness = false): Promise<boolean> => {
+    const target = { feature, ...(thickness && { thickness: true as const }) };
+    const outcome = await send({ type: 'openSubd', ...target, quality: shown });
     if (outcome.kind !== 'ok' || outcome.body.type !== 'subd') {
       return false;
     }
     const { subd: view } = outcome.body;
-    const spec = store.getState().part?.features.find((candidate) => candidate.name === feature)?.spec;
+    const { part, hiddenBodies } = store.getState();
+    const spec = part?.features.find((candidate) => candidate.name === feature)?.spec;
+    const held = applySubdView(EMPTY_SUBD, view);
     store.setState({
-      mode: { kind: 'subd', feature },
+      mode: { kind: 'subd', ...target },
       subd: {
         feature,
-        held: applySubdView(EMPTY_SUBD, view),
+        ...(spec?.type === 'optimizeTopology' && {
+          baseHidden: new Set([...hiddenBodies, ...studyInputs(spec.study)]),
+        }),
+        held,
+        kept: held,
+        before: null,
+        lookingBack: false,
         density: view.density,
         selection: new Map(),
         kinds: ALL_KINDS,
@@ -1741,6 +1962,24 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({ mode: { kind: 'editFeature', draft } });
   };
 
+  /** Notes in the history of the page that `draft` changes to the parameters `spec`, if that begins a step. */
+  const recordStep = (draft: FeatureDraft, spec: Spec) => {
+    if (recorder.begins(draft.spec, spec, dependencies.now(), dragging)) {
+      store.setState((state) => ({ draftHistory: withStep(state.draftHistory, draft) }));
+    }
+  };
+
+  /** Shows the draft `move` leads to, with its history, and previews it; nothing for none. */
+  const goTo = (move: DraftMove | null) => {
+    if (move === null) {
+      return;
+    }
+    recorder.rest();
+    store.setState({ draftHistory: move.history });
+    setDraft(move.draft);
+    void preview(move.draft, move.draft.previewable);
+  };
+
   /**
    * Changes the draft of the open page and previews it; with `decided`, the kernel decides whether the change stands
    * (see `tryDraft`).
@@ -1755,6 +1994,10 @@ export function createApp(dependencies: AppDependencies): App {
     const draft = currentDraft();
     if (!draft) {
       return;
+    }
+    // The answer to picks belongs to the step of the picks.
+    if (!(draft.picks && draft.picks.offered === null)) {
+      recordStep(draft, spec);
     }
     const expressions = withNumbers(draft.expressions, dependencies.specNumbers(spec));
     const next: FeatureDraft = {
@@ -1775,7 +2018,7 @@ export function createApp(dependencies: AppDependencies): App {
 
   /** Ends the preview of `draft` in the kernel if it has one. Leaves the draft as it is. */
   const endPreview = async (draft: FeatureDraft) => {
-    if (draft.preview.status !== 'none') {
+    if (isPreviewed(draft.preview)) {
       await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
     }
   };
@@ -1796,10 +2039,13 @@ export function createApp(dependencies: AppDependencies): App {
 
   /**
    * Requests the preview of the current draft, or ends the preview. With `decided`, a refusal returns the draft to the
-   * parameters of the last preview shown (see `tryDraft`).
+   * parameters of the last preview shown (see `tryDraft`). With `refreshed` it is asked for again at another quality of
+   * the meshes.
    */
-  const preview = async (draft: FeatureDraft, wanted: boolean, decided = false) => {
+  const preview = async (draft: FeatureDraft, wanted: boolean, decided = false, refreshed = false) => {
+    if (refreshed && draft.preview.status === 'pending' && draft.preview.optimization) return;
     const number = ++draftNumber;
+    const finer = refreshed && draft.preview.status === 'shown' && draft.accepted === draft.spec;
     if (draft.previewMode === 'none') {
       client.discardPending(PREVIEW_TAG);
       client.giveUp(PREVIEW_TAG);
@@ -1816,10 +2062,64 @@ export function createApp(dependencies: AppDependencies): App {
       await endPreview(draft);
       return;
     }
-    setDraft({ ...draft, preview: { status: 'pending', previous: shownAnswer(draft.preview) } });
+    const incremental = draft.spec.type === 'optimizeTopology' && !finer;
+    const history: Revived<OptimizationProgress>[] = [];
+    // Preserve the first fit and a bounded sample of later control nets. A finer redraw keeps the same run.
+    const cageSteps: CageStep[] = [];
+    const MAX_CAGE_STEPS = 16;
+    const started = dependencies.now();
+    const previous = shownAnswer(draft.preview);
+    setDraft({
+      ...draft,
+      preview: {
+        status: 'pending',
+        previous,
+        ...(incremental && {
+          optimization: { history: [], elapsed: 0, mesh: null, elements: null, stage: null, net: null },
+        }),
+      },
+    });
     previewedCoarse = dragging && pixel !== null;
-    const quality = dragging && pixel !== null ? dragQuality(pixel) : shown;
-    const outcome = await send({ type: 'preview', edit: draftEdit(draft), quality }, { replace: PREVIEW_TAG }, false);
+    const quality = dragging && pixel !== null ? dragQuality(pixel, judging) : shown;
+    const edit = draftEdit(draft);
+    // Every step shows the elements in the section chosen by then.
+    const request = (): Parameters<typeof send>[0] =>
+      incremental
+        ? { type: 'advanceOptimization', edit, quality, section: store.getState().elementSection }
+        : { type: 'preview', edit, quality };
+    let elements: readonly Revived<ElementSizeView>[] | null = null;
+    let outcome = await send(request(), { replace: PREVIEW_TAG }, false, finer);
+    while (outcome.kind === 'ok' && outcome.body.type === 'optimizationProgress') {
+      const current = currentDraft();
+      if (number !== draftNumber || current === null) return;
+      const elapsed = dependencies.now() - started;
+      const { progress, mesh, stage, net } = outcome.body;
+      // The fit has no elements of its own. The number in the last layout stays readable.
+      elements = outcome.body.elements ?? elements;
+      if (net) {
+        const last = cageSteps.at(-1);
+        // Keep the latest positions when successive attempts end at the same stage and point count.
+        if (last && last.stage === stage && last.net.points.length === net.points.length) cageSteps.pop();
+        if (cageSteps.length >= MAX_CAGE_STEPS) {
+          const retained = cageSteps.filter((_, i) => i % 2 === 0);
+          cageSteps.splice(0, cageSteps.length, ...retained);
+        }
+        cageSteps.push({ stage, net });
+      }
+      // The fit can yield several control nets between two equilibria.
+      if (history.at(-1)?.iteration !== progress.iteration) history.push(progress);
+      setDraft({
+        ...current,
+        preview: {
+          status: 'pending',
+          previous,
+          optimization: { history: [...history], elapsed, mesh, elements, stage, net },
+        },
+      });
+      // One request advances a solve or a fitting step. Only its reply decides whether to continue.
+      // oxlint-disable-next-line no-await-in-loop
+      outcome = await send(request(), { replace: PREVIEW_TAG }, false);
+    }
     const current = currentDraft();
     if (number !== draftNumber || !current) {
       return;
@@ -1833,10 +2133,12 @@ export function createApp(dependencies: AppDependencies): App {
         parameters,
         connectors,
         instances,
+        pieces,
         seedParameters,
         fillet,
         curve,
         freeform,
+        freeformEdges,
         manipulator,
         changedObjects,
         views,
@@ -1848,19 +2150,30 @@ export function createApp(dependencies: AppDependencies): App {
         preview: {
           status: 'shown',
           feature: previewedFeature(current, part),
+          ...(cageSteps.length > 0 && { cageSteps }),
+          ...(finer && previous?.status === 'shown' && previous.cageSteps && { cageSteps: previous.cageSteps }),
           parameters,
           connectors,
           instances,
+          pieces,
           seedParameters,
           fillet,
           curve,
           freeform,
+          freeformEdges,
           manipulator,
           changedObjects,
         },
       });
     } else if (outcome.kind === 'failed') {
-      setDraft({ ...current, spec: kept, preview: { status: 'refused', error: outcome.error } });
+      const freeformEdges = keptFreeformEdges(current);
+      setDraft({
+        ...current,
+        spec: kept,
+        preview: { status: 'refused', error: outcome.error, ...(freeformEdges && { freeformEdges }) },
+      });
+    } else if (outcome.kind === 'withheld' || outcome.kind === 'unavailable') {
+      setDraft({ ...current, spec: kept, preview: { status: 'lost' } });
     } else if (outcome.kind === 'cancelled') {
       // The kernel stopped the preview in place: it still shows the answer before, or none.
       const before =
@@ -1880,20 +2193,21 @@ export function createApp(dependencies: AppDependencies): App {
     if (pixel === null || store.getState().part === null) {
       return;
     }
-    const quality = fineQuality(pixel);
+    const quality = fineQuality(pixel, judging);
     if (shown !== null && quality.chord >= shown.chord) {
       return;
     }
     const before = shown;
     shown = quality;
-    const views = send({ type: 'refresh', quality }, { replace: REFRESH_TAG });
+    const views = send({ type: 'refresh', quality }, { replace: REFRESH_TAG }, true, true);
     const draft = currentDraft();
-    if (draft !== null && draft.preview.status !== 'none' && !dragging) {
-      void preview(draft, true);
+    if (draft !== null && isPreviewed(draft.preview) && !dragging) {
+      void preview(draft, true, false, true);
     }
-    // A stopped refresh leaves the views at the quality before, so that the next refresh asks again; unless something
-    // announced another quality meanwhile.
-    if ((await views).kind === 'cancelled' && shown === quality) {
+    // A refresh stopped or not sent leaves the views at the quality before, so that the next refresh asks again; unless
+    // something announced another quality meanwhile.
+    const { kind } = await views;
+    if ((kind === 'cancelled' || kind === 'withheld') && shown === quality) {
       shown = before;
     }
   };
@@ -1929,16 +2243,26 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   /** Applies the draft and closes its page (see `AppActions.commitFeature`). */
-  const commitDraft = async (): Promise<boolean> => {
+  const commitDraft = async (save?: 'setup'): Promise<boolean> => {
     const draft = currentDraft();
     if (!draft || !isDecided(draft)) {
       return false;
     }
+    if (save === 'setup') {
+      if (draft.spec.type !== 'optimizeTopology' || draft.preview.status === 'pending') return false;
+    } else if (draft.spec.type === 'optimizeTopology' && !solvedDraft(draft)) return false;
     draftNumber++;
+    // A session that ends takes the page with it, and the names the draft holds are its; the page comes back on its own.
+    const session = losses;
     await endPreview(draft);
-    const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: shown });
+    if (session !== losses) {
+      return false;
+    }
+    const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft, save), quality: shown });
     if (!applied) {
-      setDraft({ ...draft, preview: { status: 'none' } });
+      if (session === losses) {
+        setDraft({ ...draft, preview: { status: 'none' } });
+      }
       return false;
     }
     toModel();
@@ -2237,6 +2561,7 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     setBodiesHidden(bodies, hidden) {
+      studyVisibility.manual(bodies);
       const hiddenBodies = new Set(store.getState().hiddenBodies);
       for (const body of bodies) {
         if (hidden) hiddenBodies.add(body);
@@ -2269,10 +2594,26 @@ export function createApp(dependencies: AppDependencies): App {
         ...(picks && { picks: { objects: picks, offered: picks.length === 0 ? [] : null } }),
       };
       const page = ++featurePageNumber;
+      recorder.rest();
       setDraft(draft);
-      store.setState({ selection: [], hover: null, hoverReference: false });
+      store.setState({ selection: [], hover: null, hoverReference: false, draftHistory: EMPTY_DRAFT_HISTORY });
       if (target !== null) void readFeatureInput(target, page);
       void preview(draft, wanted);
+    },
+
+    async runOptimization() {
+      const draft = currentDraft();
+      if (draft?.spec.type !== 'optimizeTopology' || draft.preview.status === 'pending') return;
+      await preview(draft, true);
+    },
+
+    stopOptimization() {
+      const draft = currentDraft();
+      if (draft?.spec.type === 'optimizeTopology' && draft.preview.status === 'pending') void preview(draft, false);
+    },
+
+    setElementSection(elementSection) {
+      store.setState({ elementSection });
     },
 
     setPreviewMode(previewMode) {
@@ -2287,6 +2628,22 @@ export function createApp(dependencies: AppDependencies): App {
       }
     },
 
+    setCompared(compared) {
+      const draft = currentDraft();
+      if (draft !== null && (draft.compared ?? false) !== compared) {
+        setDraft({ ...draft, compared });
+      }
+    },
+
+    async lightestFreeform(face, tolerance) {
+      const draft = currentDraft();
+      if (draft === null || draft.spec.type !== 'freeform') {
+        return null;
+      }
+      const outcome = await send({ type: 'lightestFreeform', edit: draftEdit(draft), face, tolerance });
+      return outcome.kind === 'ok' && outcome.body.type === 'lightestFreeform' ? outcome.body.net : null;
+    },
+
     updateDraft(spec, wanted, awaiting, picks) {
       changeDraft(spec, wanted, awaiting, picks, false);
     },
@@ -2295,11 +2652,30 @@ export function createApp(dependencies: AppDependencies): App {
       changeDraft(spec, wanted, awaiting, undefined, true);
     },
 
+    settleDraft(spec) {
+      const draft = currentDraft();
+      if (draft !== null) {
+        recorder.rest();
+        setDraft({ ...draft, spec, accepted: spec });
+      }
+    },
+
+    undoDraft() {
+      const draft = currentDraft();
+      goTo(draft === null ? null : draftBefore(store.getState().draftHistory, draft));
+    },
+
+    redoDraft() {
+      const draft = currentDraft();
+      goTo(draft === null ? null : draftAfter(store.getState().draftHistory, draft));
+    },
+
     setExpression(number, text) {
       const draft = currentDraft();
       if (draft === null) {
         return;
       }
+      recordStep(draft, draft.spec);
       const next = { ...draft, expressions: withExpression(draft.expressions, number, text) };
       setDraft(next);
       void preview(next, next.previewable);
@@ -2347,21 +2723,32 @@ export function createApp(dependencies: AppDependencies): App {
           return { kind: 'refused', error: outcome.error };
         case 'cancelled':
         case 'lost':
+        case 'withheld':
         case 'superseded':
         case 'unavailable':
           return { kind: 'unavailable' };
       }
     },
 
-    held: heldNow,
+    held: () => returning ?? heldNow(),
+
+    userActed() {
+      client.acted();
+    },
 
     async restore(held) {
+      returning = held;
       const ids = heldIds(held, dependencies.specNames);
       let renamed = held;
       if (ids.length > 0) {
         const outcome = await send({ type: 'resync', nodes: [...held.nodes], names: ids });
+        if (outcome.kind === 'lost' || outcome.kind === 'cancelled' || outcome.kind === 'unavailable') {
+          // No session numbered them: they are brought back in the next one.
+          return;
+        }
         // The kernel numbers every name asked for, in order; anything else counts as refused.
         if (outcome.kind !== 'ok' || outcome.body.type !== 'resynced' || outcome.body.names.length !== ids.length) {
+          returning = null;
           return;
         }
         const { names } = outcome.body;
@@ -2378,6 +2765,7 @@ export function createApp(dependencies: AppDependencies): App {
           dependencies.specNames,
         );
       }
+      returning = null;
       if (store.getState().mode.kind !== 'model') {
         return;
       }
@@ -2385,17 +2773,21 @@ export function createApp(dependencies: AppDependencies): App {
       if (mode.kind === 'sketch') {
         await openSketch(mode.feature);
       } else if (mode.kind === 'subd') {
-        await openSubd(mode.feature);
+        await openSubd(mode.feature, mode.thickness);
       } else if (mode.kind === 'editFeature') {
-        const { spec, target, preview: wanted, awaiting, previewMode, expressions, picks } = mode;
+        const { spec, target, preview: wanted, awaiting, previewMode, expressions, picks, previewLost } = mode;
+        if (previewLost === true) {
+          // Known also where another page of the browser saw the session end.
+          client.withhold('preview');
+        }
         actions.beginFeature(spec, target, wanted, awaiting, previewMode, expressions, picks);
       }
       store.setState({ selection: renamed.selection });
     },
 
-    commitFeature() {
+    commitFeature(save) {
       if (committing?.page !== featurePageNumber) {
-        const sent = { page: featurePageNumber, applied: commitDraft() };
+        const sent = { page: featurePageNumber, applied: commitDraft(save) };
         committing = sent;
         const done = () => {
           if (committing === sent) {
@@ -2474,6 +2866,10 @@ export function createApp(dependencies: AppDependencies): App {
       return subdRequest({ type: 'editSubd', ops: [...ops], quality: shown }, {}, true);
     },
 
+    replaceSubdEdit(ops) {
+      return subdRequest({ type: 'replaceSubdEdit', ops: [...ops], quality: shown }, {}, true);
+    },
+
     async previewSubd(ops) {
       const asked = ++subdPreviewsAsked;
       const result = await subdRequest({ type: 'previewSubd', ops: [...ops] }, { replace: SUBD_PREVIEW_TAG });
@@ -2496,6 +2892,15 @@ export function createApp(dependencies: AppDependencies): App {
     async subdFrame(elements) {
       const outcome = await send({ type: 'subdFrame', elements: [...elements] }, {}, false);
       return outcome.kind === 'ok' && outcome.body.type === 'subdFrame' ? outcome.body.frame : null;
+    },
+
+    async subdInfluence(elements, soft) {
+      const outcome = await send({ type: 'subdInfluence', elements: [...elements], soft }, {}, false);
+      if (outcome.kind !== 'ok' || outcome.body.type !== 'subdInfluence') {
+        return null;
+      }
+      const { numbers, weights } = outcome.body;
+      return new Map(Array.from(numbers, (number, i) => [number, weights[i] ?? 0]));
     },
 
     removeSubdMatch(index) {
@@ -2561,6 +2966,10 @@ export function createApp(dependencies: AppDependencies): App {
       changeCage((open) =>
         open.tool === null ? {} : { tool: { ...open.tool, values: { ...open.tool.values, ...values }, armed: true } },
       );
+    },
+
+    lookBackSubd(looking) {
+      changeCage((open) => (open.lookingBack === looking ? {} : { lookingBack: looking }));
     },
 
     setSubdHover(elements) {
@@ -2630,6 +3039,7 @@ export function createApp(dependencies: AppDependencies): App {
         case 'cancelled':
           return [];
         case 'lost':
+        case 'withheld':
         case 'superseded':
         case 'unavailable':
           return null;
@@ -2657,6 +3067,7 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     async snapPoints(anchor) {
+      const feature = store.getState().sketch?.feature;
       const outcome = await send(
         {
           type: 'snapPoints',
@@ -2666,7 +3077,15 @@ export function createApp(dependencies: AppDependencies): App {
         { replace: SNAP_POINTS_TAG },
         false,
       );
-      return outcome.kind === 'ok' && outcome.body.type === 'snapPoints' ? outcome.body.points : null;
+      if (outcome.kind !== 'ok' || outcome.body.type !== 'snapPoints') {
+        return null;
+      }
+      const { points, images } = outcome.body;
+      // An answer that comes after the sketch closed, or for another one, tells nothing about the open one.
+      if (store.getState().sketch?.feature === feature) {
+        store.setState({ curveImages: new Map(images.map(({ curve, image }) => [curve, image])) });
+      }
+      return points;
     },
 
     dragPoint(point, target, sight) {
@@ -2720,13 +3139,22 @@ export function createApp(dependencies: AppDependencies): App {
       scheduleRefresh();
     },
 
+    setJudging(now) {
+      if (now === judging) {
+        return;
+      }
+      judging = now;
+      scheduleRefresh();
+    },
+
     setDragging(now) {
       if (now === dragging) {
         return;
       }
       dragging = now;
+      recorder.rest();
       const draft = currentDraft();
-      if (!now && previewedCoarse && draft !== null && draft.preview.status !== 'none') {
+      if (!now && previewedCoarse && draft !== null && isPreviewed(draft.preview)) {
         void preview(draft, true);
       }
     },
@@ -2748,11 +3176,33 @@ function selectionChange(open: SubdState, chosen: SubdState['selection']): Parti
 }
 
 /** The edit that applies a draft, with the expressions of its numbers. */
-function draftEdit(draft: FeatureDraft): Revived<FeatureEdit> {
+export function draftEdit(
+  draft: Pick<FeatureDraft, 'spec' | 'target' | 'expressions'>,
+  save?: 'setup',
+): Revived<FeatureEdit> {
   const expressions = [...draft.expressions];
+  // Editing a stored setup always runs the current inputs on Run. Only an explicit setup save defers regeneration.
+  const deferred = save === 'setup';
+  const spec =
+    draft.spec.type === 'optimizeTopology' && draft.spec.study.deferred !== deferred
+      ? { ...draft.spec, study: { ...draft.spec.study, deferred } }
+      : draft.spec;
   return draft.target === null
-    ? { type: 'insert', spec: draft.spec, expressions }
-    : { type: 'replace', feature: draft.target, spec: draft.spec, expressions };
+    ? { type: 'insert', spec, expressions }
+    : { type: 'replace', feature: draft.target, spec, expressions };
+}
+
+/**
+ * The edges of the faces of a Freeform that the last answer to the preview of `draft` gave, for an answer without them:
+ * only while the faces are the ones that answer was for (see `FeatureDraft.accepted`), none otherwise.
+ */
+function keptFreeformEdges({ preview, spec, accepted }: FeatureDraft) {
+  const same =
+    spec.type === 'freeform' &&
+    accepted?.type === 'freeform' &&
+    spec.faces.length === accepted.faces.length &&
+    spec.faces.every((face, at) => face === accepted.faces[at]);
+  return same ? shownAnswer(preview)?.freeformEdges : undefined;
 }
 
 /**

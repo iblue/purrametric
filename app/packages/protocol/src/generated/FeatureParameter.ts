@@ -95,4 +95,12 @@ entry: number, } | { "type": "width" } | { "type": "moveRadius",
 /**
  * The index of the entry.
  */
-entry: number, };
+entry: number, } | { "type": "softness" } | { "type": "tension", 
+/**
+ * The index of the condition.
+ */
+condition: number, } | { "type": "fullness", 
+/**
+ * The index of the condition.
+ */
+condition: number, };

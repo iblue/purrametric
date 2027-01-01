@@ -78,8 +78,8 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Containment3, FaceExtent, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, Hints,
-    IntersectionBranch, IntersectionError, Origin, PointKind, SearchRegion, SurfaceIntersection,
+    BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck,
+    Hints, IntersectionBranch, IntersectionError, Origin, PointKind, SearchRegion, SurfaceIntersection,
 };
 use pm_geometry::{
     Carrier, Curve, CurveContinuation, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval, unroll,
@@ -330,6 +330,25 @@ impl SewCut {
             .find(|&(at, _)| on_surface(at) && on_surface((at + t) / 2.0))
             .map(|(_, point)| point)
     }
+
+    /// The point at the end of this cut from which the cut runs along `curve` (over the range `range`) up to its
+    /// parameter `t`, if any: over that whole stretch it stays within `tol` of the curve. Where the two leave their
+    /// common end along each other, they are told apart only beyond this stretch: a crossing found on it can lie
+    /// anywhere on it, and is one place with that end.
+    ///
+    /// # Cost
+    /// Per end one measurement of the largest distance over the stretch
+    /// ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stops at the first point off the curve.
+    fn end_along(&self, t: f64, curve: &Curve, range: (f64, f64), tol: f64) -> Option<usize> {
+        let [start, end] = self.ends?;
+        [(start, self.t0, t), (end, t, self.t1)]
+            .into_iter()
+            .find(|&(_, from, to)| {
+                let farthest = self.curve.max_distance_to_piece(curve, from, to, range.0, range.1, tol);
+                matches!(farthest, DistanceCheck::Within(_))
+            })
+            .map(|(point, ..)| point)
+    }
 }
 
 /// What the rerouting of the crossing faces (C5) reads.
@@ -414,6 +433,9 @@ pub(super) struct Sewn {
     /// The flat end Faces among them that stand in front of a wall, each with the failure that names it
     /// ([`super::trace::EndFace::refusal`]).
     pub wrong_ends: Vec<(FaceId, BlendError)>,
+    /// The Edge of a band with a row beyond it that lies under one of the new Faces and finds no proof, if there is one
+    /// ([`keep_proven_rows`]).
+    pub unproven: Option<EdgeId>,
     /// Every split of an edge, in the order the splits happened ([`pieces_of`] follows them); an edge none of whose
     /// pieces is left was lost with a strip or in the wedge.
     pub splits: Vec<EdgePieces>,
@@ -721,7 +743,7 @@ pub(super) fn boundary<'a>(
     let may_grow: BTreeMap<FaceId, [bool; 2]> = {
         let mut trial = world.clone();
         match imprint_supports(&mut trial, traced, &curve_edges, &split_pieces) {
-            Ok(imprinted) => growing_faces(&trial, body, &imprinted, &strip_barriers_now),
+            Ok(imprinted) => growing_faces(&trial, body, &imprinted, &strip_barriers_now, traced.largest_radius()),
             Err(_) => world
                 .body(body)
                 .faces()
@@ -789,6 +811,7 @@ pub(super) fn boundary<'a>(
             })
             .flat_map(|(face, c)| [c.start, c.end].into_iter().flatten().map(move |k| (face, k)))
             .collect();
+        let points_of_band = pointed_corners(traced, i, &own_corners);
         // The faces that touch the piece tangentially where it joins its neighbours in the chain: their supports,
         // which continue its own across the smooth edge at the joint. Not cut, like its own supports.
         let touching: BTreeSet<FaceId> = joined_supports(world, traced, i);
@@ -1025,8 +1048,15 @@ pub(super) fn boundary<'a>(
                     space: space.union(&face_box.expanded(reach)),
                 };
                 // A cut runs through an event of the piece and the face, and is traced from there: a pair without an
-                // event has no cut.
-                let events = through.len() + touches.len();
+                // event has no cut. A corner in which the band comes to a point is none, nor is a touch at it.
+                let at_a_point = |x: Vec3| {
+                    points_of_band.iter().any(|&k| {
+                        let corner = &sheet.corners[k];
+                        x.coincides(corner.position, corner.tol + tol)
+                    })
+                };
+                let events = through.iter().filter(|&(_, q)| !points_of_band.contains(q)).count()
+                    + touches.iter().filter(|&&x| !at_a_point(x)).count();
                 // The face continues no support across a joint, the faces the piece touches by its construction; it
                 // touches the piece only beside a smooth edge of a support that the contact curve passes without
                 // crossing it, at the points after those of `through`, and along the contact curves of the piece on
@@ -1311,7 +1341,13 @@ pub(super) fn boundary<'a>(
     let imprinted = imprint_supports(world, traced, &curve_edges, &split_pieces)?;
     second_rim::check(world, (chains, traced), &imprinted, &split_pieces)?;
     // The faces that grow, for the judgment of the cuts: where the trial before the cuts closed, the same as there.
-    let growing = growing_faces(world, body, &imprinted, &strip_barriers(sheet, &curve_edges, &events));
+    let growing = growing_faces(
+        world,
+        body,
+        &imprinted,
+        &strip_barriers(sheet, &curve_edges, &events),
+        traced.largest_radius(),
+    );
     let Imprinted {
         mut support_pieces,
         mut origin,
@@ -1904,11 +1940,57 @@ impl Boundary<'_> {
         let refusal = |&(piece, face): &(usize, FaceId)| Some((face, traced.end_face(piece)?.refusal()?));
         Ok(Sewn {
             wrong_ends: faces.iter().filter_map(refusal).collect(),
+            unproven: keep_proven_rows(world, traced, &faces).err(),
             faces: faces.into_iter().map(|(_, f)| f).collect(),
             splits: split_pieces,
             supports: support_pieces,
         })
     }
+}
+
+/// Gives the new `faces` on a fitted curvature strip the part of it that is proven
+/// ([`GeometricAlgorithmsBlended::proven_over`]). Its rows beyond the Edge owe their proof while the sheet is traced
+/// and sewn ([`pm_geometric_algorithms::RowsBeyond::Owed`]): the sheet reaches far beyond the Edge there, and only now
+/// it is known how little of that its Faces keep. The Faces of one piece keep the same Surface, so that they can merge
+/// later: the rows under all of them, and one width of the strip beyond them where it can be proven, the room in which
+/// whatever meets the Faces lies.
+///
+/// # Parameters
+/// - `faces` are the new Faces with their pieces of the sheet, those of one piece one after the other.
+///
+/// # Errors
+/// The Edge of the first piece with a row under its Faces that finds no proof.
+///
+/// # Cost
+/// The proofs of the rows under the Faces beyond the Edge and of the room, few beside those of the whole strip.
+/// O(Faces) where no band is a curvature strip.
+fn keep_proven_rows(world: &mut World, traced: &Traced, faces: &[(usize, FaceId)]) -> Result<(), EdgeId> {
+    for of_piece in faces.chunk_by(|(a, _), (b, _)| a == b) {
+        let Some(piece) = traced.pieces.get(of_piece[0].0) else {
+            continue;
+        };
+        let Some((definition, _, _)) = piece.blended.curvature() else {
+            continue;
+        };
+        let needed = of_piece
+            .iter()
+            .map(|&(_, face)| {
+                let uv = world.face(face).uv_box();
+                Range::new(uv.min.x, uv.max.x)
+            })
+            .reduce(Range::union)
+            .expect("the Faces of a piece are at least one");
+        let reach = |t: f64| definition.edge().parameter_reach(t, piece.width);
+        let room = Range::new(
+            needed.lo() - reach(definition.t0()),
+            needed.hi() + reach(definition.t1()),
+        );
+        let kept = piece.blended.proven_over(needed, room).map_err(|_| piece.edge)?;
+        for &(_, face) in of_piece {
+            world.face_mut(face).set_surface(kept.surface.clone());
+        }
+    }
+    Ok(())
 }
 
 /// Records on every lane of a blend face along one of its contact curves the side of the blend on which the support of
@@ -2279,6 +2361,7 @@ fn growing_faces(
     body: BodyId,
     imprinted: &Imprinted,
     barriers: &BTreeSet<EdgeId>,
+    size: f64,
 ) -> BTreeMap<FaceId, [bool; 2]> {
     let is_strip = |f: FaceId| imprinted.strips.binary_search(&f).is_ok();
     let mut growth = BTreeMap::new();
@@ -2292,7 +2375,7 @@ fn growing_faces(
                 continue;
             }
             let sectors = growth.entry(original).or_insert([false; 2]);
-            wall::add_sector(sectors, edge);
+            wall::add_sector(sectors, edge, size);
         }
     }
     growth
@@ -2701,6 +2784,40 @@ fn touches_beyond(world: &World, piece: &TracedPiece, f: FaceId, tol: f64) -> Re
         }
     }
     Ok(touches)
+}
+
+/// The corners among `own`, those of the piece `i`, in which its band comes to a point: at the vertex of an end where
+/// both contact curves meet the edge ([`PieceEnd::RunOut`] without a side), from which both run on their supports.
+/// Beside the point the band lies between them, over its supports alone, and no other face of the body lies there: such
+/// a corner is a place where the band meets the faces at the vertex, but no cut of it begins there. A face tangent to
+/// the supports at the vertex (the wall two rounds run out on) touches the band in the point, and the intersection of
+/// their surfaces about it is made of the tolerances of both.
+///
+/// # Cost
+/// O(uses of the piece) per end that runs out so.
+fn pointed_corners(traced: &Traced, i: usize, own: &BTreeSet<usize>) -> BTreeSet<usize> {
+    let sheet = &traced.sheet;
+    let on_supports = |k: usize| {
+        let mut meeting = sheet.pieces[i]
+            .loops
+            .iter()
+            .flatten()
+            .map(|u| &sheet.curves[u.curve])
+            .filter(|c| [c.start, c.end].contains(&Some(k)));
+        meeting.all(|c| matches!(c.kind, SheetCurveKind::Contact(..)))
+    };
+    let vertices = traced.ends[i].iter().filter_map(|end| match end {
+        PieceEnd::RunOut(v, None) => Some(*v),
+        _ => None,
+    });
+    vertices
+        .flat_map(|v| {
+            own.iter()
+                .copied()
+                .filter(move |&k| sheet.corners[k].on == CornerOn::Vertex(v))
+        })
+        .filter(|&k| on_supports(k))
+        .collect()
 }
 
 /// The supports of the pieces joined to piece `i` at a cross curve, without its own; and where a cross curve of the
@@ -4063,7 +4180,9 @@ fn hits_inside_a_third_piece(
 /// curve of its piece outwards ([`leaves_its_piece_at_an_end`]) crosses a contact curve of its piece on a support
 /// inside its range, away from its ends: there the cut crosses the rim of its piece, and [`split_cuts`] splits it
 /// once C3 has grouped the points and drops what lies outside the piece. Each crossing is a point of the table on the
-/// edge of the contact curve (of `curve_edges`), its tolerance the sum of those of the two curves.
+/// edge of the contact curve (of `curve_edges`), its tolerance the sum of those of the two curves. A crossing up to
+/// which the cut runs along the contact curve from one of its ends is that end ([`SewCut::end_along`]): the cut of two
+/// bands that touch one support can leave the place where their contact curves cross along one of them.
 ///
 /// Not covered: a cut that leaves the piece and enters it again between two ends inside it.
 ///
@@ -4073,7 +4192,7 @@ fn hits_inside_a_third_piece(
 /// # Cost
 /// Per cut with a face the places of its ends on the piece and, at an end on a contact curve, the direction across
 /// it; for a cut that leaves an end outwards one intersection of two curves per contact curve of its piece whose box
-/// meets the cut.
+/// meets the cut, and per crossing away from its ends [`SewCut::end_along`].
 fn contact_crossings_of_cuts(
     traced: &Traced,
     cuts: &[SewCut],
@@ -4123,7 +4242,10 @@ fn contact_crossings_of_cuts(
                 }
                 let at_end = ends
                     .iter()
-                    .any(|&e| points[e].position.coincides(p.position, points[e].tol + tol));
+                    .any(|&e| points[e].position.coincides(p.position, points[e].tol + tol))
+                    || cut
+                        .end_along(p.s, &contact.curve, (contact.t0, contact.t1), tol)
+                        .is_some();
                 if at_end {
                     continue;
                 }
@@ -5505,7 +5627,7 @@ fn trace_section(
             .flatten(),
     );
     let rings = || mine.iter().copied().filter(|&k| intervals.ends(k).is_none());
-    let exposed = wall::growth(world, from, to, strip_edges);
+    let exposed = wall::growth(world, from, to, strip_edges, traced.largest_radius());
     let section = || {
         let mut wall = wall::WallSection::new(exposed);
         for (i, &id) in imprints.iter().enumerate() {
@@ -6047,6 +6169,11 @@ impl SewCut {
     /// The ball of the band touches the wall at the joint as well. Where it crosses the wall there, as a ball does that
     /// touches a smaller round from inside, it cannot roll on, and the joint is none.
     ///
+    /// The cut lies on both Surfaces within its tolerance, and so its tangent in their common tangent plane only within
+    /// that tolerance over the cut: beside a touch the points between the last node of a traced branch and its end are
+    /// corrected by nothing. The rates are those of the direction the tangent has in the plane. A tangent that leaves
+    /// the plane by more than the tolerance belongs to no cut of the two Surfaces, and the joint is none.
+    ///
     /// # Preconditions
     /// The cut joins this wall to its band, and `j` is 0 for the start or 1 for the end.
     ///
@@ -6060,10 +6187,20 @@ impl SewCut {
         let piece = &traced.pieces[self.piece];
         let wall = world.face(face);
         let sign = traced.sheet.pieces[self.piece].facing.normal_sign();
+        let tol = self.deviation + LINEAR_RESOLUTION;
+        let chord = self.curve.eval(self.t0).dist(self.curve.eval(self.t1));
+        let reach = pm_numerics::smaller_exact(
+            chord,
+            piece.radius,
+            "both the cut chord and the ball radius bound the lever",
+        );
         let along = |surface: &Surface, uv: Vec2, sign: f64| {
             let d = surface.derivatives(uv.x, uv.y, 2);
             let shape = d.oriented_normal_by(sign)?;
-            let velocity = d.resolved_parameters_of(tangent)?;
+            if !tangent.is_perpendicular_within(shape.n, reach, tol) {
+                return None;
+            }
+            let velocity = d.resolved_parameters_of(tangent.perpendicular_to(shape.n).normalized()?)?;
             Some((shape.n, shape.rate(velocity)))
         };
         let Some((side, ds)) = along(
@@ -6076,7 +6213,6 @@ impl SewCut {
         let Some((normal, dn)) = along(wall.surface(), self.on_other.eval(t), wall.facing().normal_sign()) else {
             return false;
         };
-        let tol = self.deviation + LINEAR_RESOLUTION;
         if !side.is_parallel_within(normal, piece.radius, tol)
             || ball_crosses(wall, self.on_other.eval(t), piece.convex, piece.radius)
         {
@@ -6086,12 +6222,6 @@ impl SewCut {
         // vanishes at parallel normals. Approach the end from inside the interval.
         let change = ds - dn * normal.dot(side);
         let departure = change.dot(normal.cross(tangent)) * if j == 0 { 1.0 } else { -1.0 };
-        let chord = self.curve.eval(self.t0).dist(self.curve.eval(self.t1));
-        let reach = pm_numerics::smaller_exact(
-            chord,
-            piece.radius,
-            "both the cut chord and the ball radius bound the lever",
-        );
         let left = match pm_numerics::classify(departure * reach * reach, tol) {
             Comparison::Less => true,
             Comparison::Greater => false,
@@ -6926,7 +7056,7 @@ fn behind_caps(piece: &super::trace::TracedPiece, x: Vec3) -> bool {
 fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector> {
     let (a, b) = piece.range;
     let range = Range::new(a, b);
-    if let Some((_, strip, _)) = piece.blended.curvature() {
+    if let Some((_, strip)) = piece.blended.fitted() {
         let region = piece
             .blended
             .surface_region(piece.range, piece.blended.contact_places());
@@ -7244,8 +7374,8 @@ mod tests {
     use pm_geometric_algorithms::prelude::*;
     use pm_geometric_algorithms::{Contact, CurveSurfacePoint};
     use pm_geometry::{
-        BlendSection, Circle, Circle2, Curve, CurveEval, Cylinder, EdgeChord, Frame, Frame2, Law, Line, Line2, PCurve,
-        PCurveEval, Plane, SupportSide, Surface, SurfaceCurve, SurfaceEval,
+        BlendSection, Circle, Circle2, Curve, CurveEval, Cylinder, EdgeChord, Frame, Frame2, Law, Line, Line2,
+        NurbsCurve, PCurve, PCurveEval, Plane, SupportSide, Surface, SurfaceCurve, SurfaceEval,
     };
     use pm_naming::Token;
     use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3};
@@ -7461,6 +7591,65 @@ mod tests {
         assert_eq!(filled(3.8, 3.8), Some((true, false)), "in the solid at the edge");
         assert_eq!(filled(4.2, 3.5), Some((true, false)), "in the solid behind one face");
         assert_eq!(filled(6.5, 4.2), None, "beside the triangle");
+    }
+
+    #[test]
+    fn a_cut_tells_its_side_at_a_touch_by_its_direction_in_the_tangent_plane() {
+        // The round along the top edge of the cube at y = 0 touches the top along y = 2, a post along y under the top
+        // touches it along x = 5: both touch in (5, 2, 10). Beside it the round falls off by (2 − y)² / 4 and the post
+        // by (x − 5)² / 6, so they cut along x − 5 = ± √(3/2) · (2 − y).
+        const ROUND: f64 = 2.0;
+        const POST: f64 = 3.0;
+        const LONG: f64 = 0.2;
+        let mut world = World::new();
+        let body = crate::boolean_tests::cube(&mut world);
+        let axis = Frame::new(Vec3::new(5.0, -2.0, 10.0 - POST), Vec3::Y, Vec3::Z).expect("not parallel");
+        let post = crate::boolean_tests::column_on(&mut world, 2, axis, POST, 14.0);
+        let edge = edge_from(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+        let (traced, _) = traced_with_its_corners(&world, body, (vec![edge], &[]), ROUND);
+        let face = face_on(&world, post, |s| matches!(s, Surface::Cylinder(_)));
+        let surfaces = [
+            traced.pieces[0].blended.surface.clone(),
+            world.face(face).surface().clone(),
+        ];
+        let touch = Vec3::new(5.0, ROUND, 10.0);
+        // The cut from the touch on in the direction (`across`, −1) of the plane, and whether it tells its side at the
+        // touch if its tangent there leaves the plane by `off`; run away from the touch or into it.
+        let tells = |across: f64, off: f64, into: bool| {
+            let along = Vec3::new(across, -1.0, 0.0).normalized().expect("a direction");
+            let (from, way) = if into {
+                (touch + along * LONG, -along)
+            } else {
+                (touch, along)
+            };
+            let [on_piece, on_other] = surfaces.each_ref().map(|s| {
+                let uv = s.uv_of(touch, Vec2::ZERO).expect("a closed form");
+                let rate = s.derivatives(uv.x, uv.y, 1).parameters_of(way).expect("regular");
+                PCurve::Line2(Line2::new(if into { uv - rate * LONG } else { uv }, rate))
+            });
+            let tangent = (way + Vec3::Z * off).normalized().expect("a direction");
+            let cut = SewCut {
+                other: SewOther::Face(face),
+                on_piece,
+                on_other,
+                surfaces: surfaces.clone(),
+                ..cut(Curve::Line(Line::new(from, tangent)), 0.0, LONG, None)
+            };
+            cut.resolves_touch(&world, &traced, face, usize::from(into))
+        };
+        let across = pm_numerics::sqrt(POST / ROUND);
+        for (across, into) in [(across, false), (across, true), (-across, false), (-across, true)] {
+            assert!(tells(across, 0.0, into), "in the plane: {across}, {into}");
+            // The direction of a cut between two points of its data: far more than a rounding out of the plane, but the
+            // cut stays within its tolerance of it.
+            for off in [1e-7, -1e-5] {
+                assert!(tells(across, off, into), "{off} out of the plane: {across}, {into}");
+            }
+            // A direction that leads the cut out of the plane by more than its tolerance is that of no cut of the two.
+            assert!(!tells(across, 1e-2, into), "{across}, {into}");
+        }
+        // Along the top line of the post the surfaces do not part to either side.
+        assert!(!tells(0.0, 0.0, false));
     }
 
     #[test]
@@ -7941,6 +8130,58 @@ mod tests {
         assert_eq!(cut.end_within_tolerance_from(0.0, &cylinder, uv), Some(7));
         assert_eq!(cut.end_within_tolerance_from(-0.5, &cylinder, uv), None);
         assert_eq!(closed.end_within_tolerance_from(-0.001, &cylinder, uv), None);
+    }
+
+    #[test]
+    fn a_cut_runs_along_a_curve_from_the_end_it_shares_with_it_up_to_where_they_part() {
+        // Cuts x = f(y) over y in [0, 1] beside the line x = 0, each a cubic in the plane z = 0 through the line at
+        // its start and at one place inside its range.
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+        let range = (0.0, 1.0);
+        let plane = Surface::Plane(Plane::new(axes()));
+        let across = |controls: [f64; 4]| {
+            let points = (0..4).map(|k| Vec3::new(controls[k], k as f64 / 3.0, 0.0)).collect();
+            SewCut {
+                piece: 0,
+                other: SewOther::Piece(1),
+                curve: Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("a regular cubic"))),
+                on_piece: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y)),
+                on_other: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y)),
+                surfaces: [plane.clone(), plane.clone()],
+                t0: 0.0,
+                t1: 1.0,
+                ends: Some([3, 7]),
+                deviation: LINEAR_RESOLUTION,
+                edge: None,
+                own: None,
+            }
+        };
+        // x = y² (y − c) leaves the line along it and crosses it at y = c, three tolerances from its start: up to
+        // there, and up to y = 0.02, it lies at most 10⁻⁵ from the line.
+        let c = 3.0 * LINEAR_RESOLUTION;
+        let flat = across([0.0, 0.0, -c / 3.0, 1.0 - c]);
+        for t in [0.0, c, 0.02] {
+            assert_eq!(flat.end_along(t, &line, range, LINEAR_RESOLUTION), Some(3), "up to {t}");
+        }
+        assert_eq!(flat.end_along(0.5, &line, range, LINEAR_RESOLUTION), None);
+        // x = y (y − 0.5) crosses the line at y = 0.5 and lies far off it between.
+        let wide = across([0.0, -1.0 / 6.0, 0.0, 0.5]);
+        assert_eq!(wide.end_along(0.5, &line, range, LINEAR_RESOLUTION), None);
+        // x = y (y − 0.25) (y − 0.5) lies on the line at its start, halfway and at y = 0.5, but not between.
+        let winding = across([0.0, 1.0 / 24.0, -1.0 / 6.0, 0.375]);
+        assert_eq!(winding.end_along(0.5, &line, range, LINEAR_RESOLUTION), None);
+        // The same from the other end of a cut that runs the other way.
+        let back = SewCut {
+            curve: flat.curve.reversed(),
+            t0: -1.0,
+            t1: 0.0,
+            ..flat.clone()
+        };
+        assert_eq!(back.end_along(-c, &line, range, LINEAR_RESOLUTION), Some(7));
+        assert_eq!(back.end_along(-0.5, &line, range, LINEAR_RESOLUTION), None);
+        // A closed cut has no end.
+        let closed = SewCut { ends: None, ..flat };
+        assert_eq!(closed.end_along(c, &line, range, LINEAR_RESOLUTION), None);
     }
 
     /// Two pieces of a sheet beside each other on the plane z = 0, x in [0, 2] and [2, 4], joined by their cross

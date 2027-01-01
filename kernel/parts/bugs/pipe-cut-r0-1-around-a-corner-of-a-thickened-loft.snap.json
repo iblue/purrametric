@@ -1,0 +1,166 @@
+{
+  "test": "bugs/pipe-cut-r0-1-around-a-corner-of-a-thickened-loft",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body() ‹PipeCut 1: Piece, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 31,
+      "edges": 74,
+      "vertices": 42,
+      "genus": 1,
+      "volume": 0.0,
+      "area": 5593.364099483571,
+      "centroid": [
+        0.0,
+        -5.684341886080802e-14,
+        10.000000000008592
+      ],
+      "min": [
+        -21.000000000001982,
+        -21.000000000001993,
+        -1.000000000004127
+      ],
+      "max": [
+        21.000000000001982,
+        21.00000000000188,
+        21.000000000021313
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1)",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 1))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 2))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 4))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 1))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 2))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 3))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 4))"
+      ]
+    },
+    {
+      "name": "Loft 1 · Body() ‹PipeCut 1: Piece, Around(Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 3)))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 5.425354229986568,
+      "centroid": [
+        -18.525168787934973,
+        18.49676674942489,
+        0.27433637718760434
+      ],
+      "min": [
+        -20.967513310799887,
+        16.08145058437787,
+        0.024752549015589206
+      ],
+      "max": [
+        -16.082824265070062,
+        20.91208291447191,
+        0.5239202053596195
+      ],
+      "faceNames": [
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 3))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 120
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 32674,
+        "Fits": 16,
+        "MatrixRounds": 2798,
+        "Projections": 9,
+        "QuadratureIntervals": 152,
+        "RootSteps": 31740,
+        "SurfaceEvaluations": 25250
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 154244,
+        "Fits": 8,
+        "LeafCopies": 14,
+        "MatrixRounds": 384,
+        "NewtonSolves": 1008,
+        "NewtonSteps": 1129,
+        "Projections": 1868,
+        "QuadratureIntervals": 642,
+        "RootSteps": 3164,
+        "SurfaceEvaluations": 114022
+      }
+    },
+    {
+      "feature": "PipeCut 1",
+      "counters": {
+        "BandParts": 989,
+        "CandidatePairs": 381,
+        "Classifications": 305,
+        "CurveEvaluations": 528602,
+        "CurveSurfaceIntersections": 283,
+        "FaceIntersections": 74,
+        "Fits": 55,
+        "IsolationParts": 14396,
+        "LeafCopies": 52,
+        "MarchingSteps": 1118,
+        "MatrixRounds": 4436,
+        "NewtonSolves": 11757,
+        "NewtonSteps": 17314,
+        "NotConverged": 35,
+        "Projections": 16714,
+        "QuadratureIntervals": 84,
+        "RootSteps": 50005,
+        "SubdivisionPairs": 14596,
+        "SurfaceEvaluations": 337150,
+        "SurfaceIntersections": 74
+      }
+    }
+  ]
+}

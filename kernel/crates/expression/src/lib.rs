@@ -47,6 +47,7 @@ mod tests;
 pub use error::{ExpressionError, Operation};
 pub use expression::Expression;
 pub use kind::{Number, NumberKind};
+pub use parse::{MILLIMETRES_PER_CENTIMETRE, MILLIMETRES_PER_INCH, MILLIMETRES_PER_METRE};
 pub use quantity::{Quantity, Value};
 pub use table::{Variable, VariableError, VariableTable, VariableValues, is_reserved, is_variable_name};
 

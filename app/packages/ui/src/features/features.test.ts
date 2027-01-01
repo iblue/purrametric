@@ -78,6 +78,7 @@ import {
   withContinuity,
   withFairing,
   withPieceContinuity,
+  withNet,
 } from './meownurbs-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
@@ -110,7 +111,7 @@ import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolv
 import { canStandOn, chosenPlane, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
 import { newSketch } from './sketch-feature';
-import { DEFAULT_SWEEP_TWIST, isPathCurve, newSweep } from './sweep-feature';
+import { DEFAULT_SWEEP_TWIST, isPathCurve, newSweep, SWEEP_FEATURE, withOrientation } from './sweep-feature';
 import {
   newOperation,
   operationComplete,
@@ -748,7 +749,14 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     middle: EDGE_MIDDLE,
   };
   const frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
-  const region = { name: 6, positions: empty, triangles: new Uint32Array(0), inSketchProfile: true, laid: null };
+  const region = {
+    name: 6,
+    positions: empty,
+    triangles: new Uint32Array(0),
+    inSketchProfile: true,
+    startsReversed: false,
+    laid: null,
+  };
   const main = composeView(EMPTY_VIEW, {
     kind: 'Main',
     reset: true,
@@ -762,6 +770,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     sketches: [
       {
         feature: 20,
+        regionGaps: [],
         pieces: [{ name: LINE_PIECE, entity: 7, polyline: empty, middle: PIECE_MIDDLE }],
         frame,
         points: [],
@@ -1052,7 +1061,24 @@ describe('newSweep', () => {
       twist: DEFAULT_SWEEP_TWIST,
       result: { type: 'solid', operation: { type: 'add', scope: [9] } },
       direction: null,
+      orientation: 'followsPath',
     });
+  });
+
+  it('loses its twist and its direction with a profile that keeps its direction, and shows neither', () => {
+    const turning: SpecOf<'sweep'> = {
+      ...newSweep(stateWithFaces([8, 6]), 'solid'),
+      twist: 1,
+      direction: { type: 'base', axis: 'Z' },
+    };
+    const kept = withOrientation(turning, 'kept');
+    expect(kept).toEqual({ ...turning, orientation: 'kept', twist: DEFAULT_SWEEP_TWIST, direction: null });
+    expect(SWEEP_FEATURE.numbers(turning)).toEqual([{ type: 'twist' }]);
+    expect(SWEEP_FEATURE.numbers(kept)).toEqual([]);
+    const [ofTurning, ofKept] = [turning, kept].map((spec) => SWEEP_FEATURE.fields(spec).map(({ id }) => id));
+    expect(ofTurning).toContain('direction');
+    expect(ofKept).not.toContain('direction');
+    expect(withOrientation(kept, 'followsPath')).toEqual({ ...kept, orientation: 'followsPath' });
   });
 
   it('keeps preselected edges in the profile of a surface sweep', () => {
@@ -1386,6 +1412,7 @@ describe('the registry of features', () => {
       [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft', 'lip', 'pipeCut']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'cutWithSurface', 'deleteFace', 'deleteBody', 'splitLine']],
+      [['optimizeTopology']],
     ]);
   });
 
@@ -1403,7 +1430,10 @@ describe('the registry of features', () => {
           'freeform',
           'rebuildFace',
           'editNet',
+          'alignSurface',
           'trimSurface',
+          'mutualTrim',
+          'enclose',
           'knit',
           'unknit',
           'thicken',
@@ -1650,6 +1680,7 @@ describe('SPEC_NAMES', () => {
       twist: 0.5,
       result: { type: 'solid', operation: { type: 'newBody' } },
       direction: { type: 'on', reference: 6 },
+      orientation: 'followsPath',
     } as const;
     expect(SPEC_NAMES.names(sweep)).toEqual([1, 4, 5, 6]);
     expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({
@@ -2923,6 +2954,12 @@ describe('the meowNURBS feature', () => {
       fairing: DEFAULT_FAIRING,
     });
     expect(newMeowNurbs(stateWithFaces([1, 6])).boundary).toEqual([]);
+  });
+
+  it('is solved on its own net until one is chosen, and again once the choice is taken back', () => {
+    const chosen = withNet(meow, { degree: [3, 5], spans: [1, 2] });
+    expect(chosen).toEqual({ ...meow, net: { degree: [3, 5], spans: [1, 2] } });
+    expect(withNet(chosen, null)).toEqual(meow);
   });
 
   it('drops the guides when faired by the thin plate, which takes none, and keeps them by meowNURBS', () => {

@@ -1,0 +1,14 @@
+description = "The lid and the front of a block as a sheet, with an Edge between them that ends at the open boundary on both sides. At one end the boundary of the lid runs 3 square to the Edge and turns along it there. A round of 2 ends in a free Edge between the places at which its contacts leave."
+
+# Checked by hand: the lid has the area 10 · 10 + 15 · 7 = 205 and the front 10 · 10 = 100. The round takes a strip of 2
+# along the 10 of the Edge from both and adds a quarter of a cylinder: 305 - 2 · 20 + 10 π = 296.4159. The sheet has
+# 9 Edges and 8 Vertices before; the Edge and its two ends give way to two contacts, two arcs and four ends.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 12
+vertices = 10
+genus = 0
+area = 296.4159265358979

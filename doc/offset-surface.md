@@ -162,11 +162,26 @@ The producer (`offset` with surface, distance and region) gives the offset surfa
 
 The remaining radius check applies at the centre of every visited piece. The proof of positivity covers the entire piece. The fit keeps its sample.
 
+**A Face may leave the region its offset was proven over**, when an operation puts it onto more of its Surface. Then the fold check of the analysis asks it (`AnalysisWorld::fold_check_faces`). Its normals cannot tell: `normal` and `normal_cone` of an offset surface are those of the base on both sides of a centre of curvature, while S_u × S_v turns over there. So the check asks for the centres themselves, cell by cell of the Face: one look of the proof above (`OffsetSurface::regularity_in`), which the producer halves up to twelve times and the check down to the smallest size of a feature. The size of a cell is that on the base, since an offset on the axis of a round has no width there.
+
+| One look at a cell of the parameter plane | What the check does |
+|---|---|
+| both factors 1 − d·κᵢ are positive everywhere in it | the cell holds no fold |
+| the cell lies wholly outside the Face | nothing |
+| at its middle a centre of curvature is reached, and that middle lies inside the Face, clear of its Loops by the smallest size of a feature | tells the Face as folded |
+| the bounds over the cell are too wide, and it is larger than the smallest size of a feature | halves it in the direction in which the tangent map changes more, as the proof does |
+| the bounds are too wide at that size, and the cell lies inside the Face | tells the Face as folded: what is left of a radius of curvature there is no radius of a Surface |
+| the bounds are too wide at that size, and a Curve of a Loop crosses the cell | nothing: nearer to the boundary than the check resolves |
+
+A Face that lies wholly beyond a centre of curvature has no fold in it, but every normal is turned over. The check tells it as well, with its first look.
+
 **A round is asked of the Face.** The round of the radius r ± d is compared with the distance by the radius of its balls and by the offsets of its supports. Between its contact curves it still folds where its band no longer moves forward along the path of the centres; for a constant radius where that path bends more tightly than the new radius, 1 − (r + d)·κ·cos θ ≤ 0, κ the curvature of the path and θ the angle between the radius and its principal normal. That is the condition under which a fillet of the radius r + d is refused as `TooBig` (`band_folds`). For the offset it decides only where the Face lies: a hole or a mitre may have taken the place out of it. The offset knows a region of the parameter plane, not the Face, so the skin asks the Faces it built (`Skin::folded`, the fold check of the analysis, [hollow.md](hollow.md#validity-of-the-offset)). Measured on the joint of a spout and a belly rounded with 16: along the crotch the round keeps a radius of curvature of 0.198 towards the inside (the least over its Face, by its second derivatives over a grid of 4000 × 80 places refined around the least), so that its offset inward by 0.19 holds and by 0.2 or 2 folds. A fillet of 16.20 builds at this joint and one of 16.25 is refused as `TooBig`.
 
 ### Fourth derivatives
 
-`SurfaceEval::fourth_derivatives(u, v)` gives the five partial derivatives of fourth order at a point, or nothing where the type does not have them in closed form. It is the counterpart of `Curve::fourth_derivative` and has exactly one consumer: the third derivative of an offset surface.
+`SurfaceEval::fourth_derivatives(u, v)` gives the five partial derivatives of fourth order at a point, or nothing where the type does not have them in closed form. It is the counterpart of `Curve::fourth_derivative` and has two consumers: the third derivative of an offset surface, and the fourth derivative of a curve drawn on the surface (`SurfaceDerivatives::fourth_along_curve`), from which a loft or an extrusion over such a curve has its own.
+
+A wall that carries no offset surface gets a fit, and a fit cannot follow every offset. The skin runs a wall on straight beyond its Face. The offset of an arc of radius r by d has 1 − d / r times the speed of the arc, that of the straight part the full speed, so the speed jumps at the end of the arc. A spline with simple knots follows a jump of the speed only over spans as short as the accuracy divided by the jump, about 10⁻⁶ mm, and an intersection traced across such spans ends in them. The walls of a pad or a pocket drawn on a cylinder were of this kind (arcs of radius 2 on a cylinder of radius 20, moved by 0.59 mm: 193 spans, the shortest 10⁻⁶ of the parameter). With the fourth derivative of the drawn curve in closed form they carry the exact offset, whose joint is known to the intersection.
 
 | Type | fourth derivatives | from where |
 |---|---|---|

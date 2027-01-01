@@ -181,6 +181,12 @@ impl<P: FitPoint> Affine<P> {
 /// the last two, so a refinement that narrows towards a steep place by one halving per span is not held up.
 const SPILL_RATIO: f64 = 3.0;
 
+/// How many times as wide as the span beside it a graded span is at most ([`Place::graded`]). More than the 2 one
+/// halving makes, so that a refinement may narrow by one halving per span, and so that halving a span never makes it
+/// narrower than the one it is graded to; less than the 3 a break makes that stands in the place of the nearest of
+/// evenly spread ones, halfway between two of them, so that rounding decides neither.
+pub const GRADED_RATIO: f64 = 2.5;
+
 /// A place in the range of a fit: the fraction `fraction` of the way through the interval `interval` between two of
 /// the breaks the fit started with. Every fraction is dyadic (halving and the places of the samples divide by powers
 /// of two), so the same place has the same parameter, however often its span was halved: an exact point
@@ -218,12 +224,7 @@ impl Place {
     /// # Cost
     /// O(1).
     pub fn t(self, breaks: &[f64]) -> f64 {
-        if compare_exact(
-            self.fraction,
-            0.0,
-            "a dyadic fraction, exact: 0 is the start of its interval",
-        ) == Ordering::Equal
-        {
+        if self.is_break() {
             breaks[self.interval]
         } else {
             let (a, b) = (breaks[self.interval], breaks[self.interval + 1]);
@@ -244,12 +245,7 @@ impl Place {
     /// O(1).
     pub fn middle(self, to: Place) -> Place {
         let first = self.interval + 1;
-        let starts = compare_exact(
-            to.fraction,
-            0.0,
-            "a dyadic fraction, exact: 0 is the start of its interval",
-        ) == Ordering::Equal;
-        let last = if starts {
+        let last = if to.is_break() {
             to.interval.saturating_sub(1)
         } else {
             to.interval
@@ -324,9 +320,8 @@ impl Place {
         closed: bool,
         misses: impl FnMut(usize) -> bool,
     ) -> Vec<Place> {
-        let widths: Vec<f64> = spans.windows(2).map(|w| w[1].t(breaks) - w[0].t(breaks)).collect();
+        let widths = Place::widths(spans, breaks);
         let misses: Vec<bool> = (0..widths.len()).map(misses).collect();
-        let last = widths.len().saturating_sub(1);
         let spills = |from: usize, into: usize| {
             misses[from]
                 && compare_exact(
@@ -337,18 +332,92 @@ impl Place {
                 ) == Ordering::Greater
         };
         Place::halved(spans, |span| {
-            let before = if span > 0 {
-                Some(span - 1)
-            } else {
-                closed.then_some(last)
-            };
-            let after = if span < last {
-                Some(span + 1)
-            } else {
-                closed.then_some(0)
-            };
-            misses[span] && !before.into_iter().chain(after).any(|beside| spills(beside, span))
+            misses[span] && !beside(span, widths.len(), closed).any(|beside| spills(beside, span))
         })
+    }
+
+    /// The places with every span halved that is more than [`GRADED_RATIO`] times as wide as one beside it, again and
+    /// again until none is: towards a narrow span the widths fall step by step.
+    ///
+    /// For a spline whose own shape between what it is held to counts, as a surface of least energy does, and whose
+    /// control points are to lie evenly: there a wide span beside a narrow one is a fault though it meets the accuracy.
+    /// A fit to given points takes [`Place::halved_where_missing`], which leaves a wide span that meets the accuracy as
+    /// it is and so needs fewer points. Graded spans never wait there, so [`Place::halved`] halves them.
+    ///
+    /// Only a span wider than [`GRADED_RATIO`] times another is halved, so the narrowest one stays the narrowest, and
+    /// the result does not depend on an order.
+    ///
+    /// # Parameters
+    /// - `spans`: the places that bound the spans, over the `breaks` the refinement started with.
+    /// - `closed`: the last span lies beside the first.
+    ///
+    /// # Preconditions
+    /// `spans` is not empty, and its places ascend.
+    ///
+    /// # Cost
+    /// O(spans) per halving of the widest span, the binary logarithm of its width over the narrowest at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Place;
+    ///
+    /// // A span of 8 beside one of 1: halved to 4 and 4, and the nearer one of them to 2 and 2.
+    /// let breaks = [0.0, 8.0, 9.0];
+    /// let spans: Vec<Place> = (0..3).map(Place::start).collect();
+    /// let graded = Place::graded(&spans, &breaks, false);
+    /// assert_eq!(graded.iter().map(|p| p.t(&breaks)).collect::<Vec<_>>(), [0.0, 4.0, 6.0, 8.0, 9.0]);
+    /// ```
+    pub fn graded(spans: &[Place], breaks: &[f64], closed: bool) -> Vec<Place> {
+        let mut graded = spans.to_vec();
+        loop {
+            let widths = Place::widths(&graded, breaks);
+            let too_wide = |span: usize| {
+                beside(span, widths.len(), closed).any(|beside| {
+                    compare_exact(
+                        widths[span],
+                        GRADED_RATIO * widths[beside],
+                        "the widths of two spans of one refinement; the ratio lies between those that halving and evenly \
+                         spread breaks make",
+                    ) == Ordering::Greater
+                })
+            };
+            let wide: Vec<bool> = (0..widths.len()).map(too_wide).collect();
+            if !wide.contains(&true) {
+                return graded;
+            }
+            graded = Place::halved(&graded, |span| wide[span]);
+        }
+    }
+
+    /// The widths of the spans between the places.
+    fn widths(spans: &[Place], breaks: &[f64]) -> Vec<f64> {
+        spans.windows(2).map(|w| w[1].t(breaks) - w[0].t(breaks)).collect()
+    }
+
+    /// Whether the place is one of the breaks the refinement started with.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_break(self) -> bool {
+        compare_exact(
+            self.fraction,
+            0.0,
+            "a dyadic fraction, exact: 0 is the start of its interval",
+        ) == Ordering::Equal
+    }
+
+    /// The share of its interval that the span from this place to `to` takes: 1 for the whole interval, half of it
+    /// after every halving.
+    ///
+    /// # Preconditions
+    /// `to` is the next place of a refinement that started with a span per interval, so that no break lies between
+    /// them.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn share(self, to: Place) -> f64 {
+        let end = if to.interval == self.interval { to.fraction } else { 1.0 };
+        end - self.fraction
     }
 
     /// The interval and the bits of the fraction: the same place has the same key, and as the fraction is not
@@ -376,6 +445,21 @@ impl Place {
             })
             .collect()
     }
+}
+
+/// The spans beside `span` of `count`, the one before it first; of a closed row the last one lies beside the first.
+fn beside(span: usize, count: usize, closed: bool) -> impl Iterator<Item = usize> {
+    let before = if span > 0 {
+        Some(span - 1)
+    } else {
+        closed.then_some(count - 1)
+    };
+    let after = if span + 1 < count {
+        Some(span + 1)
+    } else {
+        closed.then_some(0)
+    };
+    before.into_iter().chain(after)
 }
 
 /// The exact points at a list of parameters in the same order. Used only between refinement rounds.
@@ -1205,14 +1289,34 @@ pub const FIT_STALLED_HALVINGS: usize = 3;
 pub const FIT_IRREGULAR_HALVINGS: usize = 3;
 
 /// The progress of a refinement by halving, per span: the error each span had when it was measured last, inherited by
-/// both halves of a span that was halved, and how often in a row the error did not fall from one halving to the next.
+/// both halves of a span that was halved, how often in a row the error did not fall from one halving to the next, and
+/// whether it was turned down for something else than its error.
 ///
 /// Invariant: one entry per span of the refinement, in order; a span that was not halved starts afresh (no error
-/// before, no stall). Established by [`Progress::new`] and kept by [`Progress::halved`], called with every halving.
+/// before, no stall, not turned down). Established by [`Progress::new`] and kept by [`Progress::halved`], called with
+/// every halving.
 pub struct Progress {
-    /// Per span the error measured before its last halving (∞ at the start) and the number of halvings in a row whose
-    /// error did not fall.
-    spans: Vec<(f64, usize)>,
+    spans: Vec<Halved>,
+}
+
+/// What a span takes over from the span it was halved from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Halved {
+    /// The error measured before the last halving, ∞ at the start.
+    error: f64,
+    /// The number of halvings in a row whose error did not fall.
+    stalls: usize,
+    /// Whether it was turned down although its error was negligible ([`Progress::idles`]).
+    idle: bool,
+}
+
+impl Halved {
+    /// A span nothing is known of.
+    const AFRESH: Halved = Halved {
+        error: f64::INFINITY,
+        stalls: 0,
+        idle: false,
+    };
 }
 
 impl Progress {
@@ -1222,7 +1326,7 @@ impl Progress {
     /// One allocation of `spans` entries.
     pub fn new(spans: usize) -> Progress {
         Progress {
-            spans: vec![(f64::INFINITY, 0); spans],
+            spans: vec![Halved::AFRESH; spans],
         }
     }
 
@@ -1236,20 +1340,34 @@ impl Progress {
     /// # Cost
     /// O(1).
     pub fn stalled(&mut self, i: usize, error: f64) -> bool {
-        let (before, stalls) = self.spans[i];
+        let span = &mut self.spans[i];
         // Errors of one fit at places of the same refinement: a tie is no progress, which is what is counted.
         let falls = compare_exact(
             error,
-            before,
+            span.error,
             "errors of one refinement compared for its progress: a tie is no progress",
         ) == Ordering::Less;
-        let stalls = if falls { 0 } else { stalls + 1 };
-        self.spans[i] = (error, stalls);
-        stalls >= FIT_STALLED_HALVINGS
+        span.stalls = if falls { 0 } else { span.stalls + 1 };
+        span.error = error;
+        span.stalls >= FIT_STALLED_HALVINGS
     }
 
-    /// Follows a halving ([`Place::halved`]) in which the spans with `split` were halved: both halves inherit the error
-    /// and the count of their span, every other span starts afresh.
+    /// Records that span i was turned down in this round although its error is negligible, and whether the span it was
+    /// halved from was, too: halving brings the error down and nothing else, so what turns the span down stays. The
+    /// first time it is halved once more, as the one place where its error is measured can be a chance zero of it.
+    /// Asked at most once per span and round, before [`Progress::halved`].
+    ///
+    /// # Preconditions
+    /// i is a span of the refinement.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn idles(&mut self, i: usize) -> bool {
+        std::mem::replace(&mut self.spans[i].idle, true)
+    }
+
+    /// Follows a halving ([`Place::halved`]) in which the spans with `split` were halved: both halves inherit what is
+    /// known of their span, every other span starts afresh.
     ///
     /// # Preconditions
     /// `split` has one entry per span.
@@ -1263,7 +1381,7 @@ impl Progress {
             if halved {
                 next.extend([entry, entry]);
             } else {
-                next.push((f64::INFINITY, 0));
+                next.push(Halved::AFRESH);
             }
         }
         self.spans = next;
@@ -2559,6 +2677,59 @@ mod tests {
     /// halving a span of whole intervals gives back their breaks one by one; a span inside one interval, or ending at
     /// the start of the next, is halved as before.
     #[test]
+    fn graded_spans_are_at_most_the_ratio_wider_than_the_one_beside_them() {
+        let graded = |breaks: &[f64], closed: bool| {
+            let spans: Vec<Place> = (0..breaks.len()).map(Place::start).collect();
+            let graded = Place::graded(&spans, breaks, closed);
+            assert_eq!(Place::graded(&graded, breaks, closed), graded, "graded once is graded");
+            assert!(
+                (0..breaks.len()).all(|i| graded.contains(&Place::start(i))),
+                "every break stays"
+            );
+            let widths = Place::widths(&graded, breaks);
+            for span in 0..widths.len() {
+                for other in beside(span, widths.len(), closed) {
+                    assert!(widths[span] <= GRADED_RATIO * widths[other], "{breaks:?}: {widths:?}");
+                }
+            }
+            let narrowest = |widths: &[f64]| widths.iter().copied().fold(f64::MAX, f64::min);
+            let before: Vec<f64> = breaks.windows(2).map(|w| w[1] - w[0]).collect();
+            assert_eq!(
+                narrowest(&widths),
+                narrowest(&before),
+                "no span is narrower than the narrowest"
+            );
+            widths
+        };
+        // one halving makes the double and stays; a break in the middle between two makes the triple and does not
+        assert_eq!(graded(&[0.0, 2.0, 3.0], false), [2.0, 1.0]);
+        assert_eq!(graded(&[0.0, 3.0, 4.0], false), [1.5, 1.5, 1.0]);
+        // a narrow one at an end, and round a closed row on both sides of it
+        assert_eq!(graded(&[0.0, 1.0, 9.0, 17.0], false), [1.0, 2.0, 2.0, 4.0, 8.0]);
+        assert_eq!(
+            graded(&[0.0, 1.0, 9.0, 17.0], true),
+            [1.0, 2.0, 2.0, 4.0, 4.0, 2.0, 2.0]
+        );
+        // a thousandth: the widths fall by halves
+        assert_eq!(graded(&[0.0, 1.0, 1.001], false).len(), 11);
+        assert_eq!(graded(&[0.0, 1.0], true), [1.0]);
+        assert_eq!(graded(&[0.0], false), [0.0; 0]);
+    }
+
+    #[test]
+    fn a_span_takes_half_the_share_of_its_interval_after_every_halving() {
+        let mut places = vec![Place::start(0), Place::start(1), Place::start(2)];
+        assert!(places.iter().all(|place| place.is_break()));
+        for share in [1.0, 0.5, 0.25] {
+            assert_eq!(places[0].share(places[1]), share);
+            let last = places.len() - 1;
+            assert_eq!(places[last - 1].share(places[last]), share, "up to the next break");
+            places = Place::halved(&places, |_| true);
+        }
+        assert_eq!(places.iter().filter(|place| place.is_break()).count(), 3);
+    }
+
+    #[test]
     fn a_span_that_holds_breaks_is_halved_at_the_middle_one() {
         let breaks = [0.0, 1.0, 2.0, 3.0, 4.0];
         let ends = [Place::start(0), Place::start(4)];
@@ -2597,6 +2768,24 @@ mod tests {
     }
 
     #[test]
+    fn a_span_turned_down_with_a_negligible_error_idles_from_the_second_time_on() {
+        let mut progress = Progress::new(2);
+        assert!(!progress.idles(1), "the first time");
+        progress.halved(&[true, true]);
+        assert!(
+            !progress.idles(0) && !progress.idles(1),
+            "the halves of a span that passed"
+        );
+        assert!(progress.idles(2) && progress.idles(3), "both halves inherit it");
+        progress.halved(&[false, true, false, true]);
+        assert!(
+            !progress.idles(0) && !progress.idles(3),
+            "a span that was not halved starts afresh"
+        );
+        assert!(progress.idles(1) && progress.idles(4));
+    }
+
+    #[test]
     fn an_error_that_does_not_fall_stalls_after_the_halvings_in_a_row() {
         // The first measurement has nothing before it; then each halving that leaves the error where it was counts.
         let mut progress = Progress::new(1);
@@ -2626,16 +2815,18 @@ mod tests {
             progress.stalled(i, error);
         }
         progress.halved(&[false, true, false]);
-        assert_eq!(
-            progress.spans,
-            vec![(f64::INFINITY, 0), (2.0, 0), (2.0, 0), (f64::INFINITY, 0)]
-        );
+        let of = |error, stalls| Halved {
+            error,
+            stalls,
+            idle: false,
+        };
+        assert_eq!(progress.spans, [Halved::AFRESH, of(2.0, 0), of(2.0, 0), Halved::AFRESH]);
         // The halves compare with the error of their span, the other spans with nothing.
         assert!(!progress.stalled(0, 5.0));
         progress.stalled(1, 2.0);
-        assert_eq!(progress.spans[1], (2.0, 1));
+        assert_eq!(progress.spans[1], of(2.0, 1));
         progress.stalled(2, 1.0);
-        assert_eq!(progress.spans[2], (1.0, 0));
+        assert_eq!(progress.spans[2], of(1.0, 0));
     }
 
     #[test]

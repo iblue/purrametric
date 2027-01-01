@@ -31,12 +31,12 @@ describe('turned', () => {
 
   it('refers to the object itself on the main turn, as in a sketch in a plane', () => {
     expect(turned(named(7), 0)).toEqual(named(7));
-    const pierce = { type: 'pierce', curve: 4, near: 5 } as const;
+    const pierce = { type: 'pierce', curve: 4, near: { type: 'point', name: 5 } } as const;
     expect(turned(pierce, 0)).toBe(pierce);
   });
 
   it('refuses the point where a curve pierces the plane of a sketch in space on another turn', () => {
-    expect(() => turned({ type: 'pierce', curve: 4, near: 5 }, 1)).toThrow('lies on no turn');
+    expect(() => turned({ type: 'pierce', curve: 4, near: { type: 'point', name: 5 } }, 1)).toThrow('lies on no turn');
   });
 });
 

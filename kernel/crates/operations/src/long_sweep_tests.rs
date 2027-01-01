@@ -15,7 +15,7 @@ use pm_topology::{Direction, World};
 use crate::prelude::*;
 use crate::sweep_tests::{arc, assert_volume, by_cell, checked, polygon, straight};
 use crate::tests::{circle, name, sheet};
-use crate::{ProfileLoop, SweepError, SweepPath};
+use crate::{ProfileLoop, SweepError, SweepOrientation, SweepPath};
 
 /// The spline through `points` as a sketch draws it, from its first point to its last one, closed where `closed` says
 /// so; it starts along `start` where one is given.
@@ -41,6 +41,7 @@ fn path(pieces: Vec<ChainPiece>, closed: bool) -> SweepPath {
         directions: vec![None; pieces.len()],
         chain: CurveChain::new(pieces, closed),
         twist: 0.0,
+        orientation: SweepOrientation::FollowsPath,
     }
 }
 

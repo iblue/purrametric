@@ -1,0 +1,12 @@
+description = "A pad drawn on a cylinder of radius 20 with rounded corners. One of its sides moves by 0.59 mm. The side runs on straight beyond the arc of its corner, where its offset changes the speed of its parameter at once, and still meets the cylinder in one Edge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 32
+vertices = 20
+genus = 0
+volume = 107575.72080951862
+area = 13309.580399377171
+centroid = [0.020780529146662063, -0.01361298303069415, 42.75644939858904]

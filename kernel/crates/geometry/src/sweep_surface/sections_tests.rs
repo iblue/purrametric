@@ -74,7 +74,7 @@ fn local_points(profile: &CarriedProfile) -> Vec<Vec3> {
 /// The transform that carries the frame at the start to `v`.
 fn placed(profile: &CarriedProfile, v: f64, p: Vec3) -> Vec3 {
     let at = profile.motion.moving(v, 0);
-    at.point[0] + at.c1 * p.x + at.c2 * p.y + at.tangent * p.z
+    at.point[0] + at.c1 * p.x + at.c2 * p.y + at.c3 * p.z
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn sections_that_follow_each_other_lie_one_behind_the_other() {
             for (i, j) in (0..=6).flat_map(|j| (0..j).map(move |i| (i, j))) {
                 let later = profile.motion.moving(place(j), 0);
                 let n = profile.normal;
-                let normal = later.c1 * n.x + later.c2 * n.y + later.tangent * n.z;
+                let normal = later.c1 * n.x + later.c2 * n.y + later.c3 * n.z;
                 let origin = placed(&profile, place(j), local_points(&profile)[0]);
                 for &p in &local_points(&profile) {
                     let height = (placed(&profile, place(i), p) - origin).dot(normal);

@@ -22,7 +22,7 @@ use pm_arena::{Arena, Id};
 use pm_numerics::Vec3;
 
 use crate::cage::{Cage, CageEdge};
-use crate::complex::{CapVertex, CellKey, FaceKind, SideEdge, SubdFaces};
+use crate::complex::{CapVertex, CellKey, FaceKind, Partition, SideEdge, SubdFaces};
 use crate::cuts::{GridCell, Rectangle, cuts, rectangles};
 use crate::fan::FanShape;
 use crate::fans::{Fans, cell_levels};
@@ -55,12 +55,9 @@ pub(crate) const RECTANGLE_DEGREE: usize = 3;
 /// the vertices of face f in order. Established by [`CageData::new`].
 #[derive(Clone, Debug)]
 pub(crate) struct CageData {
-    pub(crate) start: Vec<u32>,
-    pub(crate) corners: Vec<u32>,
+    pub(crate) control: Arc<pm_geometry::subd::ControlMesh>,
     pub(crate) face_ids: Vec<CageFaceId>,
-    pub(crate) face_numbers: Vec<u32>,
     pub(crate) vertex_ids: Vec<CageVertexId>,
-    pub(crate) vertex_numbers: Vec<u32>,
     pub(crate) face_component: Vec<u32>,
     pub(crate) component_closed: Vec<bool>,
     /// For every cell of level 1 the dense index of the face of the cage it lies in and the vertex it is at.
@@ -87,17 +84,38 @@ impl CageData {
             corners.extend(topology.face_vertices(FaceIndex::from_at(f)).map(|v| v.at() as u32));
         }
         start.push(corners.len() as u32);
-        CageData {
+        let control = pm_geometry::subd::ControlMesh {
             start,
             corners,
-            face_ids: topology.face_ids().to_vec(),
+            tags: cage
+                .edges()
+                .filter(|(_, edge)| edge.sharpness().is_sharp())
+                .map(|(_, edge)| {
+                    let ends = edge.vertices().map(|id| {
+                        topology
+                            .vertex_index(id)
+                            .expect("a cage Edge joins two cage vertices")
+                            .at() as u32
+                    });
+                    (ends, edge.sharpness())
+                })
+                .collect(),
+            fixed: topology
+                .vertex_ids()
+                .iter()
+                .map(|&id| cage.vertex(id).is_corner())
+                .collect(),
             face_numbers: topology.face_ids().iter().map(|&id| cage.face(id).number()).collect(),
-            vertex_ids: topology.vertex_ids().to_vec(),
             vertex_numbers: topology
                 .vertex_ids()
                 .iter()
                 .map(|&id| cage.vertex(id).number())
                 .collect(),
+        };
+        CageData {
+            control: Arc::new(control),
+            vertex_ids: topology.vertex_ids().to_vec(),
+            face_ids: topology.face_ids().to_vec(),
             face_component: (0..topology.face_count())
                 .map(|f| topology.component_of(FaceIndex::from_at(f)) as u32)
                 .collect(),
@@ -119,7 +137,7 @@ impl CageData {
 
     /// The corners of the face with dense index `face`.
     pub(crate) fn face_corners(&self, face: usize) -> &[u32] {
-        &self.corners[self.start[face] as usize..self.start[face + 1] as usize]
+        &self.control.corners[self.control.start[face] as usize..self.control.start[face + 1] as usize]
     }
 
     /// The number of faces of the cage.
@@ -130,8 +148,8 @@ impl CageData {
     /// The key of the cell of level 1 with this index.
     fn key(&self, cell: usize) -> CellKey {
         CellKey {
-            face: self.face_numbers[self.cell_face[cell] as usize],
-            corner: self.vertex_numbers[self.cell_vertex[cell] as usize],
+            face: self.control.face_numbers[self.cell_face[cell] as usize],
+            corner: self.control.vertex_numbers[self.cell_vertex[cell] as usize],
         }
     }
 }
@@ -223,6 +241,7 @@ pub struct Layout {
     pub(crate) limits: PointStore,
     pub(crate) fans: Vec<FanData>,
     pub(crate) patches: Vec<Patch>,
+    pub(crate) smooth_pairs: Arc<[[u32; 2]]>,
     pub(crate) edges: Vec<crate::joints::EdgeSpec>,
     pub(crate) vertices: Vec<crate::joints::VertexSpec>,
     pub(crate) components: Vec<IndexRange<usize>>,
@@ -258,7 +277,7 @@ impl Layout {
     ///
     /// # Parameters
     /// - `cage`: the cage.
-    /// - `option`: whether the faces may reach across the edges of the cage.
+    /// - `partition`: the rules for regular cell groups and shared Edge ownership.
     ///
     /// # Errors
     /// [`SubdError::Empty`] for a cage without a face, [`SubdError::FanUnsupported`] for a vertex whose fan has no
@@ -269,7 +288,7 @@ impl Layout {
     ///
     /// # Cost
     /// O(elements · valence) for the first level plus the deeper levels around the cells that need them.
-    pub(crate) fn build(cage: &Cage, option: SubdFaces) -> Result<Layout, SubdError> {
+    pub(crate) fn build(cage: &Cage, partition: Partition) -> Result<Layout, SubdError> {
         if cage.is_empty() {
             return Err(SubdError::Empty);
         }
@@ -295,7 +314,7 @@ impl Layout {
             build.fan(fan);
         }
         for level in 1..=top {
-            build.rectangles(level, option);
+            build.rectangles(level, partition);
         }
         let limits = build.limits(cage);
         let Build {
@@ -337,10 +356,21 @@ impl Layout {
             patches.push(item.patch);
             boundary_of_patch.push(item.boundary as u32);
         }
-        let joined = joints(&boundaries, &boundary_of_patch, &sites);
-        for (patch, sides) in patches.iter_mut().zip(joined.sides) {
+        let joined = joints(&boundaries, &boundary_of_patch, &sites, partition);
+        let mut smooth_pairs = Vec::new();
+        for (index, (patch, sides)) in patches.iter_mut().zip(joined.sides).enumerate() {
+            for side in sides.iter().flatten() {
+                let edge = &joined.edges[side.edge];
+                if !edge.sharp && edge.owner as usize != index {
+                    let mut pair = [edge.owner, index as u32];
+                    pair.sort_unstable();
+                    smooth_pairs.push(pair);
+                }
+            }
             patch.sides = Arc::new(sides);
         }
+        smooth_pairs.sort_unstable();
+        smooth_pairs.dedup();
 
         let mut components: Vec<IndexRange<usize>> = Vec::new();
         for (index, patch) in patches.iter().enumerate() {
@@ -351,13 +381,14 @@ impl Layout {
         }
         let inverse = Inverse::new(&store, &data, &patches, &fan_data, &joined.edges, &joined.vertices);
         Ok(Layout {
-            option,
+            option: partition.faces(),
             cage: data,
             levels,
             store,
             limits,
             fans: fan_data,
             patches,
+            smooth_pairs: smooth_pairs.into(),
             edges: joined.edges,
             vertices: joined.vertices,
             components,
@@ -730,7 +761,7 @@ impl<'a> Build<'a> {
     }
 
     /// Makes the patches of the rectangles of a level.
-    fn rectangles(&mut self, level_number: usize, option: SubdFaces) {
+    fn rectangles(&mut self, level_number: usize, partition: Partition) {
         let (data, levels, stack) = (self.data, self.levels, self.stack);
         let level = &stack[level_number - 1];
         let regular: Vec<bool> = (0..level.mesh.face_count())
@@ -739,7 +770,7 @@ impl<'a> Build<'a> {
         if !regular.iter().any(|&r| r) {
             return;
         }
-        let cut = cuts(level, &regular, option == SubdFaces::PerCageFace);
+        let cut = cuts(level, &regular, partition);
         let found = rectangles(level, &regular, &cut, &|root| data.key(root as usize));
         self.pending.reserve(found.len());
         for rectangle in &found {
@@ -952,21 +983,21 @@ pub(crate) fn rectangle_net<P>(mesh: &Mesh<P>, rectangle: &Rectangle, lattice: &
 /// The identity of a layout among the layouts of a cage: what it depends on.
 ///
 /// Invariant: two cages with the same key have the same layout: the same topology (one shared index), edges of the same
-/// version (so the same tags), the same vertices tagged as corners, and the same option.
+/// version (so the same tags), the same vertices tagged as corners, and the same partition.
 #[derive(Clone, Debug)]
 pub(crate) struct LayoutKey {
     topology: Arc<CageTopology>,
     edges: Arena<CageEdgeId, CageEdge>,
     corners: Vec<u32>,
-    option: SubdFaces,
+    partition: Partition,
 }
 
 impl LayoutKey {
-    /// The key of the layout of `cage` with `option`.
+    /// The key of the layout of `cage` with `partition`.
     ///
     /// # Cost
     /// O(vertices) for the list of the corner tags.
-    pub(crate) fn of(cage: &Cage, option: SubdFaces) -> LayoutKey {
+    pub(crate) fn of(cage: &Cage, partition: Partition) -> LayoutKey {
         LayoutKey {
             topology: Arc::clone(cage.topology()),
             edges: cage.edges.clone(),
@@ -975,7 +1006,7 @@ impl LayoutKey {
                 .filter(|(_, vertex)| vertex.is_corner())
                 .map(|(id, _)| id.index())
                 .collect(),
-            option,
+            partition,
         }
     }
 
@@ -983,13 +1014,13 @@ impl LayoutKey {
         Arc::ptr_eq(&self.topology, &other.topology)
             && self.edges.same_version(&other.edges)
             && self.corners == other.corners
-            && self.option == other.option
+            && self.partition == other.partition
     }
 }
 
-/// The layouts of a cage that are built, one per option, with the key they were built for.
+/// The layouts of a cage that are built, one per partition, with the key they were built for.
 ///
-/// Invariant: at most one entry per option; an entry is valid for the cages that have its key. Established by
+/// Invariant: at most one entry per partition; an entry is valid for the cages that have its key. Established by
 /// [`LayoutSlot::insert`].
 #[derive(Debug, Default)]
 pub(crate) struct LayoutSlot {
@@ -1015,10 +1046,10 @@ impl LayoutSlot {
             .map(|(_, layout)| Arc::clone(layout))
     }
 
-    /// Keeps `layout` as the layout of `key`, replacing the entry of the same option.
+    /// Keeps `layout` as the layout of `key`, replacing the entry of the same partition.
     pub(crate) fn insert(&self, key: LayoutKey, layout: Arc<Layout>) {
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.retain(|(k, _)| k.option != key.option);
+        entries.retain(|(k, _)| k.partition != key.partition);
         entries.push((key, layout));
     }
 }
@@ -1061,11 +1092,48 @@ impl Cage {
     /// assert_eq!(layout.face_count(), 24);
     /// ```
     pub fn layout(&self, option: SubdFaces) -> Result<Arc<Layout>, SubdError> {
-        let key = LayoutKey::of(self, option);
+        self.layout_for(Partition::Standard(option))
+    }
+
+    /// The merged layout with regular walls kept continuous across cuts on the other side of a crease.
+    ///
+    /// Cuts stop at a pair of transverse creases. On a shared Edge the side with more spans supplies the Curve
+    /// when the two Faces have the same degree. This can give consecutive Edges the same underlying iso-curve.
+    /// The layout is cached separately from [`Cage::layout`] and reports [`SubdFaces::Merged`].
+    ///
+    /// # Errors
+    /// [`SubdError::Empty`] for a cage without a Face, [`SubdError::FanUnsupported`] for a vertex whose fan has no cap.
+    ///
+    /// # Preconditions
+    /// The cage meets its invariants ([`Cage::check`]).
+    ///
+    /// # Cost
+    /// O(vertices) to look up a cached layout. A new layout costs O(elements · valence) for the first level plus
+    /// the deeper levels around the cells that need them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, SubdFaces};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let cage = builder.finish().cage;
+    /// let layout = cage.compact_layout().expect("a triangle has a layout");
+    /// assert_eq!(layout.faces_option(), SubdFaces::Merged);
+    /// ```
+    pub fn compact_layout(&self) -> Result<Arc<Layout>, SubdError> {
+        self.layout_for(Partition::Compact)
+    }
+
+    /// The layout for this partition, shared by cages that differ only in positions.
+    fn layout_for(&self, partition: Partition) -> Result<Arc<Layout>, SubdError> {
+        let key = LayoutKey::of(self, partition);
         if let Some(layout) = self.layout_slot.find(&key) {
             return Ok(layout);
         }
-        let layout = Arc::new(Layout::build(self, option)?);
+        let layout = Arc::new(Layout::build(self, partition)?);
         self.layout_slot.insert(key, Arc::clone(&layout));
         Ok(layout)
     }

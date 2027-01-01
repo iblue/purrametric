@@ -1,0 +1,18 @@
+description = "A shell is closed by a fill knitted into it, and the chain of seven tangent Edges along its lid, one of them the Edge between the lid and the fill, takes a round of 3."
+
+# Checked by hand: the round runs over a chain of 7 Edges, 205.848 long. To first order it takes the strip 2 r tan(θ/2)
+# from the two Faces and adds the band r θ, θ the angle by which their normals turn, and takes r² (tan(θ/2) - θ/2) of
+# volume, per length of the Edge. Summed over the Edges of the knitted Body, lines and arcs with their angles from 77.5
+# to 90 degrees, that is an area of 82.43 r and a volume of 41.22 r². For the radius 3 the first order gives 247.30 and
+# 370.96; the Body loses 248.77 and 368.54.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 34
+edges = 83
+vertices = 51
+genus = 0
+volume = 611493.855678628
+area = 55898.34254311414
+centroid = [23.365541820391986, -38.11024325769266, 24.847688025736517]

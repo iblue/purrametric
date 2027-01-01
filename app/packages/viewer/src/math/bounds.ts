@@ -1,7 +1,8 @@
 // Axis-aligned bounding boxes in world coordinates: built from points, combined, and measured.
 import type { Vec3 } from '../api';
 import { element } from '../bug';
-import { length, lerp, sub } from './vec3';
+import { type Frame, frameToWorld } from './frame';
+import { dot, length, lerp, sub } from './vec3';
 
 /** An axis-aligned box. Invariant: `min[i] <= max[i]` on every axis; established by [`BoundsBuilder`]. */
 export interface Bounds {
@@ -70,6 +71,34 @@ export function boundsDiagonal(bounds: Bounds): number {
   return length(sub(bounds.max, bounds.min));
 }
 
+/**
+ * The box around the points of packed `x, y, z` arrays, e.g. the positions of meshes; none without a point.
+ *
+ * # Preconditions
+ * The length of every array is a multiple of three.
+ *
+ * # Cost
+ * O(n) for n points.
+ */
+export function pointsBounds(arrays: Iterable<ArrayLike<number>>): Bounds | null {
+  const builder = new BoundsBuilder();
+  for (const values of arrays) {
+    builder.addPoints(values);
+  }
+  return builder.build();
+}
+
+/** The box around boxes that lie at poses; none without a box. It is around their corners, so it may reach beyond. */
+export function placedBounds(boxes: Iterable<readonly [Bounds, Frame]>): Bounds | null {
+  const builder = new BoundsBuilder();
+  for (const [box, pose] of boxes) {
+    for (const corner of boundsCorners(box)) {
+      builder.addPoint(...frameToWorld(pose, corner));
+    }
+  }
+  return builder.build();
+}
+
 /** The eight corners of the box. */
 export function boundsCorners(bounds: Bounds): Vec3[] {
   const { min, max } = bounds;
@@ -82,6 +111,15 @@ export function boundsCorners(bounds: Bounds): Vec3[] {
     }
   }
   return corners;
+}
+
+/**
+ * The part of a direction the box reaches over: the least and the largest of `p · direction` over the points p of the
+ * box, in millimetres from the world origin for a unit direction.
+ */
+export function boundsExtent(bounds: Bounds, direction: Vec3): { readonly min: number; readonly max: number } {
+  const along = boundsCorners(bounds).map((corner) => dot(corner, direction));
+  return { min: Math.min(...along), max: Math.max(...along) };
 }
 
 /** The largest absolute coordinate of any point of the box, its reach from the world origin along an axis. */

@@ -75,7 +75,7 @@ use self::gaps::{Gap, Gaps, Passings, Seen, ascending};
 use crate::create;
 use crate::curve_distance::{
     PreparedCurve, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between,
-    max_distance_to_piece, project, separation,
+    max_distance_to_piece, project, project_from, separation,
 };
 use crate::line_crossing::{clean_crossings, lies_along, passes_within};
 use crate::{
@@ -610,6 +610,46 @@ impl PreparedPCurve {
     /// The range (t0, t1) over which it is prepared.
     pub fn range(&self) -> (f64, f64) {
         self.range
+    }
+
+    /// The place of the curve beside the point `p` of the parameter plane: where the distance from it is least along
+    /// the curve, sought from the middle of the span whose box lies nearest to it, or the end of the range up to which
+    /// it falls. Where the curve comes near the point in several parts, that of any of them, not always of the nearest.
+    ///
+    /// # Parameters
+    /// - `p`: the point.
+    ///
+    /// # Returns
+    /// The parameter of the place, in the range.
+    ///
+    /// # Cost
+    /// On the first ask what the prepared curve keeps; then the distances of the boxes of its spans and those of
+    /// [`crate::GeometricAlgorithmsCurve::foot_near`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::PreparedPCurve;
+    /// use pm_geometry::{Line2, PCurve};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let u_axis = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    /// let prepared = PreparedPCurve::new(u_axis, 0.0, 2.0);
+    /// assert!((prepared.place_beside(Vec2::new(0.5, 3.0)) - 0.5).abs() < 1e-12);
+    /// // Beyond an end the end is nearest.
+    /// assert_eq!(prepared.place_beside(Vec2::new(5.0, 1.0)), 2.0);
+    /// ```
+    pub fn place_beside(&self, p: Vec2) -> f64 {
+        let (t0, t1) = self.range;
+        let (bounds, boxes) = self.spans();
+        let nearest = boxes.iter().map(|b| b.distance_to(p)).enumerate().min_by(|a, b| {
+            compare_exact(
+                a.1,
+                b.1,
+                "distances of boxes of which the nearest is a start of a search; of two alike the first",
+            )
+        });
+        let start = nearest.map_or(t0, |(span, _)| (bounds[span] + bounds[span + 1]) / 2.0);
+        project_from(self.image(), Vec3::new(p.x, p.y, 0.0), t0, t1, start).0
     }
 
     /// The spans of the curve over the range with their boxes ([`PCurveEval::span_boxes`]).
@@ -3593,12 +3633,16 @@ fn signed_scan(
 /// s, `evaluate` the same where they are known already (for the values themselves), and `foot` the foot of B(s) on the
 /// line: every extremum of g within the tolerance between neighbouring values where g′ changes its side beyond its
 /// tolerance, every root of g where it changes its side over a monotone piece between neighbouring values (the interval
-/// between two, split at such an extremum), every value where g lies on the line within the target of its root search
-/// ([`PROJECTION_TARGET`]), and every value within the tolerance that is a nearest approach of g to the line by its
-/// slope ([`nearest_approaches`]: |g′| · gap ≤ the target over the shorter of its gaps, between a slope towards the
-/// line and one away from it). Each decision is three-valued by the rule of [`Lipschitz::isolate`]: a value within its
-/// target has no side. Split at the extremum, a root on a value does not hide a second root in the interval beside it,
-/// as where a line runs through the vertex of a sinusoid and crosses it again.
+/// between two, split at such an extremum), every value where g lies on the line within the target of the searches, and
+/// every value within the tolerance that is a nearest approach of g to the line by its slope ([`nearest_approaches`]:
+/// |g′| · gap ≤ the target over the shorter of its gaps, between a slope towards the line and one away from it). Each
+/// decision is three-valued by the rule of [`Lipschitz::isolate`]: a value within its target has no side. Split at the
+/// extremum, a root on a value does not hide a second root in the interval beside it, as where a line runs through the
+/// vertex of a sinusoid and crosses it again.
+///
+/// The target is that of the projections ([`PROJECTION_TARGET`]), or `tol` where that is finer: a value farther than
+/// `tol` from the line is no meeting, and taken for the root beside it, it would lose that one. g is known to the
+/// rounding of its numbers, so that a finer target holds.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
@@ -3621,10 +3665,15 @@ fn line_values(
     let gs: Vec<[f64; 3]> = values.iter().map(|&s| evaluate(s)).collect();
     // Where g lies within the tolerance of the line (a signed distance), an extremum of it is a candidate.
     let near = |g: f64| classify(g, tol) == Comparison::Within;
-    // g on the line within the target of its root search, and g′ by the change it makes over a gap: within the target,
-    // g runs flat across it (see [`Separation::slope_side`]).
-    let side = |g: f64| classify(g, PROJECTION_TARGET);
-    let slope_side = |slope: f64, lever: f64| classify(slope * lever, PROJECTION_TARGET);
+    let target = smaller_exact(
+        PROJECTION_TARGET,
+        tol,
+        "two targets as given, the finer of which serves both; a tie changes nothing",
+    );
+    // g on the line within the target, and g′ by the change it makes over a gap: within the target, g runs flat across
+    // it (see [`Separation::slope_side`]).
+    let side = |g: f64| classify(g, target);
+    let slope_side = |slope: f64, lever: f64| classify(slope * lever, target);
     let n = values.len();
     let gap = |i: usize, j: usize| values[j] - values[i];
     let sides: Vec<Comparison> = gs.iter().map(|g| side(g[0])).collect();
@@ -4931,6 +4980,40 @@ mod tests {
     }
 
     #[test]
+    fn the_place_of_a_prepared_curve_beside_a_point_is_where_the_curve_comes_nearest_to_it() {
+        // Beside the wave the nearest place, as the smallest of many distances along it shows.
+        let wave = PreparedPCurve::new(wave2(), 0.0, 37.0);
+        for p in [
+            Vec2::new(10.3, 0.4),
+            Vec2::new(4.2, 1.7),
+            Vec2::new(30.9, -1.2),
+            Vec2::new(17.45, 0.1),
+        ] {
+            let place = wave.place_beside(p);
+            let distance = |t: f64| (wave.curve().eval(t) - p).length();
+            let least = (0..=37_000)
+                .map(|k| distance(k as f64 / 1000.0))
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                distance(place) < least + 1e-9,
+                "{p:?}: {} against {least}",
+                distance(place)
+            );
+        }
+        // Straight on past an end of its range the end, though the curve goes on beyond it.
+        for (end, on) in [(0.0, -0.1), (37.0, 0.1)] {
+            let past = wave.curve().eval(end) + wave.curve().derivatives(end, 1).at(1) * on;
+            assert_eq!(wave.place_beside(past), end);
+        }
+        // Of closed forms the same.
+        let frame = pm_geometry::Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y);
+        let circle = PCurve::Circle2(pm_geometry::Circle2::new(frame, 2.0));
+        let arc = PreparedPCurve::new(circle, 0.0, 3.0);
+        assert!((arc.place_beside(Vec2::new(0.0, 5.0)) - FRAC_PI_2).abs() < 1e-12);
+        assert_eq!(arc.place_beside(Vec2::new(3.0, -0.1)), 0.0);
+    }
+
+    #[test]
     fn a_prepared_curve_is_intersected_as_the_curve_itself_and_keeps_what_it_builds() {
         let wave = wave2();
         let prepared = PreparedPCurve::new(wave.clone(), 0.0, 37.0);
@@ -5472,6 +5555,49 @@ mod tests {
                 p.position.dist(a.eval(CROSSING)) < PROJECTION_TARGET,
                 "the crossing, not the start: {p:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_crossing_right_beside_a_value_of_the_scan_is_found_at_every_tolerance() {
+        // A curve that comes down across the x axis at about half a right angle, some 10⁻⁹ after its start or after the
+        // fourth of its start values: that value lies nearer to the axis than a projection is accurate, and farther
+        // from it than a fine tolerance.
+        let axis = line(Vec3::ZERO, Vec3::X);
+        for start_value in [0.0, 3.0 / DISTANCE_SAMPLES as f64] {
+            for beyond in [2e-9, 8e-9] {
+                let falling = |height: f64| {
+                    let points = [0.0, 0.3, 0.7, 1.0].map(|x| Vec3::new(x, height - x * (0.9 + 0.1 * x), 0.0));
+                    Curve::Nurbs(Arc::new(NurbsCurve::bezier(points.to_vec()).expect("regular")))
+                };
+                let b = falling(-falling(0.0).eval(start_value + beyond).y);
+                for tol in [1e-12, 1e-11, 1e-9, PROJECTION_TARGET, TOL] {
+                    let x = Pair {
+                        a: &axis,
+                        b: &b,
+                        t0: -1.0,
+                        t1: 2.0,
+                        s0: 0.0,
+                        s1: 1.0,
+                        tol,
+                        plane: Some(Vec3::Z),
+                        beyond: [&nothing_beyond; 2],
+                        zones: &[],
+                    }
+                    .general()
+                    .expect("converges");
+                    let context = format!("{beyond} after {start_value} at {tol}: {x:?}");
+                    assert!(x.overlaps.is_empty(), "{context}");
+                    let [p] = x.points[..] else {
+                        panic!("one crossing {context}");
+                    };
+                    assert!(
+                        p.contact == Contact::Transversal && b.eval(p.s).y.abs() <= tol,
+                        "{context}"
+                    );
+                    assert!((p.t - b.eval(p.s).x).abs() <= tol, "{context}");
+                }
+            }
         }
     }
 

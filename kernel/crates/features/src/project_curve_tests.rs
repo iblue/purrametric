@@ -63,7 +63,7 @@ fn top(part: &Part) -> Reference {
 
 /// Inserts the projection of `source` onto `faces` in `sense` along the normal of Top and regenerates it: its index, or
 /// the failure of its feature (which is then removed).
-fn projected(
+pub(crate) fn projected(
     part: &mut Part,
     source: Vec<Reference>,
     faces: FaceScope,
@@ -80,7 +80,7 @@ fn projected(
 }
 
 /// The curve of the projection at `at`: its report, its piece names and its point names with their places.
-fn curve_of(part: &Part, at: usize) -> (CurveReport, Vec<Name>, Vec<(Name, Vec3)>) {
+pub(crate) fn curve_of(part: &Part, at: usize) -> (CurveReport, Vec<Name>, Vec<(Name, Vec3)>) {
     let state = part.state_after(at).expect("computed");
     let Some(Located::Curve(c)) = state.locate(part.features()[at].name()) else {
         panic!("the curve is in the state");
@@ -109,16 +109,12 @@ fn a_line_over_the_top_projects_onto_it_as_the_same_line() {
 }
 
 #[test]
-fn every_face_both_ways_meets_the_top_and_the_bottom_apart() {
+fn every_face_both_ways_meets_the_bottom_the_line_lies_on_and_not_the_top_behind_it() {
     let (mut part, lines) = block_with(&[(2.0, 5.0), (18.0, 5.0)]);
-    let result = projected(&mut part, lines, FaceScope::Every, ProjectionSense::Both);
-    assert!(
-        matches!(
-            result,
-            Err(FeatureError::Curve(CurveFailure::ProjectionSeveral { count: 2, .. }))
-        ),
-        "{result:?}"
-    );
+    let at = projected(&mut part, lines, FaceScope::Every, ProjectionSense::Both).expect("a curve");
+    let (report, _, points) = curve_of(&part, at);
+    assert_eq!((report.pieces, report.corners, report.closed), (1, 0, false));
+    assert!(points[0].1.dist(Vec3::new(2.0, 5.0, 0.0)) < 1e-9 && points[1].1.dist(Vec3::new(18.0, 5.0, 0.0)) < 1e-9);
 }
 
 #[test]
@@ -468,7 +464,7 @@ fn pieces_on_one_line_or_one_circle_are_that_curve_over_the_run_and_others_are_n
 /// The prism of the closed profile on Front through `profile`, a line from each point to the next and from the last
 /// back to the first, extruded 10 along the normal of Front (to y = −10), with the polyline on Top through `source`:
 /// the part and the lines.
-fn prism(profile: &[(f64, f64)], source: &[(f64, f64)]) -> (Part, Vec<Reference>) {
+pub(crate) fn prism(profile: &[(f64, f64)], source: &[(f64, f64)]) -> (Part, Vec<Reference>) {
     let mut part = crate::planar_tests::new_part();
     let n = profile.len();
     let mut edits: Vec<SketchEdit> = profile
@@ -525,7 +521,7 @@ fn banded_cylinder(source: &[(f64, f64)]) -> (Part, Vec<Reference>) {
 
 /// The sketch on `plane` of one spline with natural ends through `points`, inserted into `part` and regenerated: a
 /// reference to the spline.
-fn source_spline(part: &mut Part, plane: BasePlane, points: &[(f64, f64)]) -> Vec<Reference> {
+pub(crate) fn source_spline(part: &mut Part, plane: BasePlane, points: &[(f64, f64)]) -> Vec<Reference> {
     let mut edits: Vec<SketchEdit> = points
         .iter()
         .map(|&(x, y)| SketchEdit::AddPoint {
@@ -556,7 +552,7 @@ fn source_spline(part: &mut Part, plane: BasePlane, points: &[(f64, f64)]) -> Ve
 }
 
 /// The Faces of the last state of `part` whose Surface passes `keep`.
-fn faces_where(part: &Part, keep: impl Fn(&Surface) -> bool) -> FaceScope {
+pub(crate) fn faces_where(part: &Part, keep: impl Fn(&Surface) -> bool) -> FaceScope {
     let state = crate::planar_tests::last(part);
     let faces = state
         .world()

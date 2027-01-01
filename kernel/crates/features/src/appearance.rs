@@ -10,6 +10,7 @@
 //! A face shows the look of the first source that has one: its own, the feature that created it, the part.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use pm_naming::{EntityKind, Name, NameBody, Reference};
 use pm_numerics::compare_exact;
@@ -279,7 +280,7 @@ impl Appearance {
     /// the result.
     pub fn resolve(&self, state: &State) -> Vec<(FaceId, &Look)> {
         let world = state.world();
-        let mut own: Vec<(FaceId, &Look)> = Vec::new();
+        let mut own = BTreeMap::new();
         for (reference, look) in &self.faces {
             // A face the reference no longer finds, or not clearly, shows no look of its own.
             let Ok(resolution) = reference.resolve(state, Need::Many) else {
@@ -287,8 +288,7 @@ impl Appearance {
             };
             for hit in resolution.hits {
                 if let Located::Face(face) = hit {
-                    own.retain(|(f, _)| *f != face);
-                    own.push((face, look));
+                    own.insert(face, look);
                 }
             }
         }
@@ -298,7 +298,8 @@ impl Appearance {
             .flat_map(|&b| world.body(b).faces())
             .filter_map(|face| {
                 let id = face.id();
-                own_look(&own, id)
+                own.get(&id)
+                    .copied()
                     .or_else(|| self.creator_look(face.name()))
                     .or_else(|| self.propagated_look(state, &own, face.name()))
                     .or(self.part.as_ref())
@@ -315,7 +316,7 @@ impl Appearance {
     ///
     /// # Cost
     /// Per copy along the chain of originals its lookup in the index of `state`.
-    fn propagated_look<'s>(&'s self, state: &State, own: &[(FaceId, &'s Look)], name: &Name) -> Option<&'s Look> {
+    fn propagated_look<'s>(&'s self, state: &State, own: &BTreeMap<FaceId, &'s Look>, name: &Name) -> Option<&'s Look> {
         let mut name = name.clone();
         loop {
             let (copy, original) = CopyOf::of_name(&name)?;
@@ -323,7 +324,7 @@ impl Appearance {
                 return None;
             }
             let face = match state.locate(&original) {
-                Some(Located::Face(face)) => own_look(own, face),
+                Some(Located::Face(face)) => own.get(&face).copied(),
                 _ => None,
             };
             if let Some(look) = face.or_else(|| self.creator_look(&original)) {
@@ -348,11 +349,6 @@ impl Appearance {
             _ => None,
         })
     }
-}
-
-/// The look set for the face `face` itself among `own`.
-fn own_look<'s>(own: &[(FaceId, &'s Look)], face: FaceId) -> Option<&'s Look> {
-    own.iter().find(|(f, _)| *f == face).map(|(_, look)| *look)
 }
 
 /// Sets or clears the look of `key` in `entries`, keyed by `same`: in its place if it has one, at the end otherwise.

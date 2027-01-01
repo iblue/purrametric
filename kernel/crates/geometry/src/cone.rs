@@ -116,6 +116,34 @@ impl Cone {
         self.frame.origin() + self.frame.z() * (self.apex_v() * c)
     }
 
+    /// The signed height of `p` over the generator on its side of the axis, run on straight beyond the apex, along the
+    /// normal of the cone there. Beside the cone that is the signed distance from it. Beyond the apex, whose distance
+    /// says nothing of it, it is the distance by which the cone has to be offset for its image, which ends in an apex
+    /// of its own, to pass through `p`; on the axis that of any generator.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cone, Frame};
+    /// use pm_numerics::Vec3;
+    /// use std::f64::consts::{FRAC_PI_4, SQRT_2};
+    ///
+    /// // A cone of 90° about z that opens upwards from its apex in the origin; its normal points down and out.
+    /// let cone = Cone::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 0.0, FRAC_PI_4);
+    /// assert!((cone.height_over_generator(Vec3::new(3.0, 0.0, 1.0)) - SQRT_2).abs() < 1e-12);
+    /// // Below the apex, on the axis: offset by √2 / 2 the cone has its apex there.
+    /// assert!((cone.height_over_generator(Vec3::new(0.0, 0.0, -1.0)) - SQRT_2 / 2.0).abs() < 1e-12);
+    /// ```
+    pub fn height_over_generator(&self, p: Vec3) -> f64 {
+        let (s, c) = sin_cos(self.half_angle);
+        let way = p - self.apex();
+        let along = way.dot(self.frame.z());
+        let off_axis = (way - self.frame.z() * along).length();
+        (off_axis * c - along * s) * self.frame.sigma()
+    }
+
     /// The radius ρ(v) = radius + v·sin α of the circle at v.
     pub fn radius_at(&self, v: f64) -> f64 {
         let (s, _) = sin_cos(self.half_angle);
@@ -507,6 +535,40 @@ mod tests {
             (2.0, 2.05, apex, apex + 0.05),
         ] {
             check_fifth_derivative_bounds(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+    }
+
+    #[test]
+    fn the_height_over_the_generator_of_a_cone_is_the_offset_whose_image_passes_through_the_point() {
+        // The cone of the tests and its mirror image, whose frame turns the other way: over the cone, inside it, and
+        // beyond the apex, beside the axis and on it.
+        let right = cone();
+        let frame = right.frame();
+        let left = Cone::new(
+            Frame::from_axes(frame.origin(), frame.x(), -frame.y(), frame.z()),
+            right.radius(),
+            right.half_angle(),
+        );
+        for cone in [right, left] {
+            let apex = cone.apex();
+            let beyond = |along: f64, beside: f64| apex + cone.frame().z() * along + cone.frame().x() * beside;
+            for p in [
+                cone.eval(0.7, 2.0) + cone.normal(0.7, 2.0) * 1.5,
+                cone.eval(4.0, 1.0) - cone.normal(4.0, 1.0) * 0.25,
+                beyond(-0.8, 0.3),
+                beyond(-0.8, 0.0),
+            ] {
+                let height = cone.height_over_generator(p);
+                let (s, c) = sin_cos(cone.half_angle());
+                // The image is the cone about the same axis whose apex lies height / sin α farther back.
+                let image = apex - cone.frame().z() * (height * cone.frame().sigma() / s);
+                let way = p - image;
+                let along = way.dot(cone.frame().z());
+                let off_axis = (way - cone.frame().z() * along).length();
+                assert!((off_axis * c - along * s).abs() < 1e-12, "{p:?}: {height}");
+            }
+            let over = cone.eval(0.7, 2.0) + cone.normal(0.7, 2.0) * 1.5;
+            assert!((cone.height_over_generator(over) - 1.5).abs() < 1e-12);
         }
     }
 

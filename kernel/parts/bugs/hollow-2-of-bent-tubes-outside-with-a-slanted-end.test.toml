@@ -1,0 +1,15 @@
+# By hand 391664.9433 mm³: the area of the outer walls over the thickness, integrated by the rule of Simpson from 0 to 2 mm
+# (191300.5154 mm², the Faces of the solid that stay closed, 195840.8099 at 1 mm and 200331.0750 at 2 mm). The walls are
+# 2 mm thick everywhere, measured over the outer walls and along their Edges.
+description = "Two bent tubes on a flat bottom, one end turned by 40 degrees, hollowed by 2 mm outside with the four ends open. The new rim of the turned end moves up to 2.2 times the thickness between the places at which it is known beforehand, farther than at them."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 16
+edges = 48
+vertices = 32
+genus = 3
+volume = 391664.94864375255
+area = 394509.3798619786
+centroid = [-209.38947605155738, 45.83705857196375, 24.49430109856671]

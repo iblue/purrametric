@@ -1,0 +1,94 @@
+{
+  "test": "thicken/a-rebuilt-side-of-a-cylinder-on-both-sides-by-10",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 269731.9881868916,
+      "area": 37670.46219227907,
+      "centroid": [
+        -100.0,
+        -5.355870170661516e-11,
+        3.833419291736878
+      ],
+      "min": [
+        -207.4632933606816,
+        -37.33458040917886,
+        -13.001663193440509
+      ],
+      "max": [
+        7.463293360678629,
+        37.33458040917885,
+        23.38856044440764
+      ],
+      "faceNames": [
+        "Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Arc 1))",
+        "Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Arc 1))",
+        "Thicken 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Line 1 ‹Sketch 1: Piece, Stored 1› Right)›)))",
+        "Thicken 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 1 · Side(Sketch 1 / Line 1 ‹Sketch 1: Piece, Stored 1›)))",
+        "Thicken 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Line 1 ‹Sketch 1: Piece, Stored 1› Right)›)))",
+        "Thicken 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Arc 1)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 68,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 444,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 296
+      }
+    },
+    {
+      "feature": "Freeform 1",
+      "counters": {
+        "CurveEvaluations": 562,
+        "CurveSurfaceIntersections": 20,
+        "LeafCopies": 4,
+        "MatrixRounds": 24,
+        "Projections": 20,
+        "SurfaceEvaluations": 1408
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 76,
+        "LeafCopies": 19,
+        "SurfaceEvaluations": 60
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 7050,
+        "Fits": 9,
+        "LeafCopies": 7,
+        "MatrixRounds": 390,
+        "NewtonSolves": 92,
+        "NewtonSteps": 40,
+        "Projections": 425,
+        "QuadratureIntervals": 12,
+        "RootSteps": 36,
+        "SurfaceEvaluations": 16024
+      }
+    }
+  ]
+}

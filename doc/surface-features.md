@@ -147,6 +147,7 @@ Solids cut first, then each sheet on its own. A sheet whose boundary lies in the
 | Sweep and Extrude of curves without a sketch plane (`course_plane`, `ExtrudeFeature`) | the plane of the profile, a straight profile asked again with the plane the course picks | `ProfileInNoPlane` |
 | Loft, a section of Edges (`read_curves`) | the plane it is read over; straight sections take theirs from the course | read over the best-fit plane (`CurveFit`), as a section in no plane, which for curves in a plane is that plane within their tolerance |
 | plane of one curve (`Curve::plane`): frames of sweeps, drafts, the SubD Sweep, the carriage of chains | a NURBS curve against the plane through its control points, over its knots | in space: the general way of a curve in space, or the failure of the caller that needs a plane (a draft) |
+| regions of a 3D sketch (`pm-sketch`, `flat.rs`, [spatial-regions.md](spatial-regions.md)) | the contours of one plane, each part against the plane they come nearest to as a whole, so that no order of the curves decides | no regions: `RegionGap::NotFlat` with the distance |
 | the plane a fitted sweep stays in (`SweepMotion::fit_plane`) | the spine and every piece of the rail against the plane of the motion | the motion is fitted without the plane |
 | the exact image of a curve in the parameters of a plane (`GeometricAlgorithmsCurve::in_plane`, `on_plane`) | a line and a NURBS curve over the range, a circle and an ellipse over their whole turn, which the image keeps a conic, against the linear resolution; the bound is the move of the image | no exact image: the caller fits one (`pcurve_on`) |
 
@@ -158,7 +159,8 @@ Solids cut first, then each sheet on its own. A sheet whose boundary lies in the
 |---|---|---|
 | **Profile** | | |
 | regions and entities of a planar sketch | as today | `Sketch::contours`, the plane of the sketch |
-| entities of a spatial sketch in a plane, open or closed chains | one sheet per chain; today refused | `Sketch::contours`; was `ProfileInSpace`, which a solid or a wall of a spatial sketch keeps |
+| regions of a spatial sketch, with entities in their plane | as those of a planar sketch in that plane | `SketchEntry::in_plane_of`, [spatial-regions.md](spatial-regions.md) |
+| entities of a spatial sketch in a plane, open or closed chains | one sheet per chain; today refused | `Sketch::contours`; was `ProfileInSpace`, which a wall of entities of a spatial sketch keeps |
 | one or several chains of Edges, open or closed | one sheet per chain; the Edges stay as they are | `World::edge_chains`, `OperationsWorld::edge_profile` |
 | Edges of which more than two meet at a Vertex | fails | `ProfileBranches` |
 | a construction curve of one or several pieces | one sheet per curve | `State::curve_pieces`, `OperationsWorld::curve_profile` |
@@ -455,6 +457,8 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Mirror | yes | mirrors sheets, but does not unite them with their image (`NotSolid`) | without uniting |
 | Boolean | yes | intersects a solid with a sheet, a sheet with a solid and a sheet with a sheet; no union with a sheet (`SheetOperands`) | subtract |
 | Trim Surface | only there | trims sheets at bodies or a plane | |
+| Mutual Trim | only there | sheets cut each other, pieces are dropped, the rest is joined | |
+| Enclose | only there | makes solids of the regions sheets enclose, without trimming them | |
 | Cut With Surface | yes | cuts solids at a sheet or a plane, of which one side remains | as on "Features" |
 | Extend Surface | only there | pushes boundary edges of sheets outward along their surface | |
 | Freeform, Rebuild Face, Edit Net | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
@@ -465,6 +469,7 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Thicken | only there | makes a solid of the thickness from a sheet | |
 | Delete Face, Delete Body | yes | remove faces and bodies of solids and sheets | as on "Features" |
 | Pipe Cut | yes | removes from solids and sheets everything within a radius of chosen edges; the rest are sheets ([pipe-cut.md](pipe-cut.md)) | as on "Features" |
+| Split Line | yes | splits Faces of sheets and solids along a Surface Sketch or along a line of constant u or v | as on "Features" |
 | Fillet, Chamfer | no | the edge of a sheet is not manifold for the blend (`NotManifold`) | |
 | Hole | no | the scope takes only solids (`NotSolid`) | |
 
@@ -518,6 +523,33 @@ A sketch splits the Faces in its plane without the user choosing them: the plane
 
 Not built: a sketch projected along its normal onto Faces that do not lie in its plane, and a choice of Faces.
 
+### Split Line along a line of the surface
+
+Instead of the curves of a sketch, a Split Line can take one **line of the Surface** of one Face, on which a parameter is constant. Both answer the same question (where on its Faces is a Body split), give the same kind of result (new Edges in the role `SplitLine`) and differ only in where the curve comes from, so they are one feature with a choice "Split along", not two.
+
+**Rule:** a line of constant u or v is given by a Face, the parameter held constant and its place, a share from 0 to 1 of the range of the Face in that parameter. The new Edges are the parts of that line inside the Face, and each is the parameter line of the Surface itself: a line, a circle, or the NURBS curve the control points give, with a straight line as its curve in the parameter plane. Nothing is fitted, so the two pieces lie on the unchanged Surface and meet exactly.
+
+The share counts over the range of the **Face**, not of its Surface: on a trimmed Face 0 and 1 are where the Face begins and ends. A cut Face has pieces with ranges of their own, so a second cut counts over the piece it splits. The share is a number like any other: a variable can drive it.
+
+| The line at the place | Result |
+|---|---|
+| crosses the Face from Edge to Edge | one Edge; the Face becomes two |
+| crosses holes or notches | an Edge per stretch inside the Face, nothing across the holes; the Face falls into as many pieces as they separate |
+| runs partly along an Edge of the Face, partly through its inside | Edges only inside |
+| closes on a periodic Surface (a ring around a cylinder, a circle of a torus) and meets no Edge | a ring Edge without a Vertex; a cylinder falls into two bands, a torus stays one Face until the second ring |
+| closes and meets the boundary in one place | one Edge from its Vertex around to it |
+| runs open where the Face goes all the way around (a straight line of a whole cylinder) | one Edge, the Face stays one piece, cut open; a second one divides it. This is no failure: two cuts are two features, and the first would otherwise never be possible |
+| runs into a pole inside the Face (the top of a sphere, the tip of a cone) | an Edge that ends in a Vertex at the pole; a second one ends at the same Vertex and divides the Face |
+| is the pole itself (constant v at the top of a sphere) | `Operation.ParameterCut.AtPole` |
+| runs along Edges only, or beside the Face (the share 0 or 1 of a Face with four sides along its lines) | `Parameter.LineCutsNothing` |
+| ends within the tolerances of a Vertex | ends at that Vertex |
+| ends beside a Vertex, neither on it nor apart from it | `Operation.ParameterCut.BelowMinimumSize` or `ToleranceExceeded`; a longer sliver is refused by the check of the result (`EdgeTooShort`) |
+| a share outside [0, 1], from a variable | `Parameter.ShareOutOfRange` |
+
+The operation is `cut_along_parameter` in `pm-operations`. Where a curve on a Face ends at the lanes of the Face is decided by one function for both ways of Split Line (`FaceAlgorithmsFaceRef::cuts`).
+
+**Page:** the choice "Split along", the Face, the parameter the position counts along, and the position as a slider and as a percentage; the preview follows the slider. While a variable drives the position, the slider only shows it. A new Split Line takes a selected Surface Sketch, else a selected Face, else what the part has to offer.
+
 ### Trim Surface
 
 A feature of its own, only on the tab "Surfaces". It builds nothing new: the pieces keep the names of their faces, and the tool stays as it is.
@@ -562,17 +594,89 @@ An interval is short when both its middle and its end lie within the search tole
 
 **On the page** the tool has one field, whatever its kind. A base plane or a plane selected into this field is the tool: the choice "trim at" does not have to be switched beforehand, and the field stays active. A face stands for its body as long as trimming at bodies, and for its plane as soon as trimming at a plane; only for this the choice is needed. A plane can also be selected in the feature tree while a page is open, like a base plane.
 
-**Mutual trimming** is not an option of its own: features of the kernel build it. Two sheets A and B that trim each other, each keeping its pieces on one side of the other, and that are joined along the cut, are:
+The translation of the earlier application's mutual trim builds the result from other features (a copy, two trims at each other, Delete Body and Knit, [fwpart-compatibility.md](fwpart-compatibility.md)); in this application the feature is Mutual Trim.
 
-1. a copy A′ of A in place (Transform with the vector 0 and Copy);
-2. Trim Surface of A at B, keeping the side of B that A keeps;
-3. Trim Surface of B at A′, keeping the side of A that B keeps;
-4. Delete Body of A′;
-5. Knit of what remains of A and B into a sheet.
+### Mutual Trim
 
-The copy is needed because a trim leaves its tool as it is but changes its target: A, trimmed, ends at B and no longer divides it. Where one sheet does not divide the other (it ends inside the other's faces), that one cannot be trimmed (`NotDividing` or `NothingTrimmed`) and could not be knit along a rim that ends inside a face either (`Crosses`); a mutual trim is then not built. The translation of the earlier application's mutual trim builds exactly these five features ([fwpart-compatibility.md](fwpart-compatibility.md)).
+A feature of its own, only on the tab "Surfaces": sheets cut each other along their intersections all at once, a solid may cut them too, the user picks the pieces to drop or to keep, and what stays is joined where it meets.
 
-**Not built:** a sketch as tool (today: extrude its curves as a surface and trim at that), an edge of the sheet that lies along an edge of the tool (only an edge on a face of the tool is a cut of the sheet; the other stamps nothing, and what the result is there was not tested) and the choice of individual pieces by clicking; whoever does not want one of several pieces of a side deletes it with Delete Body.
+**Rule:** all cuts are made first, on the sheets as they are; only then pieces are dropped. So no sheet has to be trimmed at one that is itself already cut back, and the order of the sheets does not matter for the shape. The operation is the arrangement of the Boolean with every sheet as a participant of its own, and the join is that of Knit: neither has a second implementation.
+
+| Step | What |
+|---|---|
+| 1 Dividing | `divide_sheets`: the sheets imprinted with the intersections of each other and of the solid; a piece is what hangs together across Edges that are no cuts |
+| 2 Choosing | the picks resolved to pieces; the picked ones go or stay, as the feature says |
+| 3 Keeping | `keep_pieces`: the Faces of the other pieces go, the rest is turned to face one way and joined along the cuts, and cuts that divide nothing are removed |
+| 4 Merging | Faces that lie side by side on one Surface across a cut become one |
+
+| Position of the sheets | Pieces |
+|---|---|
+| a cut runs from boundary to boundary, or closes | two pieces |
+| a cut ends inside a Face, because the other sheet ends there | it separates nothing there: one piece, and no Edge is left of it |
+| no other body divides the sheet | one piece; it can be picked like the others |
+| nothing is divided at all | `Parameter.NothingDivided` |
+| two sheets lie on each other in part | the rim of the common part is the cut, where both have an Edge there; else `Operation.Knit.IntersectionFailed.Coincident` |
+
+| The pieces that stay | Joined | Not joined |
+|---|---|---|
+| one of either sheet at a cut | one sheet with an Edge there | two sheets that touch |
+| both of one sheet at a cut, none of the other | the sheet runs on; the cut leaves no Edge | alike |
+| three or four at a cut | `Parameter.PiecesCrowded` with the Faces there: an Edge has two Faces at most | sheets that cross |
+| pieces that meet nothing that stays | sheets of their own | alike |
+| pieces that face against each other | the later ones are turned | as they were |
+| none | `Parameter.NothingLeft` | alike |
+
+With nothing picked every piece stays, and four meet at the cut of two sheets that cross. The page then says so and shows the pieces; it is the state in which the user starts to pick.
+
+**The solid** only cuts. It stays in the part unchanged, and no piece of it goes into the result: a sheet closed by a solid's Face is the work of Cut With Surface or of [Enclose](#enclose).
+
+**What a pick is.** A piece is named by its sheet and by the Faces that cut it from the rest, each with the side the piece lies on: "the piece of A in front of B". The name is that of the regions of a sketch, with Faces in place of the entities, and resolves by the same rules. So a pick holds while the sheets move, bend and grow, and changes only with the cuts:
+
+| Since the pick | The pick |
+|---|---|
+| the sheets changed, the cuts are the same | the same piece |
+| the piece was cut further, e.g. by a sheet that joined the list | all pieces it was cut into |
+| the cut that made the piece is gone, so that it is part of a larger one | lost (`Reference.Lost`): the larger piece holds more than was picked. The page lists it, and the next pick or its button drops it |
+| two pieces have the same Faces on the same sides, e.g. the crests of a wave above a plane | told apart by their places, as pieces of a split are |
+
+**Names of the result:** the pieces keep the names of their Faces; a joined sheet has the name of the first of its sheets, in the order of their names. New Edges are named by the Faces that meet there.
+
+**Page:** the surfaces, the cutting solid (optional), and the pieces, each with a box that is checked while it stays. In the 3D view every piece has a tag, "Keep" or "Drop", at a point inside it; a click on the tag or the box turns it over. "Later changes" says what happens to pieces that a later change of the sheets adds, and with it whether the picks name the pieces that go or those that stay; switching it keeps the choice. The preview shows the result over the sheets as they were.
+
+### Enclose
+
+A feature of its own, only on the tab "Surfaces": the regions of space that sheets enclose together are found and become solids, without the sheets being trimmed first. The faces of solids may close a region too. The user leaves out the regions that are not wanted.
+
+**Rule:** every Face has two sides. Around an Edge the Faces that meet there divide the space into wedges, and the two sides that look into a wedge look into the same region; at the rim of a sheet, where a single Face ends, both of its sides do. The sides that hang together so are the boundary of one region. A Face with both sides in it does not bound the region, it only stands in it: a part that hangs over, or a fin. It is left out, and what is left is closed.
+
+| Step | What |
+|---|---|
+| 1 Cutting | the sheets, and copies of the Faces of the solids, divided along all their intersections, as Mutual Trim divides sheets |
+| 2 Regions | `enclosed_regions`: the sides joined around every Edge, per set the Faces with one side in it, copies of them joined as Knit joins sheets |
+| 3 Cavities | a closed boundary that faces outward from another region is a cavity of the innermost region around it |
+| 4 Choosing | the picks resolved to regions; the picked ones go or stay, as the feature says |
+| 5 Merging | Faces that lie side by side on one Surface, where a sheet stood that was left out, become one |
+
+| The sheets | Result |
+|---|---|
+| close, whether they hang over or not | a solid per region |
+| a sheet runs all the way through a region | two solids that share a wall; each has a Face of its own there |
+| a sheet ends inside a region | one solid; the sheet leaves nothing in it |
+| a closed sheet lies inside a region and touches nothing | two solids, one of them with the cavity the other fills |
+| a sheet that closes by itself | its inside |
+| two regions touch along an Edge | two solids |
+| a gap, or a sheet that ends before it meets the others | no region there; `Parameter.NothingEnclosed` where none is left. Gaps are not bridged: Extend Surface closes them, or Knit with a gap tolerance |
+| three Faces or more meet at an Edge, and two of them are tangent there or lie on each other | `Operation.Knit.Tangent` with the Faces there: which lies beside which is not decided within the tolerances |
+| one region touches itself along an Edge | `Operation.Knit.Pinched` with the Faces there: its solid would have no thickness |
+| every region is left out | `Parameter.NothingLeft` |
+
+**The solids** take part with the outside of their Faces and stay as they are; what lies inside one is no region. **The sheets** are used up, those that enclose nothing as well.
+
+**What a pick is.** A region is named by the Faces around it, each with the side the region lies on, as a region of a sketch by its curves and a piece of Mutual Trim by the Faces that cut it. A pick resolves by the rules of the table there: it holds while the sheets move, takes all parts of a region that was divided since, and is lost where a wall is gone.
+
+**Names of the result:** a solid has the name of its region. Its Faces keep the names of the Faces they come from, so that references to the sheets hold. A Face between two regions exists twice and has the side added to its name, whichever regions stay; a Face, Edge or Vertex taken from a solid is marked as the copy, since the solid keeps the original.
+
+**Page:** the surfaces, the solids (optional), and the regions, each with a box that is checked while it becomes a solid. Tags, "Later changes" and the list of lost picks are those of Mutual Trim.
 
 ### Cut With Surface
 
@@ -680,6 +784,10 @@ Rotate the new side through the original signed turn. Resolve the resulting vect
 
 "Smooth" means: the tangents at the vertex deviate by less than shifts a point at distance d by the linear resolution.
 
+**The tolerance of a new Vertex.** An Edge can lie beside its Face within its tolerance, for example a line along which a fill was fitted. It grows as that line, and the new Vertex is its end. The moved Edge ends up to one linear resolution beside that Point, the most the search for the corner accepts, plus the accuracy of its fit. The Lane of the growing Edge ends beside it by up to the tolerance of that Edge. Both can be more than the linear resolution. So the Vertex is measured once the new boundary stands, as the full check measures it, and takes the largest distance as its tolerance. The boundary is checked for crossings after that, because two Lanes that cross within the tolerance of their Vertex meet there. A Vertex that holds its ends stays as it is. A new part of an Edge takes what it deviates in the same way, at least the tolerance of the Edge.
+
+At an old corner between two pieces of one line, the feature then merges the pieces into one Edge. This Edge takes the Lane of one piece, run on over the others, and the Lane can end farther from the new Vertex than the Lane of the last piece did. The merge gives the Vertex that distance too, up to the largest local tolerance. Beyond that it leaves the pieces apart.
+
 Failure, always as an error of the feature, never as a half result:
 
 | Situation | Error |
@@ -687,6 +795,7 @@ Failure, always as an error of the feature, never as a half result:
 | the edge lies between two faces | `NotBoundary` |
 | An Edge ends at a geometric limit or a proposed continuation would skip existing data | `EdgeEnds` with the Edge |
 | a boundary edge does not reach the distance (it runs alongside the selected edge), or the new vertices of an edge overtake each other (the sides meet before the distance) | `SidesDoNotMeet` |
+| A growing Edge leaves the Surface of its Face, on the way or at its new end, by more than the largest local tolerance | `SidesDoNotMeet` |
 | The Surface ends before the distance, for example at a pole | `SurfaceEnds` with the domain limit |
 | The Surface folds along the path or inside the proposed boundary | `SurfaceEnds` with `Folds`, shown as `SurfaceFolds` |
 | the new edge crosses itself (the distance is larger than the radius of curvature of an edge hollow toward the outside), or the face would lie on itself (once around a periodic surface) | `CrossesItself` |
@@ -819,9 +928,9 @@ What can be selected:
 |---|---|
 | region of a sketch | its loops (outer contour and holes), as in the profile of a surface |
 | curve of a sketch (entity) | the whole entity |
-| piece of a curve of a sketch, between two neighbouring points where other curves or point entities of the sketch cut it | the curve over the range of the piece |
+| piece of a curve of a sketch, between two neighbouring points where other curves or point entities of the sketch, ends of curves of other sketches or Vertices cut it | the curve over the range of the piece |
 | edge of a body (solid or sheet) | the curve of the edge between its vertices |
-| piece of an edge, between two neighbouring points that sketches put on it, or such a point and a vertex | the curve of the edge over the range of the piece |
+| piece of an edge, between two neighbouring points that sketches put on it or Vertices of other Bodies on it, or such a point and a vertex | the curve of the edge over the range of the piece |
 
 What the pieces are is decided as for meowNURBS ([boundary-pieces.md](boundary-pieces.md)): where the curve or the edge under the pointer is cut, the piece is picked, elsewhere the whole. A reference to a whole curve or edge stays one, also where it is cut later.
 
@@ -832,7 +941,7 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 | one closed chain in a plane | one face, one sheet |
 | closed chains inside each other | the outer one with those directly inside it as holes; a chain in a hole is a further face |
 | closed chains next to each other | one face per chain, one sheet of the same name per face |
-| a chain stays open (an end without connection) | error `NotClosed` with the curve at the open end |
+| a chain stays open (an end without connection) | error `NotClosed` with the open end, the piece nearest to it and the distance, as for meowNURBS ([meownurbs.md](meownurbs.md)) |
 | three curves at one point | error `NotAChain`, as for `Sketch::paths` |
 | two curves cross or touch or lie on each other, elsewhere than at a common end | error `Crosses` with both; whoever wants the pieces up to the intersection points selects the pieces, or the regions of the sketch |
 | a chain encloses no area | error `NoArea` |
@@ -1010,6 +1119,7 @@ An edge that has to go beyond its old end at its vertex (the boundary edges at t
 |---|---|
 | the image of the Edge reaches the offset beyond from there | the nearest place it reaches it |
 | it reaches it only beyond the end of the Edge, and the Curve of the Lane was fitted over the Edge in the parameter plane and leaves the Edge there | none, `EdgeLost`: a fitted Curve says nothing beyond its ends |
+| the same, and the Curve of the Edge ends with its data (a branch of an intersection) | on the image along the Curves of the Lanes: there is no Edge to leave, and the Curves of the Lanes on the new Surfaces must lie on each other within the tolerance, else `EdgeLost` |
 | lies on the kept side, and the Curve ends with its data (the Edge of an intersection, cut at the Vertex) | the Curve grows along the intersection of the Surfaces of its two Faces, as in [extending](nurbs-extension.md), until its image reaches the offset beyond; both ends grow into one Curve |
 | lies on the side that is cut off, and the Edge starts tangentially to the offset beyond (a straight rim that runs into the foot of a round wall) | the first place on the Edge itself, walking from the Vertex to its other end |
 | none of these gives a place | `VertexSplits` |
@@ -1029,9 +1139,18 @@ A cut-off end is told by the sharp Edge between the two Faces: at a concave one 
 
 A point at the distance d above a place p of a Face belongs to the offset only if no other place of the Faces lies nearer to it. Let κ > 0 be the principal curvature of the Face at p towards the side of the offset, and 1/κ ≤ d. Along the direction of κ the distance from the point to the Face then has a maximum at p where 1/κ < d, so the places beside p lie nearer; where 1/κ = d, the points above the places along that direction fall together. So a Face with 1/κ ≤ d at each of its places has no part with an area on the offset, whatever the other Faces are; only at its rim, where it has no places beside one, it may hold single points or a line. If every Face is of that kind, nothing is left: `NothingLeft`.
 
-The kernel decides it where one curvature is the same everywhere (`GeometricAlgorithmsSurface::distance_to_centres`): the Cylinder, the Sphere, the tube of a Torus, a round of one radius, and the offsets of these. Any other Face leaves the question open, and the failure is that of the construction.
+The kernel decides it where it knows the first center over every place of the Face in closed form (`GeometricAlgorithmsSurface::offset_reach`), which lies at the distance
 
-The radius in the failure is the largest among the Faces. From that distance on nothing is left: that is proven. Below it, that Face alone has points on the offset; other Faces chosen with it may lie nearer to all of them, so for several Faces the radius is a bound and not the largest distance that works.
+| Surface | on the side of the axis or of the middle circle of the tube | on the other side |
+|---|---|---|
+| Cylinder, Sphere | the radius | none |
+| Cone | the radius at the place divided by the cosine of the half angle: on the axis | none |
+| Torus of the radii R and r | r, on the middle circle; on a lemon (R < 0) r + R / cos v, on the axis | −R / cos v − r on the inner half of a ring, on the axis; none on the outer half |
+| round of one radius | the radius, or less where the Edge it runs along bends more tightly | none, or not known |
+
+The largest of these over the Face is what the failure names. Any other Face leaves the question open, and the failure is that of the construction.
+
+From the distance in the failure on nothing is left: that is proven. Below it, that Face alone has points on the offset (for a round this is known only where the Edge bends less tightly than the ball); other Faces chosen with it may lie nearer to all of them, so for several Faces the distance is a bound and not the largest one that works.
 
 **The offset of a surface:** plane, cylinder, cone, sphere and torus have an offset of the same kind (exact). Every other surface (NURBS, extrusion, sweep, loft, blend) gets a fit: a NURBS with the parameters of the surface that hits S + d · n over the region of the face in the parameter plane (enlarged by the reach) within the accuracy of a fit; its deviation goes into the tolerance of the edges. This is the general case, the analytic ones are optimizations and are tested against it.
 
@@ -1045,7 +1164,7 @@ Where the free rim meets a circular round whose offset shrinks to a Point, [the 
 | boundary edge | one side face between its two images |
 | vertex of the boundary | an edge between its two images: the segment between them. It lies on both adjacent side faces, otherwise the thicken fails (`SidesDoNotClose`) |
 | vertex of the boundary at a sharp edge | the wall over the edge ends in the plane across it, with what [the end of a sharp Edge](edge-ends.md#the-wall-between-the-offsets) puts there |
-| edge in the interior, vertex in the interior | nothing of their own: they occur in both skins |
+| edge in the interior, vertex in the interior | nothing of their own: they occur in both skins; an Edge between nearly tangent Faces by the [table of its Curves](nearly-tangent-edges.md) |
 
 When a Vertex on the sheet boundary cannot close, a free rim can already have collapsed. At a known corner, take the parameter of its meeting on the free Edge only if the image reaches that Point within the two tolerances. The other end must have one common image at the original parameter. A reversed or unresolved interval in Curve order then identifies the lost Edge, even if a different corner has no meeting. If several such Edges collapse at this Vertex, report the lowest Edge ID. Without this evidence retain the failure at the Vertex. The extra pass visits the Lanes of a failed open fan and needs no additional storage.
 
@@ -1119,7 +1238,7 @@ The side face of a boundary edge is the first candidate on which the two images 
 
 If the images lie on a candidate but the segment at a vertex lies on none, that is `SidesDoNotClose` with the vertex; if no candidate carries the images, or the boundary edge starts and ends at the same vertex, `SideFails` with the edge. The errors of a skin come as those of the thicken. The side faces that lie next to each other on one surface are merged by the feature after the operation (`merge_faces_along` along the segments at the vertices).
 
-**Status Thicken:** built. The feature `ThickenFeature` (token `Thicken`) holds the references of the sheets, the thickness (> 0) and the side (`ThickenSide::Front`, `Behind`, `Both`); in the protocol `FeatureSpec::Thicken { bodies, thickness, side }`, in the file `thicken`. The solid carries the name of its sheet; the faces on a new skin are called `Front(source)` and `Back(source)`, the side faces `Side(boundary edge)`. Errors: `Parameter.LengthNotPositive`, `Parameter.NotSheet` and `Operation.Thicken.{SurfaceEnds, Collapses, VertexSplits, OverlapsAtRim, EdgeLost, SidesDoNotClose, SideFails}`. The page is only on the tab "Surfaces": a field for the surface bodies (each selected via a face), the thickness and the side. Part tests under `kernel/parts/thicken/`: the four walls of an open box by 2 in front (1360 mm³), behind (1040 mm³) and on both sides (2400 mm³), ten faces each, and by 6 behind (`Collapses`). The tests of the operation recompute the two walls at a right angle from the observation below (3870, 3330 and 7200 mm³, eight faces), a tube, a disc and a piece of a sphere.
+**Status Thicken:** built. The feature `ThickenFeature` (token `Thicken`) holds the references of the sheets, the thickness (> 0) and the side (`ThickenSide::Front`, `Behind`, `Both`); in the protocol `FeatureSpec::Thicken { bodies, thickness, side }`, in the file `thicken`. The solid carries the name of its sheet; the faces on a new skin are called `Front(source)` and `Back(source)`, the side faces `Side(boundary edge)`. Errors: `Parameter.LengthNotPositive`, `Parameter.NotSheet` and `Operation.Thicken.{SurfaceEnds, Collapses, VertexSplits, OverlapsAtRim, FacesPart, SidesDoNotClose, SideFails}`; `FacesPart` carries the angle between the Faces, and it and the errors that name a Vertex carry their place, which the view marks. The page is only on the tab "Surfaces": a field for the surface bodies (each selected via a face), the thickness and the side. Part tests under `kernel/parts/thicken/`: the four walls of an open box by 2 in front (1360 mm³), behind (1040 mm³) and on both sides (2400 mm³), ten faces each, and by 6 behind (`Collapses`). The tests of the operation recompute the two walls at a right angle from the observation below (3870, 3330 and 7200 mm³, eight faces), a tube, a disc and a piece of a sphere.
 
 **Not built:** the ends of folds in the [limits of the rule](edge-ends.md#limits), the offset of a whole solid (shell) and uniting the thicken with existing solids (the Boolean exists for that).
 

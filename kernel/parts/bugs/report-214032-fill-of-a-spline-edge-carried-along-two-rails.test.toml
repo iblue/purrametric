@@ -1,0 +1,21 @@
+# The fill checked by hand: the spline edge, 51.194811 long and square to the rails, times the rails' 112.646679 is
+# 5766.925. The body beside it is not checked by hand.
+description = "A G0 fill of two equal spline edges and the two straight rails between them, seven pieces in all, is the sweep of the edge along the rails and not sunk to the chord between them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 31
+vertices = 22
+genus = 0
+area = 48155.79992104709
+
+[[bodies]]
+name = "MeowNurbs 12 · Body()"
+shells = 1
+faces = 1
+edges = 7
+vertices = 7
+genus = 0
+area = 5766.924706566964

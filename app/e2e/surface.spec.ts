@@ -135,9 +135,9 @@ test('a loft is switched to a surface and back, and lofted through open chains o
     await clickObject(page, line, CURVE_SCAN_STEP);
   }
   expect((await draftLoft(page)).profile).toEqual(chains.flat());
-  await previewShown(page);
-  // The side edges through the ends of the chains are fixed, the one through the corner between them moves.
-  expect((await draftLoft(page)).fixed).toEqual([true, false, true]);
+  // The side edges through the ends of the chains are fixed, the one through the corner between them moves: they come
+  // with the preview.
+  await expect.poll(async () => (await draftLoft(page)).fixed).toEqual([true, false, true]);
   await accept(page);
   await expect.poll(async () => (await snapshot(page)).faces).toBe(CHAIN_FACES);
   expect(await solids(page)).toEqual([false]);

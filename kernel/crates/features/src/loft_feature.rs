@@ -8,6 +8,7 @@
 //! first section and after its last ([`LoftPoints`]).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Plane, representative_from};
@@ -25,12 +26,13 @@ use pm_sketch::{EntityId, EntityPiece, SketchContour, SketchError, SketchLoop, S
 use pm_topology::{BodyId, Direction, EdgeChain, EdgeId, FaceId, VertexId, World};
 
 use crate::copies::Creator;
-use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::held_references::{feature_accessors, holds_references};
 use crate::plane_choice::PointChoice;
-use crate::reference::{Located, Need};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, impossible};
+use crate::state::SketchEntry;
 use crate::tool::{
     EdgeNames, OnFaces, ProfileNames, ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles,
 };
@@ -346,7 +348,9 @@ impl LoftFeature {
     ///    number of points than sections, or a point elsewhere: [`ParameterError::ConnectionNotOnSection`]. The point
     ///    becomes the parameter on the edge of the section in the world of that piece, which carries its curve.
     /// 6. **Guides:** every reference of a guide resolved with [`Need::One`] to an entity of a sketch, to an edge of
-    ///    the state or to a construction curve; a point of a sketch as a guide: [`ParameterError::GuideNotCurve`]. The
+    ///    the state or to a construction curve; a point of a sketch as a guide: [`ParameterError::GuideNotCurve`]. An
+    ///    edge that a blend has taken whole is left out where an edge of that blend is chosen beside it
+    ///    ([`Name::borders_blend_of`]), which runs along where it was: [`FeatureWarning::GuideEdgeTaken`]. The
     ///    entities of each sketch joined into chains at the points they share ([`pm_sketch::Sketch::paths`]) and
     ///    carried into space by the frame of their sketch, of the tolerance of the linear resolution, the accuracy to
     ///    which sketches are solved; the edges joined into chains at their vertices ([`World::edge_chains`]), of the
@@ -586,6 +590,20 @@ impl LoftFeature {
         Ok(LoftEnds { start, end })
     }
 
+    /// Whether guide `g`, an edge that no longer exists, was taken whole by a blend one of whose edges is another guide.
+    ///
+    /// A blend that stops short of an end of its edge leaves a piece of the edge there, and a guide along both is
+    /// chosen as the piece and the edge of the blend. Where the blend later reaches that end, the piece is gone and the
+    /// edge of the blend goes on in its place: the chain is whole without the piece. The other guide has to resolve on
+    /// its own, and the loft checks that every chain meets every section.
+    fn is_taken_by_a_blend(&self, g: usize) -> bool {
+        self.guides[g].kind() == EntityKind::Edge
+            && self
+                .guides
+                .iter()
+                .any(|other| other.name().borders_blend_of(self.guides[g].name()))
+    }
+
     /// The index of the first reference of the guides in the order of [`LoftFeature::references`].
     fn first_guide(&self) -> usize {
         self.profile.len()
@@ -599,8 +617,8 @@ impl LoftFeature {
     /// guide, in the order of its first reference.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a guide that does not resolve; [`ParameterError::GuideNotCurve`] for a point of a
-    /// sketch; [`FeatureError::Sketch`] with [`SketchError::LeavesFaces`] for an entity of a Surface Sketch whose image
+    /// [`FeatureError::Reference`] for a guide that does not resolve, but not for an edge a blend has taken whole beside
+    /// a chosen edge of that blend; [`ParameterError::GuideNotCurve`] for a point of a sketch; [`FeatureError::Sketch`] with [`SketchError::LeavesFaces`] for an entity of a Surface Sketch whose image
     /// leaves its Faces;
     /// [`ParameterError::GuidesBranch`] for three or more curves at one point; [`FeatureError::Sketch`] if an entity
     /// gives no valid curve.
@@ -614,7 +632,15 @@ impl LoftFeature {
         let mut edges: Vec<(EdgeId, usize)> = Vec::new();
         let mut curves: Vec<(u32, usize)> = Vec::new();
         for g in 0..self.guides.len() {
-            let resolution = ctx.resolve_among(first + g, &Self::GUIDE_KINDS, Need::One)?;
+            let resolution = match ctx.resolve_among(first + g, &Self::GUIDE_KINDS, Need::One) {
+                Err(FeatureError::Reference(_, ReferenceError::Lost)) if self.is_taken_by_a_blend(g) => {
+                    ctx.warn(FeatureWarning::GuideEdgeTaken {
+                        edge: self.guides[g].name().clone(),
+                    });
+                    continue;
+                }
+                resolution => resolution?,
+            };
             match resolution.hits[..] {
                 [Located::Curve(c)] => {
                     if !curves.iter().any(|&(other, _)| other == c) {
@@ -732,7 +758,7 @@ impl LoftFeature {
         })?;
         let mut of_sketches: Vec<(usize, Section)> = Vec::new();
         for group in &chosen.sketches {
-            of_sketches.extend(sketch_sections(ctx, group)?);
+            of_sketches.extend(sketch_sections(group)?);
         }
         let count = of_sketches.len() + chains.len() + chosen.faces.len();
         if count + self.points.count() < MIN_SECTIONS || count == 0 {
@@ -993,6 +1019,8 @@ enum SectionKind {
     Profile {
         /// The index of the sketch in the state.
         sketch: u32,
+        /// The sketch the profile is formed in ([`ProfileNames::entry`]).
+        entry: Arc<SketchEntry>,
         /// The profile.
         profile: SketchProfile,
     },
@@ -1001,6 +1029,8 @@ enum SectionKind {
     Chain {
         /// The index of the sketch in the state.
         sketch: u32,
+        /// The sketch the chain is formed in ([`ProfileNames::entry`]).
+        entry: Arc<SketchEntry>,
         /// The chain.
         chain: SketchContour,
         /// The plane the loft reads the chain over comes from its curves, not from the sketch: of a chain of a spatial
@@ -1153,6 +1183,7 @@ impl ContourPiece {
 /// |---|---|
 /// | regions that form one profile | that profile |
 /// | regions that form several profiles, which lie in one plane | none, a failure |
+/// | regions of several planes of a spatial sketch | a group per plane ([`resolve_profiles`]), each as above |
 /// | regions and curves | none, a failure |
 /// | curves of a planar sketch | per chain one, in the order of their first references: a closed chain as the profile of that one loop, an open one as its curves, on the plane of the sketch where it is the only chain, otherwise with the plane read from its curves |
 /// | curves of a spatial sketch | per chain one, in the same order, as its curves, with the plane read from them |
@@ -1165,8 +1196,8 @@ impl ContourPiece {
 ///
 /// # Cost
 /// The profile or the chains of the sketch, and O(chosen curves²) name comparisons to order the chains.
-fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(usize, Section)>, FeatureError> {
-    let entry = ctx.input().sketch_at(group.sketch);
+fn sketch_sections(group: &ProfileNames) -> Result<Vec<(usize, Section)>, FeatureError> {
+    let entry = &group.entry;
     let sketch = group.sketch;
     let not_connected = || {
         FeatureError::Parameter(ParameterError::SectionNotConnected {
@@ -1174,7 +1205,7 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
         })
     };
     let section = |kind: SectionKind, name: Name| -> Result<Section, FeatureError> {
-        let contour = sketch_contour(ctx, &kind)?;
+        let contour = sketch_contour(&kind)?;
         Ok(Section { kind, contour, name })
     };
     if !group.regions.is_empty() {
@@ -1186,7 +1217,11 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
             return Err(not_connected());
         }
         let profile = found.remove(0);
-        let kind = SectionKind::Profile { sketch, profile };
+        let kind = SectionKind::Profile {
+            sketch,
+            entry: Arc::clone(entry),
+            profile,
+        };
         return Ok(vec![(group.first, section(kind, entry.name.clone())?)]);
     }
     let mut chains: Vec<(usize, SketchContour)> = entry
@@ -1209,6 +1244,7 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
             let kind = if chain.ends.is_none() && !spatial {
                 SectionKind::Profile {
                     sketch,
+                    entry: Arc::clone(entry),
                     profile: SketchProfile {
                         loops: vec![SketchLoop {
                             segments: chain.segments,
@@ -1220,6 +1256,7 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
             } else {
                 SectionKind::Chain {
                     sketch,
+                    entry: Arc::clone(entry),
                     chain,
                     plane_of_curves: spatial || several,
                 }
@@ -1241,15 +1278,15 @@ fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(
 ///
 /// # Cost
 /// O(segments), a curve transformed per segment.
-fn sketch_contour(ctx: &Regeneration<'_>, kind: &SectionKind) -> Result<Contour, FeatureError> {
-    let (sketch, segments, corners) = match kind {
-        SectionKind::Profile { sketch, profile } => (*sketch, &profile.loops[0].segments, &profile.loops[0].corners),
-        SectionKind::Chain { sketch, chain, .. } => (*sketch, &chain.segments, &chain.corners),
+fn sketch_contour(kind: &SectionKind) -> Result<Contour, FeatureError> {
+    let (entry, segments, corners) = match kind {
+        SectionKind::Profile { entry, profile, .. } => (entry, &profile.loops[0].segments, &profile.loops[0].corners),
+        SectionKind::Chain { entry, chain, .. } => (entry, &chain.segments, &chain.corners),
         SectionKind::Edges { .. } | SectionKind::Face { .. } => {
             panic!("the contour of a sketch is asked for a section of a sketch")
         }
     };
-    let entry = &ctx.input().sketch_at(sketch).sketch;
+    let entry = &entry.sketch;
     let to_world = entry.frame().to_world();
     // The piece of the entity `piece.entity` over its range, carried into space; the curve that of `own` where given,
     // the segment's own curve, otherwise that of the entity.
@@ -1352,16 +1389,17 @@ impl Placed {
                         ctx.operation(OperationKind::PlanarSheet, |world| world.copy_face_sheet(*id, body)),
                     )
                 }
-                SectionKind::Profile { sketch, profile } => {
-                    let frame = *ctx.input().sketch_at(*sketch).sketch.frame();
+                SectionKind::Profile { entry, profile, .. } => {
+                    let frame = *entry.sketch.frame();
                     LoftProfile::Sheet(profile_sheet(ctx, profile, &frame.to_world(), Plane::new(frame)))
                 }
                 SectionKind::Chain {
-                    sketch,
+                    entry,
                     chain,
                     plane_of_curves,
+                    ..
                 } => {
-                    let frame = *ctx.input().sketch_at(*sketch).sketch.frame();
+                    let frame = *entry.sketch.frame();
                     let contours = profile_contours(std::slice::from_ref(chain), &frame.to_world());
                     let profile = ctx
                         .operation(OperationKind::CurveProfile, |world| {

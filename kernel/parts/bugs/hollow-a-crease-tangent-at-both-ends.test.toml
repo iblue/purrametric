@@ -1,5 +1,11 @@
 description = "Hollow the knitted sheet solid by 2 mm where the two fill Faces meet sharply between tangent ends."
 
+# Apart from the kernel, by distances on fine meshes of the Body before: along lines through it the places at least
+# 2 mm from every Face but the open one, each carried on beyond its rim, leave 16731.08. Line by line this and the
+# shell differ by 0.22 mm³ to one side and 0.29 mm³ to the other, as far as such meshes tell.
+# The Body has 7 Faces, 15 Edges and 10 Vertices. Outside 6 Faces stay, inside 6 come, and the rim: 13. All Edges and
+# Vertices are there twice: 30 and 20.
+
 [[bodies]]
 name = "Sweep 2 · Body()"
 shells = 1
@@ -7,6 +13,6 @@ faces = 13
 edges = 30
 vertices = 20
 genus = 0
-volume = 16741.262435837583
-area = 16938.800063747032
-centroid = [-33.05087489298941, 45.37702896892832, 38.90319955944808]
+volume = 16731.11345464673
+area = 16930.204283749485
+centroid = [-33.060822889453576, 45.39556843723334, 38.89506488086007]

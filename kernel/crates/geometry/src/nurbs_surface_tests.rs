@@ -7,12 +7,12 @@ use std::sync::Arc;
 use pm_numerics::{ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, sin_cos, sqrt};
 
 use crate::test_support::{
-    check_surface_bounds, check_surface_derivative_bounds, check_surface_derivatives, check_surface_transform, motion,
-    reflection,
+    check_higher_derivative_bounds, check_surface_bounds, check_surface_derivative_bounds, check_surface_derivatives,
+    check_surface_transform, motion, reflection,
 };
 use crate::{
-    Curve, CurveEval, DomainLimit, Frame, KnotVector, MAX_DERIVATIVE_ORDER, NurbsError, NurbsSurface, ParameterAxis,
-    Plane, RegularRange, Singularity, SingularityKind, Surface, SurfaceEval, SurfaceSide,
+    Curve, CurveEval, DomainLimit, Frame, KnotVector, MAX_DERIVATIVE_ORDER, NurbsCurve, NurbsError, NurbsSurface,
+    ParameterAxis, Plane, RegularRange, Singularity, SingularityKind, Surface, SurfaceEval, SurfaceSide,
 };
 
 /// A clamped knot vector of `degree` over [0, 1] with the inner knots `inner`.
@@ -906,6 +906,28 @@ fn verified_data_preserve_the_polynomials_and_limit_every_search() {
     );
 }
 
+/// The sector (u, u v) over [0, 1]², one point at u = 0.
+fn sector() -> NurbsSurface {
+    let line = || Arc::new(KnotVector::clamped_uniform(1, 1).unwrap());
+    let points = vec![Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y];
+    NurbsSurface::new(line(), line(), points, Vec::new()).unwrap()
+}
+
+#[test]
+fn a_pole_stays_the_end_of_the_surface_among_the_limits_of_its_data() {
+    let limited = sector().limited_to_data(region(0.0, 0.75, 0.0, 1.0));
+    let domain = limited.domain(Box2::unbounded());
+    assert_eq!(domain.range, region(0.0, 0.75, 0.0, 1.0));
+    let data = Some(DomainLimit::EndOfData);
+    assert_eq!(domain.limits, [Some(DomainLimit::Pole), data, data, data]);
+}
+
+#[test]
+#[should_panic(expected = "data of a Surface with a pole reach it")]
+fn data_do_not_end_before_a_pole() {
+    sector().limited_to_data(region(0.25, 0.75, 0.0, 1.0));
+}
+
 #[test]
 fn limiting_a_periodic_fit_keeps_the_entire_turn() {
     let whole = tube();
@@ -1780,4 +1802,107 @@ fn a_pole_with_both_derivatives_zero_still_fails_the_regularity_proof() {
     let points = vec![Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::Y];
     let surface = NurbsSurface::new(clamped(2, &[]), clamped(1, &[]), points, vec![]);
     assert!(matches!(surface, Err(NurbsError::Singular(_))));
+}
+
+/// Across several spans the pieces are cut out of the net, which rounds their weights: that they change only along v is
+/// known from the net, and the bounds hold for whole pieces, parts of them and all of the surface.
+#[test]
+fn the_higher_derivatives_of_a_surface_weighted_only_along_v_lie_within_their_bounds() {
+    let (u, v) = (clamped(5, &[0.3, 0.3, 0.3, 0.7]), clamped(2, &[]));
+    let (nu, nv) = (u.count(), v.count());
+    for middle in [0.11, 0.3, 4.1, 9.0] {
+        let points = (0..nu)
+            .flat_map(|i| {
+                (0..nv).map(move |j| {
+                    let bump = f64::from(j == 1) * (0.4 + 0.1 * (i % 3) as f64);
+                    Vec3::new(3.0 * i as f64, j as f64, bump + 0.05 * (i * i) as f64)
+                })
+            })
+            .collect();
+        let weights = [0.9, middle, 1.3].repeat(nu);
+        let surface = NurbsSurface::new(u.clone(), v.clone(), points, weights).expect("a regular band");
+        for (from, to) in [
+            (Vec2::ZERO, Vec2::new(1.0, 1.0)),
+            (Vec2::ZERO, Vec2::new(0.3, 1.0)),
+            (Vec2::new(0.35, 0.2), Vec2::new(0.6, 0.45)),
+            (Vec2::new(0.71, 0.5), Vec2::new(0.72, 0.51)),
+        ] {
+            check_higher_derivative_bounds(&surface, Box2::new(from, to));
+        }
+    }
+}
+
+#[test]
+fn a_surface_closes_where_its_first_and_last_row_are_the_same_points_or_its_knots_repeat() {
+    // Periodic in u, open in v.
+    assert!(tube().closes(ParameterAxis::U));
+    assert!(!tube().closes(ParameterAxis::V));
+    // The rows of a quarter of a cylinder are apart in both directions.
+    assert!(!quarter_cylinder().closes(ParameterAxis::U));
+    assert!(!quarter_cylinder().closes(ParameterAxis::V));
+    // A clamped band along a closed curve of degree 4 closes in u, the same band the other way round in v.
+    let corners = [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y, Vec3::X];
+    let around = clamped(4, &[]);
+    let rows = corners.iter().flat_map(|&p| [p, p + Vec3::Z]).collect();
+    let band = NurbsSurface::new(Arc::clone(&around), clamped(1, &[]), rows, vec![]).expect("a regular band");
+    assert!(band.closes(ParameterAxis::U) && !band.closes(ParameterAxis::V));
+    let columns = [0.0, 1.0]
+        .into_iter()
+        .flat_map(|z| corners.map(|p| p + Vec3::Z * z))
+        .collect();
+    let band = NurbsSurface::new(clamped(1, &[]), around, columns, vec![]).expect("a regular band");
+    assert!(!band.closes(ParameterAxis::U) && band.closes(ParameterAxis::V));
+}
+
+#[test]
+fn a_seam_of_the_same_points_with_other_weights_is_still_two_rows() {
+    let corners = [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y, Vec3::X];
+    let rows: Vec<Vec3> = corners.iter().flat_map(|&p| [p, p + Vec3::Z]).collect();
+    let band = |last: f64| {
+        let weights = vec![1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, last];
+        NurbsSurface::new(clamped(4, &[]), clamped(1, &[]), rows.clone(), weights).expect("a regular band")
+    };
+    assert!(band(1.0).closes(ParameterAxis::U));
+    // The weight 2 at one end of the seam moves the points between its ends.
+    assert!(!band(2.0).closes(ParameterAxis::U));
+}
+
+#[test]
+fn a_translational_surface_is_the_sum_of_its_curves_over_the_part_asked_for() {
+    let profile_points = vec![
+        Vec3::ZERO,
+        Vec3::new(1.0, 0.5, 0.0),
+        Vec3::new(2.0, -0.5, 0.0),
+        Vec3::new(3.0, 0.0, 0.0),
+        Vec3::new(4.0, 1.0, 0.0),
+    ];
+    let path_points = vec![
+        Vec3::new(5.0, 0.0, 1.0),
+        Vec3::new(5.0, 0.0, 2.0),
+        Vec3::new(5.5, 1.0, 3.0),
+        Vec3::new(6.0, 1.0, 5.0),
+        Vec3::new(6.0, 0.5, 6.0),
+    ];
+    for (a, b) in [
+        (Vec::new(), Vec::new()),
+        (vec![1.0, 0.7, 1.2, 1.0, 0.9], Vec::new()),
+        (vec![1.0, 0.7, 1.2, 1.0, 0.9], vec![1.0, 2.0, 0.6, 1.0, 1.0]),
+    ] {
+        let rational = !a.is_empty() || !b.is_empty();
+        let profile = NurbsCurve::new(clamped(3, &[0.4]), profile_points.clone(), a).expect("regular");
+        let path = NurbsCurve::new(clamped(3, &[0.6]), path_points.clone(), b).expect("regular");
+        let region = Box2::new(Vec2::new(0.0, 0.2), Vec2::new(1.0, 0.9));
+        let s = NurbsSurface::translational(&profile, &path, 0.2, region).expect("the tangents cross");
+        assert_eq!(!s.weights().is_empty(), rational);
+        // Whole in u, cut to the part in v, which keeps the one inner knot.
+        assert_eq!(s.points().len(), 25);
+        for (u, v) in [(0.0, 0.2), (0.3, 0.5), (0.8, 0.9), (1.0, 0.6)] {
+            let sum = profile.eval(u) + path.eval(v) - path.eval(0.2);
+            assert!(s.eval(u, v).dist(sum) < 1e-13, "at ({u}, {v})");
+        }
+    }
+    // A path whose tangent runs along that of the profile gives no regular surface.
+    let profile = NurbsCurve::new(clamped(3, &[0.4]), profile_points.clone(), Vec::new()).expect("regular");
+    let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    assert!(NurbsSurface::translational(&profile, &profile, 0.0, region).is_none());
 }

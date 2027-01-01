@@ -51,15 +51,23 @@ fn valences(cage: &Cage) -> Vec<usize> {
         .collect()
 }
 
-/// A grid of points over every face of the complex: `steps` + 1 along each parameter.
+/// A grid over each Face with the prescribed count along each parameter.
+/// On a periodic wall include all the angular knots. Skipping entire spans
+/// can visit only the interpolation sites of the original radial profile.
 fn samples(complex: &Complex, steps: usize) -> Vec<Vec3> {
     let mut points = Vec::new();
     for face in complex.faces() {
         let range = face.surface.knot_range();
-        for i in 0..=steps {
-            for j in 0..=steps {
-                let u = range.min.x + (range.max.x - range.min.x) * i as f64 / steps as f64;
-                let v = range.min.y + (range.max.y - range.min.y) * j as f64 / steps as f64;
+        let [a, b] = [face.surface.u_knots(), face.surface.v_knots()];
+        let [nu, nv] = match (a.is_periodic(), b.is_periodic()) {
+            (true, false) => [steps.max(a.intervals().count()), steps],
+            (false, true) => [steps, steps.max(b.intervals().count())],
+            _ => [steps, steps],
+        };
+        for i in 0..=nu {
+            for j in 0..=nv {
+                let u = range.min.x + (range.max.x - range.min.x) * i as f64 / nu as f64;
+                let v = range.min.y + (range.max.y - range.min.y) * j as f64 / nv as f64;
                 points.push(face.surface.eval(u, v));
             }
         }
@@ -745,9 +753,24 @@ fn cage_face_normal(cage: &Cage, face: usize) -> Vec3 {
 #[test]
 fn the_deviation_of_a_cylinder_from_its_nominal_shape_is_measured() {
     let cage = built(cylinder(16, 4, BOTH, 2));
-    let complex = surface_of(&cage);
-    let deviation = worst(&samples(&complex, 8), |p| from_revolution(p, [10.0, 10.0], 25.0, BOTH));
-    assert_pinned(deviation, CYLINDER_DEVIATION);
+    let standard = surface_of(&cage);
+    let compact = cage
+        .compact_layout()
+        .expect("a capped cylinder has a compact layout")
+        .surface(&cage.positions())
+        .expect("a capped cylinder has a surface");
+    assert!(compact.faces().len() < standard.faces().len());
+    for (complex, periodic_walls) in [(&standard, 0), (&compact, 1)] {
+        let periodic = complex
+            .faces()
+            .iter()
+            .filter(|f| f.surface.u_knots().is_periodic() || f.surface.v_knots().is_periodic());
+        assert_eq!(periodic.count(), periodic_walls);
+        assert!(complex.components()[0].closed);
+        assert_eq!(complex.euler_characteristic(), characteristic(&cage));
+        let deviation = worst(&samples(complex, 8), |p| from_revolution(p, [10.0, 10.0], 25.0, BOTH));
+        assert_pinned(deviation, CYLINDER_DEVIATION);
+    }
 }
 
 #[test]

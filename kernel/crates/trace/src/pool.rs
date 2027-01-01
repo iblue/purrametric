@@ -291,6 +291,35 @@ pub(crate) fn together(participants: usize, step: Step<'_>) {
     });
 }
 
+/// Runs `helper` on up to `others` further threads while `caller` runs on the calling one, for work whose threads wait
+/// for one another ([`crate::team`]). No more helpers are called than there are processors free for them. `caller` is
+/// given their number once all are called. Returns when all of them are done.
+///
+/// # Preconditions
+/// Neither `helper` nor `caller` unwinds, and none of them waits for more helpers than `caller` was given.
+///
+/// # Cost
+/// A thread started per helper.
+pub(crate) fn alongside(others: usize, helper: &(dyn Fn() + Sync), caller: impl FnOnce(usize)) {
+    let taken = usize::try_from(COMPUTING.load(Ordering::Relaxed)).unwrap_or(0);
+    let others = others.min((threads() - 1).saturating_sub(taken));
+    if others == 0 {
+        return caller(0);
+    }
+    let helpers = Helpers::none();
+    helpers.during(|scope| {
+        let calls = (0..others).map_while(|_| {
+            helpers.call(scope, move || {
+                helper();
+                Vec::new()
+            })
+        });
+        let called: Called<'_> = calls.collect();
+        caller(called.len());
+        called
+    });
+}
+
 /// Works through a phase of `items` items started at `place` of the code: on the calling thread, and beside it on as many
 /// helpers as the work of the phase is worth and as there are processors for. Returns when `step` has returned none on
 /// every thread.

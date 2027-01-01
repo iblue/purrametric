@@ -502,8 +502,8 @@ impl Translated<'_> {
                 line_b: line(1)?,
             }),
             "perpendicular" => geometric(G::Perpendicular {
-                line_a: line(0)?,
-                line_b: line(1)?,
+                curve_a: line(0)?,
+                curve_b: line(1)?,
             }),
             "collinear" => geometric(G::Collinear {
                 line_a: line(0)?,

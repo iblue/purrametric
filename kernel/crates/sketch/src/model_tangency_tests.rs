@@ -326,12 +326,7 @@ fn a_trim_at_the_point_of_the_model_leaves_the_tangency_to_what_is_left_of_the_l
 
 #[test]
 fn a_curve_leaves_a_turning_curve_of_the_model_at_such_a_point_to_the_side_it_did() {
-    let perpendicular = |curve_a, curve_b| {
-        condition(G::Perpendicular {
-            line_a: curve_a,
-            line_b: curve_b,
-        })
-    };
+    let perpendicular = |curve_a, curve_b| condition(G::Perpendicular { curve_a, curve_b });
     let standing = [
         add(at(2.0, 15.0)),
         draw(EntityGeometry::Line(LineEntity {

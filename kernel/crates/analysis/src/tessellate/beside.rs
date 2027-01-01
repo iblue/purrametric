@@ -115,7 +115,7 @@ pub(crate) fn match_lanes(
 /// The samples the edges of `face` lack to be matched at the chord `chord`: per sample of an edge that lies within
 /// [`BESIDE_CHORDS`] chords beside another edge of the face, the place across from it on that edge, where the edge has
 /// no sample within [`MATCH_SHIFT`] of the distance or the linear resolution of it. A foot at an end of the edge is the
-/// sample there.
+/// sample there, including a projected point inside the tolerance of its vertex.
 ///
 /// An edge that comes close to itself is not matched with itself.
 ///
@@ -145,6 +145,7 @@ fn missing_matches(face: FaceRef<'_>, chord: f64, samples: &Samples) -> Vec<(Edg
                 let (s, apart) = curve.project(p);
                 if runs_beside(*edge, t, other, s, apart, reach)
                     && !has_sample_near(other, &samples[&other.id()], s, apart)
+                    && other.vertex_at(s).is_none()
                 {
                     missing.push((other.id(), s));
                 }
@@ -338,6 +339,42 @@ mod tests {
         let once = samples.clone();
         assert!(match_lanes(&world, &matched, [face], &mut samples).is_empty());
         assert_eq!(samples, once);
+    }
+
+    #[test]
+    fn matching_a_neighbor_at_a_vertex_does_not_add_a_second_sample_there() {
+        use pm_numerics::Vec3;
+        use std::f64::consts::TAU;
+
+        // A hole beside the split bottom Edge. Its lowest point projects
+        // just beyond the split. The matching margin is one resolution,
+        // while the Edge and its Vertex together cover two.
+        for sign in [-1.0, 1.0] {
+            for (offset, distinct) in [(1.5, false), (3.0, true)] {
+                let mut world = World::new();
+                let centre = Vec2::new(2.0 + sign * offset * LINEAR_RESOLUTION, 1.0 + 4.0 * LINEAR_RESOLUTION);
+                let face = square_with_holes_at(&mut world, &[centre]);
+                let bottom = world.face(face).lanes().next().unwrap().edge().id();
+                let vertex = world.add_vertex(Vec3::new(2.0, 0.0, 0.0), None, None);
+                let right = world.split_edge(bottom, 2.0, vertex).unwrap();
+                let samples: Samples = world
+                    .face(face)
+                    .edges()
+                    .map(|edge| {
+                        let ts: Arc<[f64]> = if edge.start().is_none() {
+                            [0.0, 0.25 * TAU, 0.5 * TAU, 0.75 * TAU, TAU].into()
+                        } else {
+                            [edge.t0(), edge.t1()].into()
+                        };
+                        (edge.id(), ts)
+                    })
+                    .collect();
+                let projected = if sign > 0.0 { right } else { bottom };
+                let missing = missing_matches(world.face(face), 0.01, &samples);
+                assert_eq!(missing.iter().any(|&(e, _)| e == projected), distinct, "{missing:?}");
+                assert!(missing.iter().all(|&(e, t)| world.edge(e).vertex_at(t).is_none()));
+            }
+        }
     }
 
     #[test]

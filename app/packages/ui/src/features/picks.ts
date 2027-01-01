@@ -13,7 +13,13 @@ import {
 } from '@purrametric/store';
 import type { PickKind } from '@purrametric/viewer/api';
 
-import type { FeatureFromPicks, PickedItem, PickedObject, SpecField } from './feature-module';
+import {
+  isViewKind,
+  type FeatureFromPicks,
+  type PickedItem,
+  type PickedObject,
+  type SpecField,
+} from './feature-module';
 
 /** The id of the list as a selection field of its page (see `UiState.activeField`). */
 export const PICKS_FIELD = 'picks';
@@ -99,7 +105,7 @@ export function picksField(
     id: PICKS_FIELD,
     items: (objects) => objects.map(itemOfPick),
     pick(objects, hit) {
-      if (hit.kind === 'feature' || !texts.kinds.includes(hit.kind)) {
+      if (!isViewKind(hit.kind) || !texts.kinds.includes(hit.kind)) {
         return null;
       }
       const item: PickedItem =
@@ -126,7 +132,7 @@ export function selectedPicks(state: AppState, kinds: readonly PickKind[]): read
     .map((reference): DraftPick => ({ type: 'on', reference }))
     .filter((pick) => {
       const kind = pickedObject(state, pick)?.kind;
-      return kind !== undefined && kind !== 'feature' && kinds.includes(kind);
+      return kind !== undefined && isViewKind(kind) && kinds.includes(kind);
     });
 }
 

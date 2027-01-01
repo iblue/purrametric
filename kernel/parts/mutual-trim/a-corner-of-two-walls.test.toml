@@ -1,0 +1,12 @@
+# Checked by hand: of the walls over x from -15 to 10 and over y from -10 to 20, 10 high, the arms x > 0 and y < 0 are
+# dropped. 15 · 10 and 20 · 10 stay, joined along the axis: 2 Faces with 2 · 4 - 1 Edges and 2 · 4 - 2 Vertices.
+description = "Two walls that cross in the z axis, trimmed with each other: the two short arms are dropped, and the long ones are one corner."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 350.0

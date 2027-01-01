@@ -20,6 +20,8 @@ import {
   type PartTests,
 } from '@purrametric/store';
 
+import { E2E_MODE } from './debug-handle';
+
 /** What the channel uses of Vite's hot reloading (`import.meta.hot`): sending events and listening to them. */
 export interface HotEvents {
   send(event: string, message: DebugProtocol.ProtocolMessage): void;
@@ -72,14 +74,16 @@ export function createDevelopmentPartTests(app: App): PartTests | null {
 }
 
 /**
- * The bug reports of a development build, which the development server writes into `bug-reports` of the repository;
- * none in a production build.
+ * The development and test servers accept reports in `bug-reports` of the repository.
+ * A production build has no reporting service.
  *
  * # Preconditions
  * Runs in a browser.
  */
 export function createDevelopmentBugReporter(app: App): BugReporter | null {
-  return import.meta.env.DEV ? createBugReporter({ client: debugServer(), app }) : null;
+  return import.meta.env.DEV || import.meta.env.MODE === E2E_MODE
+    ? createBugReporter({ client: debugServer(), app })
+    : null;
 }
 
 /** The client of the debug endpoints of the development server. */

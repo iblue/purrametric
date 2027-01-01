@@ -137,10 +137,15 @@ pub fn appearance_view(appearance: &Appearance, state: &State, names: &mut NameT
                 faces: reference.resolve(state, pm_features::Need::Many).map_or_else(
                     |_| Vec::new(),
                     |resolution| {
-                        resolution
-                            .hits
-                            .iter()
-                            .map(|&hit| names.id(&state.name_of(hit)))
+                        state
+                            .world()
+                            .model_faces_of(
+                                resolution
+                                    .hits
+                                    .iter()
+                                    .filter_map(|hit| if let Located::Face(id) = hit { Some(*id) } else { None }),
+                            )
+                            .map(|face| names.id(&face.name()))
                             .collect()
                     },
                 ),
@@ -159,7 +164,14 @@ pub fn face_looks(appearance: &Appearance, state: &State, names: &mut NameTable)
     let world = state.world();
     let mut looks: Vec<&Look> = Vec::new();
     let mut faces = Vec::new();
-    for (face, look) in appearance.resolve(state) {
+    let resolved = appearance.resolve(state);
+    let mut seen = std::collections::BTreeSet::new();
+    for (face, look) in resolved {
+        if seen.contains(&face) {
+            continue;
+        }
+        let region = world.face(face).model_face();
+        seen.extend(region.charts().map(|chart| chart.id()));
         let index = match looks
             .iter()
             .position(|l| equal_exact(*l, look, "looks as stored, equal exactly where they were set alike"))
@@ -171,7 +183,7 @@ pub fn face_looks(appearance: &Appearance, state: &State, names: &mut NameTable)
             }
         };
         faces.push(FaceLookView {
-            face: names.id(world.face(face).name()),
+            face: names.id(&region.name()),
             look: u32::try_from(index).expect("a part has fewer than u32::MAX looks"),
         });
     }

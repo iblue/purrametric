@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    Continuity, Curve, Frame, KnotVector, Line, Line2, Nurbs, NurbsSurface, PCurve, PCurveEval, Plane, Surface,
-    SurfaceEval,
+    Continuity, ContinuityTolerances, Curve, Frame, KnotVector, Line, Line2, Nurbs, NurbsSurface, PCurve, PCurveEval,
+    Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, cos, sin};
@@ -13,7 +13,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
-use crate::{ContinuityStatus, ContinuityTolerances, EdgeKind};
+use crate::{ContinuityStatus, EdgeKind, MissedOrder};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -177,22 +177,187 @@ fn an_edge_misses_the_kernels_continuity_where_its_mismatch_over_the_lever_excee
     // mm: missed at G1.
     let lever = pm_numerics::sqrt(500.0);
     let (world, shared, _) = hinge(1e-7);
-    assert_eq!(world.edge(shared).missed_continuity(Continuity::G3, 8), Ok(None));
+    assert_eq!(world.edge(shared).missed_continuity(Continuity::G3, 8), Vec::new());
     let (world, shared, open) = hinge(1e-6);
-    let (level, measured) = world
-        .edge(shared)
-        .missed_continuity(Continuity::G3, 8)
-        .expect("measured")
-        .expect("missed");
-    assert_eq!(level, Continuity::G1);
-    assert!((measured - 1e-6).abs() < 1e-12);
+    // The two squares are flat: they miss the tangency and no higher order.
+    let missed = world.edge(shared).missed_continuity(Continuity::G3, 8);
+    let [
+        MissedOrder {
+            order,
+            mismatch: measured,
+            gap,
+            value,
+        },
+    ] = missed[..]
+    else {
+        panic!("one order is missed, got {missed:?}");
+    };
+    assert_eq!((order, value), (Continuity::G1, measured));
+    assert!((measured - 1e-6).abs() < 1e-12 && (gap - measured * lever).abs() < 1e-12);
+    // Tolerances of an analysis may allow what the rule of the kernel does not.
+    let lenient = |angle| ContinuityTolerances { angle, ..tolerances() };
+    assert!(missed[0].is_within(&lenient(2e-6)) && !missed[0].is_within(&lenient(5e-7)));
     assert!(measured * lever > pm_numerics::LINEAR_RESOLUTION);
+    // The gap is the least tolerance with which the edge would not miss it.
+    assert!(missed[0].is_missed_with(gap * 0.999) && !missed[0].is_missed_with(gap));
+    // Judged up to G1 or G2 only, the angle is the same.
+    for required in [Continuity::G1, Continuity::G2] {
+        assert_eq!(world.edge(shared).missed_continuity(required, 8), missed);
+    }
     // Judged up to G0 only, nothing is missed; an open edge is never judged.
-    assert_eq!(world.edge(shared).missed_continuity(Continuity::G0, 8), Ok(None));
-    assert_eq!(world.edge(open).missed_continuity(Continuity::G3, 8), Ok(None));
+    assert_eq!(world.edge(shared).missed_continuity(Continuity::G0, 8), Vec::new());
+    assert_eq!(world.edge(open).missed_continuity(Continuity::G3, 8), Vec::new());
     // The same measure as the analysis: the angle it reports at its samples.
     let edge = &world.continuity(&[shared], Continuity::G3, &tolerances(), 8)[0];
     assert!((edge.as_ref().expect("measured").samples[4].angle - measured).abs() < 1e-15);
+}
+
+#[test]
+fn the_mismatch_of_a_joint_is_the_largest_per_level_and_is_judged_as_the_edge_itself() {
+    let fold = 1e-3;
+    let (world, shared, open) = hinge(fold);
+    let joint = world.edge(shared).joint_mismatch(8).expect("two faces");
+    assert!(joint.gap < 1e-12);
+    assert!((joint.of(Continuity::G1) - fold).abs() < 1e-12);
+    assert_eq!((joint.curvature, joint.rate), (0.0, 0.0));
+    // The box of both squares: 10 to one side, 10·cos to the other, 10 along the edge, 10·sin up.
+    let lever = Vec3::new(10.0 + 10.0 * cos(fold), 10.0, 10.0 * sin(fold)).length();
+    assert!((joint.lever - lever).abs() < 1e-9, "{joint:?}");
+    let tol = world.edge(shared).tolerance();
+    assert_eq!(joint.missed(Continuity::G0, tol), Vec::new());
+    assert_eq!(
+        joint.missed(Continuity::G3, tol),
+        world.edge(shared).missed_continuity(Continuity::G3, 8)
+    );
+    // The values an analysis judges: the angle as it is, the curvatures relative, none on planes.
+    assert_eq!(joint.value(Continuity::G1), joint.angle);
+    assert_eq!((joint.value(Continuity::G2), joint.value(Continuity::G3)), (0.0, 0.0));
+    // An edge of one face has nothing to continue.
+    assert!(world.edge(open).joint_mismatch(8).is_none());
+}
+
+#[test]
+fn a_joint_between_two_edges_is_measured_between_their_faces_whichever_way_they_face() {
+    // The far edges of the two squares, 20 mm apart with the sheet flat: the squares lie on opposite sides of them, and
+    // each continues the other across the gap as well as the fold lets it.
+    let fold = 1e-3;
+    let (world, shared, open) = hinge(fold);
+    let near = world.edge(open).lanes().next().expect("one face");
+    let far = world
+        .edge(shared)
+        .lanes()
+        .find(|lane| lane.face().id() != near.face().id())
+        .map(|lane| lane.next().next())
+        .expect("the second square");
+    let apart = Vec3::new(10.0 + 10.0 * cos(fold), 0.0, 10.0 * sin(fold)).length();
+    for (one, other) in [(near, far), (far, near)] {
+        let joint = one.joint_mismatch_to(other, 4);
+        assert!((joint.gap - apart).abs() < 1e-9, "{joint:?}");
+        assert!((joint.angle - fold).abs() < 1e-12, "{joint:?}");
+        assert_eq!((joint.curvature, joint.rate), (0.0, 0.0));
+        let missed = joint.missed(Continuity::G1, pm_numerics::LINEAR_RESOLUTION);
+        assert_eq!(missed.iter().map(|m| m.order).collect::<Vec<_>>(), [Continuity::G1]);
+    }
+}
+
+/// Two sheets of one square each, side 10, the first in z = 0 from x = 0 towards −x, the second from x = `gap` towards
+/// +x over the length `long` from y = 0, its normal along ±z as `up` says; the edges along the joint.
+fn two_sheets(gap: f64, long: f64, up: bool) -> (World, [EdgeId; 2]) {
+    let mut world = World::new();
+    let joint = [(0.0, -10.0, 10.0, true), (gap, 10.0, long, up)].map(|(from, wide, long, up)| {
+        let body = world.add_body(BodyKind::Sheet, name(u32::from(world.bodies().live() > 0) * 10 + 1));
+        let shell = world.add_shell(body);
+        let corners = [(0.0, 0.0), (0.0, long), (wide, long), (wide, 0.0)].map(|(x, y)| Vec3::new(from + x, y, 0.0));
+        let vertices = corners.map(|p| world.add_vertex(p, None, None));
+        let edges: Vec<EdgeId> = (0..4)
+            .map(|k| {
+                let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                let length = a.dist(b);
+                let line = Curve::Line(Line::new(a, (b - a) * (1.0 / length)));
+                world.add_edge(
+                    line,
+                    0.0,
+                    length,
+                    Some(vertices[k]),
+                    Some(vertices[(k + 1) % 4]),
+                    None,
+                    None,
+                )
+            })
+            .collect();
+        let normal = if up { Vec3::Z } else { -Vec3::Z };
+        let frame = Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel");
+        // The corners run clockwise about +z for a square towards +x, and the other way about −z.
+        let along = (wide < 0.0) == up;
+        let lane = |k: usize| {
+            let e = world.edge(edges[k]);
+            let (ua, ub) = (frame.local(e.point(e.t0())), frame.local(e.point(e.t1())));
+            let d = (ub - ua) * (1.0 / e.t1());
+            LaneSpec {
+                edge: edges[k],
+                direction: if along { Direction::Along } else { Direction::Against },
+                pcurve: PCurve::Line2(Line2::new(Vec2::new(ua.x, ua.y), Vec2::new(d.x, d.y))),
+            }
+        };
+        let lanes = if along {
+            (0..4).map(lane).collect()
+        } else {
+            (0..4).rev().map(lane).collect()
+        };
+        let plane = Surface::Plane(Plane::new(frame));
+        let face = name(u32::from(from > 0.0) * 10 + 2);
+        world.add_face(shell, plane, Facing::Outward, face, None, vec![LoopSpec { lanes }]);
+        edges[0]
+    });
+    (world, joint)
+}
+
+/// The bodies of a world.
+fn all_bodies(world: &World) -> Vec<pm_topology::BodyId> {
+    world.bodies().iter().map(|(id, _)| id).collect()
+}
+
+#[test]
+fn two_sheets_that_meet_are_judged_between_their_open_edges_whichever_way_they_face() {
+    for up in [true, false] {
+        // 0.02 mm apart: twice the tolerance of the gap, and far within a hundredth of the edge.
+        let (world, [one, other]) = two_sheets(0.02, 10.0, up);
+        let joints = world.open_joints(&all_bodies(&world));
+        assert_eq!(
+            joints
+                .iter()
+                .map(|j| (j.edge, j.beside, j.near_smooth))
+                .collect::<Vec<_>>(),
+            [(one, other, true), (other, one, true)]
+        );
+        for joint in joints {
+            let measured = world.continuity_beside(&[joint], Continuity::G3, &tolerances(), 4);
+            let edge = measured[0].as_ref().expect("measured");
+            assert_eq!((edge.edge, edge.beside), (joint.edge, Some(joint.beside)));
+            assert_eq!(
+                (edge.kind, edge.status),
+                (EdgeKind::Judged, Some(ContinuityStatus::Warn))
+            );
+            assert_eq!(edge.worst.expect("judged").level, Continuity::G0);
+            assert!((edge.max[0].expect("a gap") - 0.02).abs() < 1e-12);
+            assert!(edge.samples.iter().all(|s| s.angle < 1e-12), "{edge:?}");
+            assert_eq!(edge.faces.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn the_shorter_open_edge_lies_along_the_longer_and_one_farther_than_a_hundredth_of_it_along_none() {
+    let (world, [one, other]) = two_sheets(0.02, 15.0, true);
+    let joints = world.open_joints(&all_bodies(&world));
+    assert_eq!(joints.len(), 1);
+    assert_eq!((joints[0].edge, joints[0].beside), (one, other));
+    // A hundredth of 10 mm is 0.1 mm.
+    let (world, _) = two_sheets(0.11, 10.0, true);
+    assert!(world.open_joints(&all_bodies(&world)).is_empty());
+    // The edges of one face are never joined with each other, and an edge of two faces is not open.
+    let (world, ..) = hinge(0.0);
+    assert!(world.open_joints(&all_bodies(&world)).is_empty());
 }
 
 /// The width of the sheets of [`cubic_sheets`] along x, and how far each reaches from their joint.
@@ -329,4 +494,16 @@ fn an_edge_on_the_end_of_a_surface_is_judged_by_the_derivatives_of_its_faces_not
         lo < 0.0 && 0.0 < hi,
         "the third derivative at the places of the curve runs from {lo} to {hi}"
     );
+}
+
+#[test]
+fn the_sharpest_place_of_a_fold_is_on_it_with_its_angle_and_an_open_edge_has_none() {
+    let fold = 0.5;
+    let (world, shared, open) = hinge(fold);
+    let (at, angle) = world.edge(shared).sharpest_place(4).expect("two faces");
+    assert!((angle - fold).abs() < 1e-12);
+    // The angle is the same all along: a place of the edge.
+    let edge = world.edge(shared);
+    assert!((edge.t0()..=edge.t1()).contains(&at), "{at}");
+    assert_eq!(world.edge(open).sharpest_place(4), None);
 }

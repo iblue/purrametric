@@ -13,7 +13,7 @@
       "vertices": 20,
       "genus": 0,
       "volume": 0.0,
-      "area": 21261.568149295217,
+      "area": 21261.568149295774,
       "centroid": [
         -19.875843823877272,
         -3.752749362169229,
@@ -50,21 +50,21 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 19144.3402394459,
+      "area": 19157.786568599066,
       "centroid": [
-        -17.499995595434502,
-        -5.338961485722714,
-        -1.9847999669594856
+        -17.499992529788653,
+        -5.33651400022404,
+        -1.9847833674217057
       ],
       "min": [
-        -88.00002434082228,
-        -10.97310291499815,
-        -70.23504821196495
+        -88.00003144803655,
+        -10.973026494939461,
+        -70.23501109150823
       ],
       "max": [
-        53.000033149953275,
-        0.2951799435527212,
-        66.26544827804598
+        53.000046388459246,
+        0.29999849449138216,
+        66.26544435666482
       ],
       "faceNames": [
         "MeowNurbs 1 · Face(Sketch 4 / InterpolatingSpline 1, Sketch 5 / InterpolatingSpline 1, SpatialSketch 1 / InterpolatingSpline 1, SpatialSketch 2 / Line 1)"
@@ -75,8 +75,8 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 196,
-        "Projections": 56
+        "CurveEvaluations": 234,
+        "Projections": 62
       }
     },
     {
@@ -86,7 +86,7 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "LeafCopies": 1
+        "LeafCopies": 2
       }
     },
     {
@@ -96,13 +96,13 @@
     {
       "feature": "Sketch 3",
       "counters": {
-        "LeafCopies": 1
+        "LeafCopies": 2
       }
     },
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 2784,
+        "CurveEvaluations": 4211,
         "MatrixRounds": 90,
         "QuadratureIntervals": 22,
         "SurfaceEvaluations": 540
@@ -125,33 +125,33 @@
     {
       "feature": "Sketch 5",
       "counters": {
-        "LeafCopies": 1,
+        "LeafCopies": 2,
         "MatrixRounds": 2
       }
     },
     {
       "feature": "SpatialSketch 1",
       "counters": {
-        "LeafCopies": 1
+        "LeafCopies": 2
       }
     },
     {
       "feature": "SpatialSketch 2",
       "counters": {
-        "LeafCopies": 1
+        "LeafCopies": 2
       }
     },
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 23582,
+        "CurveEvaluations": 33283,
         "Fits": 4,
-        "MatrixRounds": 1016,
-        "NewtonSolves": 4534,
-        "NewtonSteps": 6040,
+        "MatrixRounds": 818,
+        "NewtonSolves": 4106,
+        "NewtonSteps": 5710,
         "Projections": 37,
-        "QuadratureIntervals": 144,
-        "SurfaceEvaluations": 27688
+        "QuadratureIntervals": 396,
+        "SurfaceEvaluations": 31690
       }
     }
   ]

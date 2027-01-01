@@ -33,7 +33,6 @@ pub(crate) mod flatten;
 pub(crate) mod flip;
 pub(crate) mod freeze;
 pub(crate) mod mirror;
-pub(crate) mod motion;
 pub(crate) mod set_position;
 pub(crate) mod sharpness;
 pub(crate) mod slide;

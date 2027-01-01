@@ -7,7 +7,7 @@ use std::f64::consts::TAU;
 use pm_geometry::{Circle, Circle2, Curve, Frame, Frame2, Line, PCurve, Plane, Surface};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2};
 
-use super::super::{MeowBeside, MeowEdge};
+use super::super::{MeowBeside, MeowEdge, MeowEdgeKind};
 use super::*;
 
 /// The circle of `radius` about the z axis at the height `z`, counterclockwise about z from the x axis.
@@ -44,7 +44,7 @@ fn ring(
         curve: circle_curve(radius, z),
         t0: 0.0,
         t1: TAU,
-        beside,
+        kind: MeowEdgeKind::Chosen { beside },
     };
     let src = MeowSource {
         edges: vec![
@@ -146,7 +146,7 @@ fn segment(a: Vec3, b: Vec3) -> MeowEdge {
         curve: Curve::Line(Line::new(a, d.normalized().expect("apart"))),
         t0: 0.0,
         t1: d.length(),
-        beside: None,
+        kind: MeowEdgeKind::Chosen { beside: None },
     }
 }
 
@@ -171,7 +171,7 @@ fn a_vertex_is_a_joint_where_the_rim_runs_on_and_bends_otherwise_a_meeting() {
             curve: Curve::Circle(Circle::new(frame, 5.0)),
             t0: 0.0,
             t1: 0.25 * TAU,
-            beside: None,
+            kind: MeowEdgeKind::Chosen { beside: None },
         }
     };
     let src = MeowSource {

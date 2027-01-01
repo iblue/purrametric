@@ -2000,15 +2000,14 @@ describe('what a snap means', () => {
 
   it('makes a line perpendicular at the foot on a line', () => {
     const constraints = constraintsOf(lineTo(snapped(5, 0, offered({ type: 'foot', curve: 7, round: false }))));
-    expect(constraints[1]).toMatchObject({ type: 'perpendicular', lineB: named(7) });
+    expect(constraints[1]).toMatchObject({ type: 'perpendicular', curveB: named(7) });
   });
 
-  it('runs a line through the centre at the foot on a circle', () => {
+  it('makes a line perpendicular at the foot on a circle', () => {
     const constraints = constraintsOf(lineTo(snapped(5, 0, offered({ type: 'foot', curve: 7, round: true }))));
-    expect(constraints[1]).toMatchObject({
-      type: 'pointOnCurve',
-      point: { type: 'pointOf', curve: 7, role: 'center' },
-    });
+    expect(constraints).toHaveLength(2);
+    expect(constraints[0]).toEqual({ type: 'pointOnCurve', point: created(1), curve: named(7) });
+    expect(constraints[1]).toMatchObject({ type: 'perpendicular', curveB: named(7) });
   });
 
   it('puts a point on the middle of an edge', () => {
@@ -2016,16 +2015,25 @@ describe('what a snap means', () => {
     expect(constraints).toEqual([{ type: 'midpoint', point: created(1), curve: named(7) }]);
   });
 
-  it('starts a line on the centre or the middle of an edge, a point of its reference geometry', () => {
-    for (const [type, role] of [
-      ['center', 'center'],
-      ['arcMiddle', 'mid'],
+  it('starts a line on the centre, the middle or an outermost point of an edge, a point of its reference geometry', () => {
+    for (const [offer, role] of [
+      [{ type: 'center', curve: 7 }, 'center'],
+      [{ type: 'arcMiddle', curve: 7 }, 'mid'],
+      [{ type: 'outermost', curve: 7, end: 'start' }, 'start'],
+      [{ type: 'outermost', curve: 7, end: 'end' }, 'end'],
     ] as const) {
-      const ops = lineTo(snapped(5, 0, offered({ type, curve: 7 })));
+      const ops = lineTo(snapped(5, 0, offered(offer)));
       const line = ops.find((op) => op.type === 'addEntity');
       expect(line).toMatchObject({ geometry: { end: { type: 'pointOf', curve: 7, role } } });
       expect(ops.filter((op) => op.type === 'addPoint')).toHaveLength(1);
     }
+  });
+
+  it('starts a line where a curve of the model pierces the plane, named by the place', () => {
+    const ops = lineTo(snapped(5, 0, offered({ type: 'pierce', curve: 7 })));
+    const end = { type: 'pierce', curve: 7, near: { type: 'place', at: [5, 0, 0] } };
+    expect(ops.find((op) => op.type === 'addEntity')).toMatchObject({ geometry: { end } });
+    expect(constraintsOf(ops)).toEqual([]);
   });
 
   it('makes the relations of how a line lies from its start', () => {
@@ -2036,7 +2044,7 @@ describe('what a snap means', () => {
       ],
       [
         { kind: 'perpendicular', curve: 7, turn: 0 },
-        { type: 'perpendicular', lineB: named(7) },
+        { type: 'perpendicular', curveB: named(7) },
       ],
       [
         { kind: 'tangent', curve: 7, turn: 0 },
@@ -2522,12 +2530,14 @@ describe('the tools on the turns of a Surface Sketch', () => {
     expect(endingOn({ type: 'tangent', curve: 6 })).toEqual([
       { type: 'tangent', curveA: lineToCurve, curveB: copyOfCircle },
     ]);
-    expect(endingOn({ type: 'foot', curve: 4, round: false })).toEqual([
-      { type: 'perpendicular', lineA: lineToCurve, lineB: copyOfLine },
+    expect(constraintsOf(lineTo(free(45, 9, { kind: 'perpendicular', curve: 6, turn: 1 })))).toEqual([
+      { type: 'perpendicular', curveA: line, curveB: copyOfCircle },
     ]);
-    const center = turned({ type: 'pointOf', curve: 6, role: 'center' }, 1);
+    expect(endingOn({ type: 'foot', curve: 4, round: false })).toEqual([
+      { type: 'perpendicular', curveA: lineToCurve, curveB: copyOfLine },
+    ]);
     expect(endingOn({ type: 'foot', curve: 6, round: true })).toEqual([
-      { type: 'pointOnCurve', point: center, curve: lineToCurve },
+      { type: 'perpendicular', curveA: lineToCurve, curveB: copyOfCircle },
     ]);
   });
 

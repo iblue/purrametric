@@ -7,8 +7,8 @@ mod interop_support;
 
 use interop_support::{assert_near, last, regenerated, volume};
 use pm_analysis::prelude::*;
-use pm_analysis::{ContinuityStatus, ContinuityTolerances, Element};
-use pm_geometry::{Continuity, CurveEval};
+use pm_analysis::{ContinuityStatus, Element};
+use pm_geometry::{Continuity, ContinuityTolerances, CurveEval};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, acos, atan2, cos, sin};
 use pm_subd::SubdFaces;
 use pm_testing::{PLACE_TOLERANCE, VOLUME_TOLERANCE, mesh_measures, mesh_triangles, pebble_cage, saddle_cage};

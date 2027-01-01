@@ -32,10 +32,10 @@ A sheet of planar walls joined smoothly by circular cylindrical bands and spheri
 
 For rolling bands between curved walls the two contacts can cover different intervals of the same spine. A skew cut through a band leaves a short interval between its projected endpoints. Collapsing the whole section to a Point would break both adjacent walls.
 
-1. Offset the surviving wall groups towards the centres. Each disappearing band must have exactly two distinct surviving neighbours.
+1. Offset the surviving wall groups towards the centres. Each disappearing band must have exactly two distinct surviving neighbours. A band that goes on from it along the same spine disappears as well and is no neighbour: a round over several Edges is a chain of bands, each with its own pair of walls.
 2. Knit the rims of the wall groups. Require one joined Edge per band between the expected pair of wall Faces. Check the multiset of pairs, including repeated pairs. The search intersects boundary Curves only. The final solid still undergoes topology and Face crossing checks.
-3. Match each original rim Vertex by its offset along both incident normals. Require a unique image in tolerance and the same result from each side. Each oriented rim Edge must have one image between distinct matched Vertices, and every free Edge must be accounted for once.
-4. Use the same ruled side as for a regular offset between each Edge and its image, including a skew section and its short spine interval. A further offset beyond the centres still requires a valid continuation of the sharp sheet. A split corner on that sheet can prevent continuation.
+3. Match each original rim Vertex by its offset along both incident normals. Require a unique image in tolerance and the same result from each side. Each oriented rim Edge must have one image between distinct matched Vertices, and every free Edge must be accounted for once. The exception is the end of a band square to its spine: every place of that section has the same centre, its image is that Vertex.
+4. Use the same ruled side as for a regular offset between each Edge and its image, including a skew section and its short spine interval. The side of a square section is the sector about its centre, as for planar walls. A further offset beyond the centres still requires a valid continuation of the sharp sheet. A split corner on that sheet can prevent continuation.
 
 For n rim Edges the Vertex index and correspondence maps occupy O(n) space. Building the index and maps costs O(n log n) plus the local candidate comparisons. Intersecting the rims costs one Curve intersection per candidate pair, quadratic in the worst case.
 
@@ -99,6 +99,18 @@ An incomplete search cannot establish uniqueness. Propagate a failure if geometr
 ## Limits
 
 The direct recovery uses one cycle of plane supports and spherical joints. Other arrangements still use the existing layer removal and patching algorithms. This implements the constrained construction above. A general search over arbitrary gaps with multiple Loops, repeated supports and different radii remains open. Its search space includes up to n(n − 1)/2 pairs and n(n − 1)(n − 2)/6 triples of n distinct Faces, potentially with multiple intersection branches.
+
+Close to the ball radius r, but not at it, a wall over a round can still fail. The part of report 2026-12-27-210724 (r = 1 mm, a round over four Edges, thickened to the side of its centres) shows the range. The offset at a thickness t below r leaves rounds of the radius r − t, and beyond r the sharp sheet continues by t − r only. What is left there is a sliver, and no rule says yet when it counts as the limiting sheet itself.
+
+| Thickness | Result |
+|---|---|
+| 0.2, 0.5, 0.9 mm | Builds |
+| 0.95, 0.98, 0.99, 0.995, 0.999 mm | `Check.EdgeTooShort` |
+| 0.9999 mm | `Operation.Thicken.SurfaceEnds` |
+| 0.99999, 1.0 mm | Builds through the centres |
+| 1.00001 mm | `Check.EdgeTooShort`, after 99 s in a debug build |
+| 1.001 mm | `Operation.Thicken.SurfaceEnds` |
+| 1.1, 1.5 mm | Builds |
 
 ## Verification
 

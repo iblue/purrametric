@@ -133,6 +133,24 @@ pub(super) fn table_at(tb: &[(f64, f64)], t: f64) -> f64 {
     a.1 + (b.1 - a.1) * f
 }
 
+/// The parameter at the share `share` of a piece's table of (parameter, share), linear between its entries.
+///
+/// # Preconditions
+/// The table has at least two entries and its shares rise from 0 to 1; `share` lies in [0, 1].
+pub(super) fn parameter_at(table: &[(f64, f64)], share: f64) -> f64 {
+    let n = table.len();
+    let i = table
+        .partition_point(|q| {
+            compare_exact(q.1, share, "shares of one table, which rise from entry to entry") == Ordering::Less
+        })
+        .clamp(1, n - 1);
+    let ((t0, s0), (t1, s1)) = (table[i - 1], table[i]);
+    match compare_exact(s1, s0, "two shares of one table as computed: equal ones are no step") {
+        Ordering::Greater => t0 + (t1 - t0) * (share - s0) / (s1 - s0),
+        Ordering::Less | Ordering::Equal => t0,
+    }
+}
+
 impl Sides {
     /// The four sides between the corners `corners` (their pieces' starts).
     fn new(src: &MeowSource, chain: &[FillEdge], corners: &[usize]) -> Sides {

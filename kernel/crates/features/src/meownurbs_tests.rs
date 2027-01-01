@@ -1,11 +1,13 @@
 //! Tests of the meowNURBS feature over the part: its parameters and references, what it consumes, the checks before
 //! the operation (the strength, a point entity in the boundary or as a guide, guides of a fill by the thin plate), that a
-//! failure of the fill reaches the part as the error of the operation, and the dome the thin plate puts on open walls.
+//! failure of the fill reaches the part as the error of the operation, the dome the thin plate puts on open walls, and the cap on
+//! a chosen net with what it misses.
 
+use pm_geometric_algorithms::NetSpace;
 use pm_geometry::Continuity;
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::Vec3;
-use pm_operations::MEOW_STRENGTH_DEFAULT;
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_operations::{GapClosing, MEOW_STRENGTH_DEFAULT};
 use pm_sketch::{EntityGeometry, PointEntity, SketchEdit, SketchError};
 
 use crate::piece_tests::{hash, middles};
@@ -13,8 +15,8 @@ use crate::planar_tests::{at_height, box_walls, edges_where, last, new_part};
 use crate::tests::{created, rectangle};
 use crate::tool_tests::{reference, sketch_on};
 use crate::{
-    BasePlane, Fairing, Feature, FeatureError, MeowBoundary, MeowNurbsFeature, OperationError, OperationKind,
-    ParameterError, Part,
+    BasePlane, Fairing, Feature, FeatureError, FeatureWarning, MeowBoundary, MeowNurbsFeature, OperationError,
+    OperationKind, ParameterError, Part, State,
 };
 
 /// Every reference of `references` with the continuity `continuity`.
@@ -108,6 +110,65 @@ fn the_rim_of_open_walls_gets_a_curved_cap_of_its_own() {
 }
 
 #[test]
+fn a_chosen_net_lays_the_cap_on_it_and_warns_of_what_it_misses() {
+    let mut part = box_walls();
+    let rim = rim(&part);
+    let boundary = pieces(rim.iter().map(|name| reference(&part, name)).collect(), Continuity::G1);
+    let name = part.new_feature_name(Token::MeowNurbs);
+    let on = |degree| {
+        MeowNurbsFeature::new(name.clone(), boundary.clone(), Vec::new(), 0.0)
+            .with_net(Some(NetSpace { degree, spans: [1, 1] }))
+    };
+    let at = part.insert(Feature::MeowNurbs(on([5, 5])));
+    part.regenerate(at).expect("a cap");
+    let state = part.state_after(at).expect("computed");
+    let cap = *state.bodies().last().expect("the cap");
+    let face = state.world().body(cap).faces().next().expect("a face");
+    assert_eq!(NetSpace::of(face.surface()).map(|space| space.degree), Some([5, 5]));
+    // At a corner of the rim the net is to stand upright along both walls, which no regular net does.
+    let warned = part.warnings(at);
+    assert!(!warned.is_empty(), "the net misses the walls at the corners");
+    for warning in warned {
+        let FeatureWarning::ContinuityMissed { edge, order, measured } = warning else {
+            panic!("{warning:?}")
+        };
+        assert!(rim.contains(edge) && *order == Continuity::G1 && *measured > 0.0);
+    }
+    // The space is checked as that of a Freeform.
+    part.replace(at, Feature::MeowNurbs(on([0, 5])));
+    let error = part.regenerate(at).expect_err("a net has a degree").error;
+    let FeatureError::Parameter(ParameterError::DegreeOutOfRange { value: 0 }) = error else {
+        panic!("{error:?}")
+    };
+}
+
+#[test]
+fn a_gap_the_fill_closes_by_itself_is_a_warning_with_its_length_and_the_two_pieces() {
+    let mut part = box_walls();
+    let names = rim(&part);
+    let length_of = |state: &State, name: &Name| {
+        let world = state.world();
+        let mut edges = state.bodies().iter().flat_map(|&body| world.body(body).edges());
+        let edge = edges.find(|e| e.name() == Some(name)).expect("an edge of the rim");
+        edge.start()
+            .expect("open")
+            .point()
+            .dist(edge.end().expect("open").point())
+    };
+    let left_out = length_of(last(&part), &names[3]);
+    let sides: Vec<Reference> = names.iter().map(|name| reference(&part, name)).collect();
+    let whole = meow(&mut part, pieces(sides.clone(), Continuity::G0), Vec::new(), 0.5).expect("a fill");
+    assert_eq!(part.state_after(whole).expect("computed").warnings(), &[]);
+    let at = meow(&mut part, pieces(sides[..3].to_vec(), Continuity::G0), Vec::new(), 0.5).expect("a fill");
+    let [FeatureWarning::BoundaryGapClosed(gap)] = part.state_after(at).expect("computed").warnings() else {
+        panic!("one warning of a gap");
+    };
+    assert_eq!(gap.closing, GapClosing::Line);
+    assert!((gap.length - left_out).abs() < LINEAR_RESOLUTION);
+    assert!(gap.between[0] != gap.between[1] && gap.between.iter().all(|name| names[..3].contains(name)));
+}
+
+#[test]
 fn a_boundary_that_branches_fails_in_the_operation_with_the_names_it_reports() {
     let mut part = box_walls();
     let rim = rim(&part);
@@ -130,12 +191,21 @@ fn a_boundary_that_branches_fails_in_the_operation_with_the_names_it_reports() {
     };
     // The objects are the names the error carries, translated by nothing: they are names of the input already.
     match meow {
-        pm_operations::MeowError::NotClosed(source) => assert_eq!(failure.objects, vec![source.clone()]),
+        pm_operations::MeowError::NotClosed(open) => {
+            assert!(failure.objects.iter().eq(open.sources()));
+            assert_eq!(failure.position, Some(open.at));
+        }
+        pm_operations::MeowError::OverGap(gap, _) => {
+            assert_eq!(failure.objects, gap.between);
+            assert_eq!(failure.position, Some(gap.at));
+        }
         pm_operations::MeowError::NotAChain(sources) => {
             assert_eq!(&failure.objects, sources);
             assert!(sources.contains(&upright), "{sources:?}");
         }
-        pm_operations::MeowError::TooManyChains | pm_operations::MeowError::Fill(_) => {
+        pm_operations::MeowError::TooManyChains
+        | pm_operations::MeowError::Fill(_)
+        | pm_operations::MeowError::Net(_) => {
             assert!(failure.objects.is_empty())
         }
     }

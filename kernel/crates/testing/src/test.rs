@@ -13,6 +13,10 @@
 //!   feature = "Extrude 1"
 //!   error = "Parameter.LengthNotPositive"
 //!
+//!   [[warns]]                     # the feature must be built and say this, with this code
+//!   feature = "MeowNURBS 1"
+//!   warning = "Meow.GapClosedByLine"
+//!
 //!   [[bodies]]                    # per body of the last computed state, by the text of its name
 //!   name = "Extrude 1 · Body()"
 //!   faces = 6                     # also shells, edges, vertices and genus
@@ -20,6 +24,9 @@
 //!   area = 2800.0
 //!   centroid = [20.0, 10.0, 5.0]
 //!   face_names = ["…"]
+//!   [bodies.curvature_swings]     # how often the mean curvature of each of its faces may swing along any line of its
+//!   along_u = 1                   # parameters: at most once where u runs,
+//!   along_v = 0                   # not at all where v runs
 //!
 //!   [budget]                      # the bounds of the work and the time, see the budgets
 //!   surface_evaluations = 20000
@@ -40,6 +47,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use pm_geometry::ParameterAxis;
 use pm_protocol::testing::{BodySnapshot, Snapshot, TestOutcome};
 use serde::{Deserialize, Serialize};
 
@@ -90,6 +98,13 @@ pub enum Expectation {
         /// The code of the error, e.g. `Parameter.LengthNotPositive`.
         error: String,
     },
+    /// The feature with this name must be built and say a warning of this code. Other warnings are not looked at.
+    Warns {
+        /// The text of the name of the feature, e.g. `MeowNURBS 1`.
+        feature: String,
+        /// The code of the warning, e.g. `Meow.GapClosedByLine`.
+        warning: String,
+    },
     /// Exactly so many objects of the kind in the body.
     Count {
         /// The text of the name of the body.
@@ -133,6 +148,16 @@ pub enum Expectation {
         body: String,
         /// The centroid.
         centroid: [f64; 3],
+    },
+    /// On no face of the body the mean curvature swings more often along any of the lines of its parameters that are
+    /// looked at ([`crate::most_curvature_swings`]).
+    CurvatureSwings {
+        /// The text of the name of the body.
+        body: String,
+        /// The parameter that runs along the lines.
+        along: ParameterAxis,
+        /// The number of swings that are allowed on each of them.
+        most: usize,
     },
 }
 
@@ -198,6 +223,8 @@ struct TestFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     fails: Option<FailsFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    warns: Vec<WarnsFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<BodyFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     budget: Option<toml::Table>,
@@ -209,6 +236,14 @@ struct TestFile {
 struct FailsFile {
     feature: String,
     error: String,
+}
+
+/// An expected warning as written.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WarnsFile {
+    feature: String,
+    warning: String,
 }
 
 /// The expectations of one body as written.
@@ -234,10 +269,32 @@ struct BodyFile {
     area: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     centroid: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    curvature_swings: Option<SwingsFile>,
+}
+
+/// The swings allowed on every line of the parameters as written: where u runs and where v runs, each only where a
+/// number is given.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SwingsFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    along_u: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    along_v: Option<usize>,
+}
+
+impl SwingsFile {
+    /// The given numbers with the parameter that runs along their lines.
+    fn most(&self) -> impl Iterator<Item = (ParameterAxis, usize)> + '_ {
+        [(ParameterAxis::U, self.along_u), (ParameterAxis::V, self.along_v)]
+            .into_iter()
+            .filter_map(|(along, most)| Some((along, most?)))
+    }
 }
 
 impl TestFile {
-    /// The expectations in the order of the file: the failure, then per body its counts, genus, names and figures.
+    /// The expectations in the order of the file: the failure, the warnings, then per body its counts, genus, names and figures.
     fn expectations(self) -> Vec<Expectation> {
         let mut list = Vec::new();
         if let Some(f) = self.fails {
@@ -246,6 +303,10 @@ impl TestFile {
                 error: f.error,
             });
         }
+        list.extend(self.warns.into_iter().map(|w| Expectation::Warns {
+            feature: w.feature,
+            warning: w.warning,
+        }));
         for b in self.bodies {
             let counts = [
                 (CountedKind::Shell, b.shells),
@@ -292,6 +353,12 @@ impl TestFile {
                     centroid,
                 });
             }
+            let swings = b.curvature_swings.iter().flat_map(SwingsFile::most);
+            list.extend(swings.map(|(along, most)| Expectation::CurvatureSwings {
+                body: b.name.clone(),
+                along,
+                most,
+            }));
         }
         list
     }
@@ -390,11 +457,13 @@ pub fn proposed_expectations(description: &str, snapshot: &Snapshot) -> Result<S
             volume: b.solid.then_some(b.volume),
             area: Some(b.area),
             centroid: b.solid.then_some(b.centroid),
+            curvature_swings: None,
         })
         .collect();
     let file = TestFile {
         description: description.to_string(),
         fails,
+        warns: Vec::new(),
         bodies,
         budget: None,
     };
@@ -489,7 +558,9 @@ mod tests {
         fs::write(
             dir.join("extrude/blind/box.test.toml"),
             "description = \"a box\"\n[fails]\nfeature = \"Extrude 1\"\nerror = \"Parameter.LengthNotPositive\"\n\
-             [[bodies]]\nname = \"B\"\nfaces = 6\nvertices = 8\ngenus = 0\nvolume = 1.5\ncentroid = [1.0, 2.0, 3.0]\n",
+             [[warns]]\nfeature = \"Sketch 1\"\nwarning = \"X.Y\"\n\
+             [[bodies]]\nname = \"B\"\nfaces = 6\nvertices = 8\ngenus = 0\nvolume = 1.5\ncentroid = [1.0, 2.0, 3.0]\n\
+             curvature_swings.along_v = 2\n",
         )
         .expect("writes");
         fs::write(dir.join("a.part.json"), "{}").expect("writes");
@@ -510,6 +581,10 @@ mod tests {
                     feature: "Extrude 1".to_string(),
                     error: "Parameter.LengthNotPositive".to_string()
                 },
+                Expectation::Warns {
+                    feature: "Sketch 1".to_string(),
+                    warning: "X.Y".to_string()
+                },
                 Expectation::Count {
                     body: body(),
                     kind: CountedKind::Face,
@@ -528,6 +603,11 @@ mod tests {
                 Expectation::Centroid {
                     body: body(),
                     centroid: [1.0, 2.0, 3.0]
+                },
+                Expectation::CurvatureSwings {
+                    body: body(),
+                    along: ParameterAxis::V,
+                    most: 2
                 },
             ]
         );
@@ -644,11 +724,14 @@ mod tests {
         fs::write(dir.join("a.test.toml"), "description = \"x\"\n").expect("writes");
         assert!(matches!(PartTest::discover(&dir), Err(DiscoveryError::NoPart(_))));
         fs::write(dir.join("a.part.json"), "{}").expect("writes");
-        fs::write(dir.join("a.test.toml"), "description = \"x\"\nunknown = 1\n").expect("writes");
-        assert!(matches!(
-            PartTest::discover(&dir),
-            Err(DiscoveryError::Expectations(..))
-        ));
+        for written in [
+            "unknown = 1\n",
+            "[[bodies]]\nname = \"B\"\ncurvature_swings.along_u = -1\n",
+        ] {
+            fs::write(dir.join("a.test.toml"), format!("description = \"x\"\n{written}")).expect("writes");
+            let read = PartTest::discover(&dir);
+            assert!(matches!(read, Err(DiscoveryError::Expectations(..))), "{written}");
+        }
         fs::remove_dir_all(&dir).expect("removes");
     }
 

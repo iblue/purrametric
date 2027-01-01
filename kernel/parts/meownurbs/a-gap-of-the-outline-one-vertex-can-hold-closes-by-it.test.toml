@@ -1,0 +1,14 @@
+description = "The outline of a wall between two pipes, whose last line ends 0.0003 mm beside its first arc: one Vertex holds both ends, and the fill says so."
+
+[[warns]]
+feature = "MeowNurbs 1"
+warning = "Meow.GapClosedByVertex"
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 8
+vertices = 8
+genus = 0
+area = 258.69341474394554

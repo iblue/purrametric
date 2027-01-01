@@ -16,7 +16,7 @@ use pm_numerics::StableHasher;
 
 use crate::NO_RANK;
 use crate::keys::{self, NameKey};
-use crate::link::{Evidence, Link, LinkKind};
+use crate::link::{Evidence, Link};
 use crate::order;
 use crate::token::Token;
 
@@ -191,6 +191,21 @@ impl Name {
         Name::from_body(NameBody::Created { creator, role, sources })
     }
 
+    /// The chart naming a connected subdivision Face, or `None` for any other name.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn subd_seed(&self) -> Option<&Name> {
+        match self.body() {
+            NameBody::Created {
+                creator,
+                role: Token::SubdFace,
+                sources,
+            } if sources.is_empty() => Some(creator),
+            _ => None,
+        }
+    }
+
     /// The instance `index` of the pattern `pattern`, a feature or an object of a sketch: `<pattern> / Instance i /
     /// Instance j`, both counted from 1, the second 1 where there is one direction. What the pattern repeats there is
     /// named `Copy` of its original in this instance ([`Name::created`]).
@@ -348,6 +363,36 @@ impl Name {
     pub fn holds(&self, other: &Name) -> bool {
         let own = self.parts();
         other.parts().iter().all(|part| own.binary_search(part).is_ok())
+    }
+
+    /// Whether this names an edge of the face that a blend made from `edge`: one of its faces was created in the role
+    /// [`Token::Blend`] with `edge` among its sources. The blend runs along `edge` as far as it reaches; where it
+    /// takes `edge` whole, that edge no longer exists, and the edges of its face lie beside where it was.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let [fillet, wall, floor, edge] = [1, 2, 3, 4].map(|k| Name::numbered(None, Token::Face, k));
+    /// let round = Name::created(fillet, Token::Blend, vec![edge.clone()]);
+    /// let contact = Name::edge(vec![round.clone(), wall.clone()]);
+    /// assert!(contact.borders_blend_of(&edge));
+    /// assert!(!contact.borders_blend_of(&wall));
+    /// assert!(!Name::edge(vec![wall, floor]).borders_blend_of(&edge));
+    /// assert!(!round.borders_blend_of(&edge), "a face is no edge");
+    /// ```
+    ///
+    /// # Cost
+    /// Two faces per part of the name, and a comparison per source of theirs.
+    pub fn borders_blend_of(&self, edge: &Name) -> bool {
+        let is_its_blend = |face: &Name| match face.stem().body() {
+            NameBody::Created { role, sources, .. } => *role == Token::Blend && sources.contains(edge),
+            _ => false,
+        };
+        self.parts().iter().any(|part| match part.stem().body() {
+            NameBody::Edge { faces } => faces.iter().any(is_its_blend),
+            _ => false,
+        })
     }
 
     /// Every choice of one name from each of `places`, the names of a choice in the order of the places, the choices in
@@ -667,7 +712,16 @@ impl Name {
     /// assert!(!edge(piece(1)).has_links_of(&edge(side.clone())));
     /// ```
     pub fn has_links_of(&self, other: &Name) -> bool {
-        self.same_node(other) || self.links_within() == other.links_within()
+        let told = |name: &Name| {
+            let mut links: Vec<_> = name
+                .links_within()
+                .into_iter()
+                .map(|link| (link.kind(), link.feature().clone()))
+                .collect();
+            links.sort();
+            links
+        };
+        self.same_node(other) || told(self) == told(other)
     }
 
     /// Whether the name tells the same as `other`: it is equal to it, and its links, with those of the names it is made
@@ -709,8 +763,29 @@ impl Name {
         self.same_node(other) || (self.hash() == other.hash() && order::tell_the_same(self, other))
     }
 
-    /// The kind and the feature of every link of the name and of the names it is made of, sorted.
-    fn links_within(&self) -> Vec<(LinkKind, Name)> {
+    /// Every link of the name and of the names it is made of, at any depth, in the order of a walk from the outside in;
+    /// [`Name::links`] gives only the outer ones.
+    ///
+    /// # Returns
+    /// The links; one that occurs several times in the name occurs as often here.
+    ///
+    /// # Cost
+    /// O(nodes of the name).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
+    ///
+    /// let side = Name::created(Name::numbered(None, Token::Extrude, 1), Token::Side, vec![]);
+    /// let key = Key { evidence: Evidence::Stored(vec![1]), rank: NO_RANK, ambiguous: false };
+    /// let link = Link::new(LinkKind::Piece, Name::numbered(None, Token::SplitLine, 1), key, None);
+    /// let piece = Name::linked(side, link.clone());
+    /// // The image of the piece is made of it: the link lies within, not outside.
+    /// let image = Name::created(Name::numbered(None, Token::Thicken, 1), Token::Back, vec![piece]);
+    /// assert!(image.links().is_empty());
+    /// assert_eq!(image.links_within(), [&link]);
+    /// ```
+    pub fn links_within(&self) -> Vec<&Link> {
         let mut links = Vec::new();
         let mut stack = vec![self];
         while let Some(name) = stack.pop() {
@@ -724,12 +799,11 @@ impl Name {
                 | NameBody::Vertex { around: names }
                 | NameBody::Merged { parts: names } => stack.extend(names),
                 NameBody::Linked { base, link } => {
-                    links.push((link.kind(), link.feature().clone()));
+                    links.push(link);
                     stack.push(base);
                 }
             }
         }
-        links.sort();
         links
     }
 
@@ -1129,7 +1203,7 @@ mod tests {
     use super::*;
     use crate::FIRST_NUMBER;
     use crate::group::SplitGroup;
-    use crate::link::{Bound, Key, RegionSide};
+    use crate::link::{Bound, Key, LinkKind, RegionSide};
 
     fn feature(kind: Token, k: u32) -> Name {
         Name::numbered(None, kind, k)

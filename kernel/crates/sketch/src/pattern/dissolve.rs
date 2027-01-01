@@ -87,8 +87,8 @@ impl Frame {
         }
         let across = self.firsts.iter().flatten();
         let relations = across.map(|&other| GeometricConstraint::Perpendicular {
-            line_a: other,
-            line_b: line,
+            curve_a: other,
+            curve_b: line,
         });
         let relations = relations.collect();
         self.firsts[axis.index()] = Some(line);

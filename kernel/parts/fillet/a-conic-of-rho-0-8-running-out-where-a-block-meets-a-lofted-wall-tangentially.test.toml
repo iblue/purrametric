@@ -1,0 +1,16 @@
+# Checked against the areas of the sections: a conic fills of the triangle between its contacts and its apex the share
+# ∫ 2t(1 − t) / D² dt over [0, 1], D = (1 − t)² + 2ωt(1 − t) + t², ω = ρ / (1 − ρ). The volumes removed with ρ = 0.2 and
+# ρ = 0.8 are 2.1106 and 0.2268 times that with ρ = 0.5, the shares 2.1109 and 0.2262 times. The counts are those of the
+# circular round.
+description = "The edge between a lofted wall and a block extruded onto it, which ends where both become tangent, with a conic of rho = 0.8 and a ball of r = 2: its band closes there in a point."
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 19
+genus = 0
+volume = 796564.615270002
+area = 60188.17825260652
+centroid = [19.56172005446946, -0.18826530283516973, 28.797690470347394]

@@ -1,4 +1,5 @@
-// Zebra stripes: the reflection of a room of parallel stripes, or isophotes against a light. A kink between faces
+// Zebra stripes: the reflection of a room of parallel stripes that stands in the world or turns with the view, or
+// isophotes against a light. A kink between faces
 // breaks the stripes (not tangent), a jump of curvature bends them sharply (tangent, not curvature continuous).
 import { useUi, useUiContext } from '../../context';
 import { changeEvaluateSettings } from '../../ui-store';
@@ -30,7 +31,8 @@ export function ZebraPanel() {
         stacked
         value={settings.mode}
         options={[
-          { value: 'reflection', label: 'zebra.reflection' },
+          { value: 'world', label: 'zebra.world' },
+          { value: 'view', label: 'zebra.view' },
           { value: 'isophote', label: 'zebra.isophote' },
         ]}
         change={(mode) => change({ mode })}
@@ -49,10 +51,10 @@ export function ZebraPanel() {
         max={STRIPE_WIDTH_PERCENT.max}
         change={(width) => change({ width: width / PERCENT })}
       />
-      {settings.mode === 'reflection' ? (
-        <CheckField label="zebra.turned" checked={settings.turned} change={(turned) => change({ turned })} />
-      ) : (
+      {settings.mode === 'isophote' ? (
         <DirectionField label="zebra.light" value={settings.light} change={(light) => change({ light })} />
+      ) : (
+        <CheckField label="zebra.turned" checked={settings.turned} change={(turned) => change({ turned })} />
       )}
     </EvaluateFrame>
   );

@@ -1,0 +1,14 @@
+description = "The part of a user up to a fill of four Edges in one plane, by the thin plate. Two of them cross 0.002 mm before their common corner and end 0.00023 mm apart: they share one Vertex, which the fill says, and both keep their full length."
+
+[[warns]]
+feature = "MeowNurbs 5"
+warning = "Meow.GapClosedByVertex"
+
+[[bodies]]
+name = "MeowNurbs 5 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 71.2580395451343

@@ -3,7 +3,7 @@
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Frame2, PCurve, Surface};
+use pm_geometry::{Frame2, NormalSide, PCurve, Surface};
 use pm_numerics::{ANGULAR_RESOLUTION, Box2, Vec2, compare_exact, equal_exact, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, Facing, LaneRef};
@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 
 use super::kind::PlaceImages;
 use super::moving::Moving;
+use super::needed::whole_domain;
 
 /// The image of a face under a local operation ([`crate::OperationsWorld::offset_solid`]): the point S(u, v) of its
 /// surface S goes to S′(μ(u, v)) + d · n′(μ(u, v)), with S′ the base surface, μ a map of the parameter plane, d the
@@ -299,21 +300,53 @@ impl FaceImage {
         }
     }
 
-    /// Whether the image of `face` is turned inside out everywhere: the distance uses the base surface up on the side
-    /// the face moves to ([`GeometricAlgorithmsSurface::inverted_by`]: a cylinder towards its axis by its radius or
-    /// more, a sphere towards its centre, a torus towards the middle circle of its tube). Such an image has no surface
-    /// ([`FaceImage::surface_of`] is none), and the face keeps no region.
+    /// Whether the image of `face` is turned inside out everywhere: at every place of the face the distance reaches the
+    /// first centre of curvature of the base surface on the side the face moves to
+    /// ([`GeometricAlgorithmsSurface::inverted_over`]: a cylinder towards its axis by its radius or more, a cone past
+    /// its axis at the widest place of the face). Such an image has no surface ([`FaceImage::surface_of`] is none), and
+    /// the face keeps no region.
     ///
     /// # Cost
     /// O(1); for a round one cross section.
     pub(crate) fn inverts(&self, face: FaceRef<'_>) -> bool {
+        let (base, signed) = self.going(face);
+        base.inverted_over(signed, self.carry.region(face.uv_box()))
+    }
+
+    /// Whether the distance uses up the whole base surface of the image of `face`: a cylinder towards its axis by its
+    /// radius or more, but no cone, which has a wider place beyond every face.
+    ///
+    /// # Cost
+    /// As for [`FaceImage::inverts`].
+    pub(crate) fn uses_up(&self, face: FaceRef<'_>) -> bool {
+        let (base, signed) = self.going(face);
+        let region = if base.is_analytic() {
+            whole_domain(base)
+        } else {
+            self.carry.region(face.uv_box())
+        };
+        base.inverted_over(signed, region)
+    }
+
+    /// How far the base surface of the image of `face` can go to the side the face moves to before nothing is left of
+    /// it over the box `region` of the parameters of the face ([`GeometricAlgorithmsSurface::offset_reach`]).
+    ///
+    /// # Cost
+    /// As for [`FaceImage::inverts`].
+    pub(crate) fn reach_over(&self, face: FaceRef<'_>, region: Box2) -> Option<f64> {
+        let (base, signed) = self.going(face);
+        base.offset_reach(NormalSide::of(signed), self.carry.region(region))
+    }
+
+    /// The base surface of the image of `face`, with the distance along the normal of that surface.
+    fn going<'a>(&'a self, face: FaceRef<'a>) -> (&'a Surface, f64) {
         let base = self.base.as_ref().unwrap_or(face.surface());
         let facing = if self.carry.mirrors() {
             face.facing().reversed()
         } else {
             face.facing()
         };
-        base.inverted_by(self.distance * facing.normal_sign())
+        (base, self.distance * facing.normal_sign())
     }
 
     /// Whether this image and `other` are one image: the same base surface, the same map, the same distance and both

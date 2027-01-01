@@ -1224,6 +1224,24 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
         }
     }
 
+    /// The sections at the ends and the middle of a proof interval and what the unknowns of the layout are there; none
+    /// where one of them has no layout.
+    fn sampled(&self, solutions: &[SectionSolution; 3]) -> Option<([CurvatureStation; 3], [Sample<V>; 3])> {
+        let [a, m, b] = solutions
+            .each_ref()
+            .map(|s| CurvatureStation::at(self.supports, s, self.shape).ok());
+        let stations = [a?, m?, b?];
+        let samples = std::array::from_fn(|i| Sample::new(&solutions[i], &stations[i], &self.model));
+        Some((stations, samples))
+    }
+
+    /// Whether the sections over the proof interval of `solutions` can be enclosed.
+    fn encloses(&self, solutions: &[SectionSolution; 3]) -> bool {
+        let domain = Range::new(solutions[0].u, solutions[2].u);
+        self.sampled(solutions)
+            .is_some_and(|(_, samples)| self.sections(domain, samples).is_some())
+    }
+
     /// The bounds of the fitted row `patches` against the moving section over the proof interval of `solutions`
     /// (its ends and middle), or none where an overlap of a section piece and a patch has no bound or the bound leaves
     /// `within`.
@@ -1272,12 +1290,8 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
             )),
             "the patches must cover a contiguous row in increasing order"
         );
-        let [a, m, b] = solutions
-            .each_ref()
-            .map(|s| CurvatureStation::at(self.supports, s, self.shape).ok());
-        let stations = [a?, m?, b?];
+        let (stations, samples) = self.sampled(&solutions)?;
         let spans = stations[1].arc.spans();
-        let samples = std::array::from_fn(|i| Sample::new(&solutions[i], &stations[i], &self.model));
         let mut sections = self.sections(domain, samples)?;
         let [left, middle, right] = sections.over.lengths.map(|l| l.value());
         let total = left.plus(middle).plus(right);

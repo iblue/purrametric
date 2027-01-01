@@ -891,11 +891,12 @@ describe('glass', () => {
 describe('faces of different bodies that lie on each other', () => {
   const zebra: FaceAnalysis = {
     kind: 'zebra',
-    mode: 'reflection',
+    mode: 'view',
     light: [0, 0, 1],
     stripes: 8,
     width: 0.5,
     turned: false,
+    normals: new Map(),
   };
 
   it('are not looked for among the faces of one body', () => {
@@ -991,11 +992,12 @@ describe('the caps of a section', () => {
     expect(fake.calls).toContain('stencilFunc');
     const zebra: FaceAnalysis = {
       kind: 'zebra',
-      mode: 'reflection',
+      mode: 'view',
       light: [0, 0, 1],
       stripes: 8,
       width: 0.5,
       turned: false,
+      normals: new Map(),
     };
     drawFrame(renderer, { ...frame, section, analysis: zebra });
     fake.used.length = 0;

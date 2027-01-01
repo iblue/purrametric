@@ -1,6 +1,6 @@
 //! The bodies of a subdivision surface ([`crate::OperationsWorld::subd_bodies`]): one body per component of the complex
-//! a cage converts into, its faces on the NURBS surfaces of the complex, its edges on their curves, its vertices at
-//! their points.
+//! a cage evaluates to, with local domains on a shared subdivision Surface, Edges on their iso-curves and
+//! Vertices at their endpoints.
 //!
 //! The complex carries geometry and incidences; what the topology needs beyond them follows from three rules.
 //!
@@ -24,7 +24,7 @@
 
 use std::sync::Arc;
 
-use pm_geometry::{Curve, Line2, PCurve, Surface};
+use pm_geometry::{Curve, Line2, PCurve};
 use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
 use pm_subd::{Complex, ComplexEdge, ComplexFace, SideEdge};
@@ -74,7 +74,7 @@ pub(crate) fn subd_bodies(world: &mut World, complex: &Complex, mut name: impl F
                 let loops = builder.loops(world, complex_face, facing);
                 world.add_face(
                     shell,
-                    Surface::Nurbs(Arc::new(complex_face.surface.clone())),
+                    complex.surface.chart(face),
                     facing,
                     name(SubdCell::Face(face)),
                     None,

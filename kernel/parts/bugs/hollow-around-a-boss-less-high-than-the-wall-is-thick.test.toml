@@ -1,0 +1,19 @@
+description = "A block of 69 × 59.5 × 40 with a boss of radius 8.5 on it, 3 high, open at all its faces but the top of the boss, with a wall of 4. The skin loses the bottom of the wall and ends it at the open top of the block, 3 below. The Hollow is refused, since that wall is uneven."
+
+# Checked by hand: the wall below the top of the boss is a disc of radius 8.5 as thick as the wall, π · 8.5² · 4 =
+# 907.920. Built, it had π · 8.5² · 3 = 680.940.
+
+[fails]
+feature = "Hollow 1"
+error = "Operation.Offset.UnevenWall"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 164900.94020766567
+area = 18651.22122533308
+centroid = [-0.010323473698937912, 0.02064694739787583, 20.088781873810866]

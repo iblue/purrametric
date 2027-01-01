@@ -18,6 +18,7 @@ import {
   SLOT_STATE,
   TABLE_TEXEL,
   THREAD_RELIEF,
+  VIEW_LIGHT,
 } from './common';
 import { SMOOTH_GLASS_ROUGHNESS } from '../looks';
 import { FACE_OVERLAP, SURFACE_DEPTH } from './overlap';
@@ -35,18 +36,46 @@ vec3 quadraticNormal(vec3 linear, vec3 side0, vec3 side1, vec3 side2, vec3 b) {
 `;
 
 /**
+ * What the vertices of the faces hand on for a face analysis beside the surface: nothing, the values of the corner (see
+ * `CornerValueBuffer`), or where the values of the triangle lie (see `LatticeTextures`).
+ */
+export type VertexValues = 'none' | 'corners' | 'lattice';
+
+/** The declarations for each kind of values. */
+const VALUE_DECLARATIONS: Readonly<Record<VertexValues, string>> = {
+  none: '',
+  corners: `layout(location = ${ATTRIBUTE_VALUES}) in vec3 aValues;\nout vec3 vValues;`,
+  lattice: `uniform usampler2D uLatticeTriangles;
+// 1 + the number of the first node of the triangle, 0 for one without values; its level.
+flat out uvec2 vLattice;
+// The weights of the corners at a place of the pixel the triangle covers: the middle of the pixel may lie beyond it.
+centroid out vec3 vPlace;`,
+};
+
+/** The statements that hand on each kind of values. */
+const VALUE_STATEMENTS: Readonly<Record<VertexValues, string>> = {
+  none: '',
+  corners: 'vValues = aValues;',
+  lattice: `int triangle = gl_VertexID / 3;
+  // Beyond the rows of the table lie triangles without values, as in a view that has none.
+  ivec2 texel = ivec2(triangle % SLOT_TEXTURE_WIDTH, triangle / SLOT_TEXTURE_WIDTH);
+  vLattice = texel.y < textureSize(uLatticeTriangles, 0).y ? texelFetch(uLatticeTriangles, texel, 0).xy : uvec2(0);
+  vPlace = vBarycentric;`,
+};
+
+/**
  * The vertex shader of the faces: world position, normal data, the sags of the triangle's sides (`vSag`, in the order
  * of the sides) and the face's state for the fragments. Its position is
- * invariant, so that the passes of glass, which compare depths across programs, see the same depths. With `values`
- * it also hands on the values of a face analysis per corner (see `CornerValueBuffer`) as `vValues`.
+ * invariant, so that the passes of glass, which compare depths across programs, see the same depths. For a face analysis
+ * it also hands on `values`, as `vValues` or as `vLattice` and `vPlace`.
  */
-export function faceVertex(values: boolean): string {
+export function faceVertex(values: VertexValues): string {
   return `${HEADER}
 ${ATTRIBUTES}
 ${SLOT_STATE}
 ${PLACEMENT}
 ${PLACED_STATE}
-${values ? `layout(location = ${ATTRIBUTE_VALUES}) in vec3 aValues;\nout vec3 vValues;` : ''}
+${VALUE_DECLARATIONS[values]}
 invariant gl_Position;
 uniform mat4 uViewProjection;
 out vec3 vWorld;
@@ -75,14 +104,14 @@ void main() {
   vLook = state.y;
   vThread = slotThread(state);
   vFlags = state.w;
-  ${values ? 'vValues = aValues;' : ''}
+  ${VALUE_STATEMENTS[values]}
   gl_Position = uViewProjection * vec4(vWorld, 1.0);
 }
 `;
 }
 
 /** The vertex shader of the shaded faces: see `faceVertex`. */
-export const SURFACE_VERTEX = faceVertex(false);
+export const SURFACE_VERTEX = faceVertex('none');
 
 /** The inputs of the fragment shaders on the vertices of `SURFACE_VERTEX`. */
 export const SURFACE_INPUTS = `
@@ -650,8 +679,8 @@ ${SURFACE_DEPTH}
 ${FACE_OVERLAP}
 uniform mat3 uViewRotation;
 out vec4 outColor;
-// The light upper left in front, a weaker fill lower right, and the ambient light, as for translucent triangles.
-const vec3 MAIN_LIGHT = vec3(-0.35, 0.55, 0.75);
+// The light of the view, a weaker fill lower right, and the ambient light, as for translucent triangles.
+${VIEW_LIGHT}
 const vec3 FILL_LIGHT = vec3(0.6, -0.2, 0.5);
 const float AMBIENT = 0.35;
 const float MAIN_STRENGTH = 0.55;
@@ -667,7 +696,7 @@ void main() {
   float shown = overlapShare(surfaceDepth(vWorld, world, vSag, vBarycentric), bodyNumber(vFlags));
   vec3 n = normalize(uViewRotation * world);
   if (!gl_FrontFacing) n = -n;
-  float lit = AMBIENT + MAIN_STRENGTH * max(dot(n, normalize(MAIN_LIGHT)), 0.0)
+  float lit = AMBIENT + MAIN_STRENGTH * max(dot(n, normalize(VIEW_LIGHT)), 0.0)
     + FILL_STRENGTH * max(dot(n, normalize(FILL_LIGHT)), 0.0);
   vec3 encoded = encodeSrgb(lookTexel(vLook, 0).rgb * lit * shown);
   if (shown == 0.0) discard;
@@ -794,9 +823,8 @@ flat in vec3 vSide2;
 uniform vec3 uColor;
 uniform float uOpacity;
 out vec4 outColor;
-// The main light upper left in front, a weaker fill lower right; their strengths, the ambient light and the light
-// from above.
-const vec3 MAIN_LIGHT = vec3(-0.35, 0.55, 0.75);
+// The light of the view, a weaker fill lower right; their strengths, the ambient light and the light from above.
+${VIEW_LIGHT}
 const vec3 FILL_LIGHT = vec3(0.6, -0.2, 0.5);
 const float AMBIENT = 0.28;
 const float MAIN_STRENGTH = 0.62;
@@ -809,7 +837,7 @@ void main() {
   if (cutAway(vWorld)) discard;
   vec3 n = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
   if (!gl_FrontFacing) n = -n;
-  vec3 main = normalize(MAIN_LIGHT);
+  vec3 main = normalize(VIEW_LIGHT);
   float d = AMBIENT + MAIN_STRENGTH * max(dot(n, main), 0.0) + FILL_STRENGTH * max(dot(n, normalize(FILL_LIGHT)), 0.0)
     + SKY_STRENGTH * max(n.y, 0.0);
   vec3 h = normalize(main + vec3(0.0, 0.0, 1.0));
@@ -870,9 +898,9 @@ uniform vec3 uColor;
 uniform float uOpacityFacing;
 uniform float uOpacityGrazing;
 out vec4 outColor;
-// The light upper left in front. The colour keeps its full strength where the light falls in, and most of it elsewhere,
+// The light of the view. The colour keeps its full strength where the light falls in, and most of it elsewhere,
 // so that the hue stays clean; the highlight is its reflection (Blinn-Phong exponent, strength).
-const vec3 LIGHT = vec3(-0.35, 0.55, 0.75);
+${VIEW_LIGHT}
 const float SHADED_STRENGTH = 0.78;
 const float HIGHLIGHT_EXPONENT = 32.0;
 const float HIGHLIGHT_STRENGTH = 0.28;
@@ -887,7 +915,7 @@ void main() {
   // The light sees the relief of a thread; the opacity, which grows towards the silhouette, the face as it is.
   vec4 relief = threadRelief(vWorld, world, vThread);
   vec3 n = normalize(rotation * relief.xyz);
-  vec3 light = normalize(LIGHT);
+  vec3 light = normalize(VIEW_LIGHT);
   float lit = mix(SHADED_STRENGTH, 1.0, max(dot(n, light), 0.0)) * relief.w;
   float highlight = pow(max(dot(n, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0), HIGHLIGHT_EXPONENT);
   float grazing = pow(1.0 - abs(face.z), GRAZING_EXPONENT);

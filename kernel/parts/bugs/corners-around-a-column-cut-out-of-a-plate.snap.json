@@ -132,12 +132,14 @@
       "counters": {
         "CandidatePairs": 532,
         "Classifications": 663,
-        "CurveEvaluations": 17893,
+        "CurveEvaluations": 19452,
         "CurveSurfaceIntersections": 260,
         "FaceIntersections": 46,
         "IsolationParts": 5828,
         "LeafCopies": 23,
-        "Projections": 7858,
+        "NewtonSolves": 303,
+        "NewtonSteps": 487,
+        "Projections": 7896,
         "RootSteps": 24,
         "SurfaceEvaluations": 2151,
         "SurfaceIntersections": 46

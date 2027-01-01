@@ -2,11 +2,10 @@
 // help for the eye and the pointer: a position on it makes no relation.
 import type { SketchPosition } from '@purrametric/store';
 
+import { roundStep } from '../../round-step';
+
 /** The least distance between lines of the grid on the screen, in CSS pixels: closer, they become a grey area. */
 export const GRID_MIN_PX = 12;
-
-/** The multiples of a power of ten a spacing may be, as on a ruler. */
-const GRID_MULTIPLES: readonly number[] = [1, 2, 5];
 
 /**
  * The most lines of the grid to draw along one axis: a screen of 4K at the least spacing has about 320, so that more
@@ -33,14 +32,7 @@ export interface PlaneBounds {
  * O(1).
  */
 export function gridStep(pixel: number): number {
-  const least = GRID_MIN_PX * pixel;
-  const power = 10 ** Math.floor(Math.log10(least));
-  for (const multiple of GRID_MULTIPLES) {
-    if (multiple * power >= least) {
-      return multiple * power;
-    }
-  }
-  return 10 * power;
+  return roundStep(GRID_MIN_PX * pixel);
 }
 
 /**

@@ -2,9 +2,17 @@
 import type { PlaneChoice } from "./PlaneChoice";
 
 /**
- * The axes of the offset of an entry of a Freeform.
+ * The axes of the offset of an entry of a Freeform, or of a turn or a scaling.
  */
-export type FreeformFrame = { "type": "world" } | { "type": "surface" } | { "type": "plane", 
+export type FreeformFrame = { "type": "world" } | { "type": "surface" } | { "type": "rows" } | { "type": "axes", 
+/**
+ * The first direction; not zero.
+ */
+x: [number, number, number], 
+/**
+ * The direction that gives the plane of the first two; not parallel to `x`.
+ */
+y: [number, number, number], } | { "type": "plane", 
 /**
  * The plane.
  */

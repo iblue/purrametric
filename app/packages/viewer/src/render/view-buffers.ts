@@ -10,6 +10,7 @@ import { SEGMENT_VERTICES, SLOT_STATE_COMPONENTS, SLOT_VERTEX_SLOT, SLOT_VERTEX_
 import {
   CornerValueBuffer,
   FloatTableTexture,
+  LatticeTextures,
   SegmentBuffer,
   type SegmentSource,
   SlotStateTexture,
@@ -19,14 +20,15 @@ import {
 import { THREAD_RECORD_TEXELS } from './shaders/common';
 
 /**
- * What a frame draws of a view: its faces with the slot states and the thread table they read, the values of a face
- * analysis per corner (none where the view has none), its edges, the sides of its triangles (those last uploaded), its
+ * What a frame draws of a view: its faces with the slot states and the thread table they read, the values of the
+ * strain tint per corner and those of the other face analyses over its triangles (none where the view has none), its edges, the sides of its triangles (those last uploaded), its
  * regions and its curves, and the number of bodies its faces belong to. A model view's buffers and an assembly's are
  * such views.
  */
 export interface DrawnView {
   readonly faces: TriangleSource;
   readonly values: CornerValueBuffer | null;
+  readonly lattices: LatticeTextures | null;
   readonly edges: SegmentSource;
   readonly triangleSides: SegmentSource;
   readonly regions: TriangleSource;
@@ -49,13 +51,16 @@ export class ViewBuffers implements DrawnView {
   readonly curves: SegmentBuffer;
   readonly states: SlotStateTexture;
   readonly threads: FloatTableTexture;
-  /** The values of a face analysis per corner of `faces`, those last uploaded with `uploadValues`. */
+  /** The values of the strain tint per corner of `faces`, those last uploaded with `uploadValues`. */
   readonly values: CornerValueBuffer;
+  /** The values of the other face analyses over the triangles of `faces`, those last uploaded. */
+  readonly lattices: LatticeTextures;
   private bodies = 0;
 
   constructor(gl: WebGL2RenderingContext) {
     this.faces = new VertexBuffer(gl, 'corners');
     this.values = new CornerValueBuffer(gl, this.faces);
+    this.lattices = new LatticeTextures(gl);
     this.threads = new FloatTableTexture(gl, THREAD_RECORD_TEXELS);
     this.edges = new SegmentBuffer(gl);
     this.triangleSides = new SegmentBuffer(gl);
@@ -97,7 +102,7 @@ export class ViewBuffers implements DrawnView {
   }
 
   /**
-   * Replaces the values of a face analysis per corner (see `expandCornerValues`) of the uploaded geometry.
+   * Replaces the values of the strain tint per corner (see `expandCornerValues`) of the uploaded geometry.
    *
    * # Cost
    * One upload of 12 bytes per corner.
@@ -123,6 +128,7 @@ export class ViewBuffers implements DrawnView {
     this.states.dispose();
     this.threads.dispose();
     this.values.dispose();
+    this.lattices.dispose();
   }
 }
 

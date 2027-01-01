@@ -13,8 +13,8 @@ use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{
-    ArcEntity, CircleEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity,
-    LineEntity,
+    ArcEntity, CircleEntity, ControlPointSplineEntity, EllipseEntity, EntityGeometry, FixedCurveEntity,
+    InterpolatingSplineEntity, LineEntity,
 };
 use crate::error::SketchError;
 use crate::id::SketchObject;
@@ -68,7 +68,10 @@ fn tangent(curve_a: SketchRef, curve_b: SketchRef) -> SketchEdit {
 }
 
 fn perpendicular(line_a: SketchRef, line_b: SketchRef) -> SketchEdit {
-    condition(G::Perpendicular { line_a, line_b })
+    condition(G::Perpendicular {
+        curve_a: line_a,
+        curve_b: line_b,
+    })
 }
 
 /// The unit tangent of the curve of the entity `name` at the start (`at_end` false) or the end of its range.
@@ -125,8 +128,8 @@ fn perpendicular_to_a_line_at_a_shared_end_shows_the_handle_and_relates_its_leg(
     assert_eq!(
         constraint_of(&related, relation),
         Constraint::Geometric(G::Perpendicular {
-            line_a: leg.clone(),
-            line_b: line.clone(),
+            curve_a: leg.clone(),
+            curve_b: line.clone(),
         })
     );
     assert_eq!(line_points(&related, leg), (end.clone(), handle.clone()));
@@ -277,8 +280,8 @@ fn an_end_with_a_handle_keeps_it_and_gets_a_leg_where_it_lost_its_own() {
     assert_eq!(
         constraint_of(&related, relation),
         Constraint::Geometric(G::Perpendicular {
-            line_a: line.clone(),
-            line_b: leg.clone(),
+            curve_a: line.clone(),
+            curve_b: leg.clone(),
         })
     );
     assert_eq!(related.points().count(), shown.points().count());
@@ -327,8 +330,8 @@ fn both_ends_on_the_other_curve_are_related_the_start_first() {
         assert_eq!(
             constraint_of(&related, relation),
             Constraint::Geometric(G::Perpendicular {
-                line_a: leg.clone(),
-                line_b: line.clone(),
+                curve_a: leg.clone(),
+                curve_b: line.clone(),
             })
         );
         assert_eq!(
@@ -370,11 +373,26 @@ fn a_spline_none_of_whose_ends_lies_on_the_other_curve_is_refused_with_its_neare
 
 #[test]
 fn what_a_line_does_not_take_the_end_of_a_spline_does_not_take() {
-    // Perpendicular relates straight directions: not a circle through the start of the spline.
-    let (s, c) = with_spline(circle_edits(5, 3.0, -4.0, 5.0));
-    let (spline, circle) = (&c[4][0], &c[6][0]);
-    let refused = s.edit(&[perpendicular(named(spline), named(circle))]);
-    assert_eq!(refused.err(), Some(SketchError::WrongEntityKind(circle.clone())));
+    // The solver has no direction of an ellipse, here one through the start of the spline.
+    let (s, c) = with_spline(vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(-8.0, 0.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(-8.0, 5.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Ellipse(EllipseEntity {
+                center: created(5, 0),
+                major: START,
+                minor: created(6, 0),
+            }),
+            construction: false,
+        },
+    ]);
+    let (spline, ellipse) = (&c[4][0], &c[7][0]);
+    let refused = s.edit(&[perpendicular(named(spline), named(ellipse))]);
+    assert_eq!(refused.err(), Some(SketchError::WrongEntityKind(ellipse.clone())));
     // A point entity has no curve to end on.
     let (s, c) = with_spline(vec![SketchEdit::AddEntity {
         geometry: EntityGeometry::Point(crate::entity::PointEntity { point: START }),
@@ -543,12 +561,15 @@ fn tangent_to_a_spline_by_control_points_at_a_shared_end_continues_it() {
         arriving.dot(leaving) > 0.0,
         "the curves run on, {arriving:?} and {leaving:?}"
     );
-    // Perpendicular relates straight directions, which a spline by control points is not.
-    let refused = s.edit(&[perpendicular(named(spline), named(by_control_points))]);
-    assert_eq!(
-        refused.err(),
-        Some(SketchError::WrongEntityKind(by_control_points.clone()))
+    // Across it as well, by the leg of each of them there.
+    let (related, _) = s
+        .edit(&[perpendicular(named(spline), named(by_control_points))])
+        .expect("the spline takes the right angle at its start");
+    let (arriving, leaving) = (
+        tangent_at(&related, by_control_points, true),
+        tangent_at(&related, spline, false),
     );
+    assert!(arriving.dot(leaving).abs() < ALIGNED, "{arriving:?} across {leaving:?}");
 }
 
 /// The name of model object `number`, e.g. an edge or a vertex.

@@ -1,6 +1,6 @@
 // The sweep along a spline of a 3D sketch as a user meets it, against the real kernel: a circle on Top swept along a
-// spline through many points, picked in the 3D view; and along one that comes back past its start, which is refused
-// with the reason.
+// spline through many points, picked in the 3D view, turning with it and keeping its direction; and along one that
+// comes back past its start, which is refused with the reason.
 import type { Page } from '@playwright/test';
 
 import { appUrl, choose, clickFirstShown, clickObject, expect, fileCommand, settled, snapshot, test } from './fixtures';
@@ -115,6 +115,35 @@ test('a circle is swept along a spline of a 3D sketch through many points', asyn
   const height = SWINGING.at(-1)?.[2] ?? 0;
   expect(swept.top).toBeGreaterThanOrEqual(height);
   expect(swept.top).toBeLessThan(height + RADIUS);
+});
+
+test('a circle that keeps its direction ends level at the height of the spline, without a twist to set', async ({
+  page,
+  kernel,
+}) => {
+  await drawCircleAndSpline(page, appUrl(kernel), SWINGING);
+  await sweepCircleAlongSpline(page);
+  await expect(page.getByLabel('Twist')).toBeVisible();
+  await expect(page.getByRole('listbox', { name: 'Direction' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Orientation' }).selectOption({ label: 'Keeps its direction' });
+  await expect(page.getByLabel('Twist')).toHaveCount(0);
+  await expect(page.getByRole('listbox', { name: 'Direction' })).toHaveCount(0);
+  await settled(page);
+  await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  await page.locator('.pm-ok').click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+  const swept = await snapshot(page);
+  expect(swept.features.at(-1)).toMatchObject({ type: 'sweep', status: 'ok' });
+  expect(swept.faces).toBe(SWEPT_FACES);
+  // The circle at the end lies in a plane parallel to Top, so nothing of it is higher than the spline.
+  expect(swept.top).toBeCloseTo(SWINGING.at(-1)?.[2] ?? 0, 4);
+});
+
+test('a circle that keeps its direction does not follow a spline that comes back down', async ({ page, kernel }) => {
+  await drawCircleAndSpline(page, appUrl(kernel), RETURNING);
+  await sweepCircleAlongSpline(page);
+  await page.getByRole('combobox', { name: 'Orientation' }).selectOption({ label: 'Keeps its direction' });
+  await expect(page.locator('.pm-error')).toContainText('runs along the plane of the profile');
 });
 
 test('a sweep that would run through itself is refused with the reason', async ({ page, kernel }) => {

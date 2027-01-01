@@ -197,13 +197,21 @@ describe('withRegions', () => {
         positions: new Float32Array(15),
         triangles: new Uint32Array([0, 1, 2, 0, 2, 4, 3, 1, 2]),
         inSketchProfile: false,
+        startsReversed: false,
         laid: {
           // Corners 0 to 3 in the triangle 0 of the Face at place 0, corner 4 in the triangle 0 of the Face at place 1.
           triangles: new Uint32Array([0, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
           weights: new Float32Array([1, 0, 0, 0.5, 0.5, 0, 0.5, 0, 0.5, 0, 0, 1, 1, 0, 0]),
         },
       },
-      { name: 71, positions: new Float32Array(), triangles: new Uint32Array(), inSketchProfile: true, laid: null },
+      {
+        name: 71,
+        positions: new Float32Array(),
+        triangles: new Uint32Array(),
+        inSketchProfile: true,
+        startsReversed: false,
+        laid: null,
+      },
     ],
   };
 

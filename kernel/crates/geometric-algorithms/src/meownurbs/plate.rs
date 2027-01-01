@@ -63,9 +63,6 @@ const DOME_G3_PASSES: usize = 3;
 /// Points along a held piece, ends included less one, at which its face's lean on the plane is looked at.
 const LEAN_SAMPLES: usize = 8;
 
-/// Points per side of the net over which a dome's parameters are looked at for folds.
-const REGULAR_NET: usize = 60;
-
 /// A height field's rows: per row its kind (0 the position, 10 G1, 20 G2, 30 G3), sample, tolerance (in height over a
 /// span to its order) and the face's normal against the plane's.
 struct HeightRow {
@@ -157,6 +154,7 @@ struct Plate<'a> {
     src: &'a MeowSource,
     chain: Vec<FillEdge>,
     next: Vec<usize>,
+    closed: Closed,
     size: f64,
     tol: f64,
     dm: Domain,
@@ -222,7 +220,7 @@ impl<'a> Plate<'a> {
             },
             (None, None) => return Err(MeowFailure::NoDomain),
         };
-        let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(Continuity::G0);
+        let top = top_of(&chain);
         // G2 and up need room for their derivatives
         let p = if top >= Continuity::G2 { 5 } else { 3 };
         let poly = match &sides {
@@ -231,6 +229,7 @@ impl<'a> Plate<'a> {
         };
         let mut plate = Plate {
             src,
+            closed: Closed::new(src, &chain, &next),
             chain,
             next,
             size,
@@ -333,7 +332,7 @@ impl<'a> Plate<'a> {
     fn uv_at(&self, pi: usize, t: f64) -> Vec2 {
         match &self.sides {
             Some(sd) => sd.uv(pi, t),
-            None => self.dm.at(self.src.curve(self.chain[pi].edge).eval(t)),
+            None => self.dm.at(self.closed.point(self.src, &self.chain, pi, t)),
         }
     }
 
@@ -357,15 +356,22 @@ impl<'a> Plate<'a> {
 
     /// Refined where the fill misses, as meowNURBS refines: from a grid of [`SPANS_START`] spans along the longer side,
     /// every knot interval that holds a point of an edge farther from the fill than the tolerance, or a sample where
-    /// the fill is not tangent as asked, is halved along the axis the edge mainly runs along there, until it misses
-    /// nowhere, the next grid would take more work to solve than the largest square grid of [`SPANS_MAX`] spans, or
-    /// its system is singular: the best grid's fill, checked and built.
+    /// the fill is not tangent as asked, is halved along the axis the edge mainly runs along there (and one much wider
+    /// than the one beside it with it, [`Spans`]), until it misses nowhere, the next grid would take more work to solve
+    /// than the largest square grid of [`SPANS_MAX`] spans, or its system is singular: the best grid's fill, checked
+    /// and built.
     fn refine(&self) -> Result<MeowFill, MeowFailure> {
         let (nu, nv) = self.dims(SPANS_START);
         let first = || Grid::new(self.p, (self.lo.x, self.hi.x), (self.lo.y, self.hi.y), nu, nv);
-        let mut spans = Spans::new(self.base_span(), None);
+        let mut spans = Spans::new(
+            [self.base_span(); 2],
+            &first(),
+            &[Vec::new(), Vec::new()],
+            [[None; 2]; 2],
+            self.tol,
+        );
         let largest = Grid::new(self.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
-        let mut grid = first();
+        let mut grid = spans.grid(first());
         let mut best: Option<(f64, Grid, Solved)> = None;
         loop {
             let out = match self.solve(&grid, &spans) {
@@ -375,30 +381,19 @@ impl<'a> Plate<'a> {
                 Err(failure) => return Err(failure),
             };
             // (how far off its edges and their tangency, against the tolerances: the full plate meets tangency exactly)
-            let miss = (out.dev / self.tol).max(if self.height || self.dome {
+            let miss = (out.off / self.tol).max(if self.height || self.dome {
                 out.g1 / Policy::DEFAULT.g1_tol
             } else {
                 0.0
             });
-            let mut marked: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
-            for &(q, axis) in &out.missed {
-                let interval = grid.interval(axis, if axis == 0 { q.x } else { q.y });
-                if !marked[axis].contains(&interval) {
-                    marked[axis].push(interval);
-                }
-            }
+            let halved = spans.halve(&out.missed, |_, _| true);
             if best.as_ref().is_none_or(|b| miss < b.0) {
                 best = Some((miss, grid, out));
             }
-            if marked.iter().all(Vec::is_empty) {
+            if !halved {
                 break;
             }
-            for (axis, intervals) in marked.into_iter().enumerate() {
-                for interval in intervals {
-                    spans.halve(axis, interval);
-                }
-            }
-            grid = first().with_knots(&spans.knots(0), &spans.knots(1));
+            grid = spans.grid(first());
             if grid.solve_work() > largest {
                 break;
             }
@@ -410,7 +405,7 @@ impl<'a> Plate<'a> {
     /// The best grid's fill checked and built: refused where a dome folds its parameters, or where it is far off its
     /// edges or not tangent where asked.
     fn accept(&self, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> {
-        let folded = self.dome && regular(grid, &out.x, &self.poly) < Policy::DEFAULT.dome_regular;
+        let folded = self.dome && regularity(grid, &out.x, &self.poly) < Policy::DEFAULT.dome_regular;
         if folded || out.dev > self.size * Policy::DEFAULT.far_dev || out.g1 > Policy::DEFAULT.g1_fail {
             return Err(MeowFailure::ContinuityNotMet);
         }
@@ -428,8 +423,8 @@ impl<'a> Plate<'a> {
     /// [`Plate::samples`] with `ends` in place of the pieces' starts: a dome holds G2 and up through the vertices where
     /// the chain runs on smoothly.
     fn samples_with_ends(&self, spans: &Spans, ends: &[Vec2]) -> (Vec<Sample>, Vec<f64>) {
-        let (mut samples, ts, _) = samples_of(self.src, &self.chain, &|i, t| self.uv_at(i, t), spans);
-        let reach = Policy::DEFAULT.corner_spans * spans.base;
+        let (mut samples, ts, _, _) = samples_of(self.src, &self.chain, &self.closed, &|i, t| self.uv_at(i, t), spans);
+        let reach = Policy::DEFAULT.corner_spans * spans.shorter_base();
         for s in &mut samples {
             let relaxed = self.corners.iter().any(|&q| q.dist(s.uv) < reach);
             let near_end = ends.iter().any(|&q| q.dist(s.uv) < reach);
@@ -468,6 +463,7 @@ impl<'a> Plate<'a> {
         finish(
             self.src,
             &self.chain,
+            &self.closed,
             &self.next,
             &self.dm,
             grid,
@@ -492,7 +488,7 @@ impl<'a> Plate<'a> {
     /// tangent planes of faces beside an edge whose curvature jumps) then cost a little deviation there, not dents
     /// across the fill.
     fn solve_height(&self, grid: &Grid, spans: &Spans) -> Result<Solved, MeowFailure> {
-        let hs = spans.base;
+        let hs = spans.shorter_base();
         let (samples, ts) = self.samples(spans);
         let n = grid.scalar_count();
         let nrm = self.dm.e1.cross(self.dm.e2);
@@ -664,7 +660,7 @@ impl<'a> Plate<'a> {
     /// polynomial), integrated over sub-cells along a fine outline of the domain. The plane's parameters fold at the rim:
     /// no parameter correction, the samples stay on the edges' projections.
     fn solve_dome(&self, grid: &Grid, spans: &Spans) -> Result<Solved, MeowFailure> {
-        let hs = spans.base;
+        let hs = spans.shorter_base();
         let n = grid.unknowns();
         let top = self
             .chain
@@ -839,7 +835,7 @@ impl<'a> Plate<'a> {
     /// `corrections` rounds. Held in position only, no row couples the coordinates: one system of a third of the
     /// unknowns, solved for each of them.
     fn solve_full(&self, grid: &Grid, spans: &Spans, corrections: usize) -> Result<Solved, MeowFailure> {
-        let hs = spans.base;
+        let hs = spans.shorter_base();
         let n = grid.unknowns();
         let (mut samples, ts) = self.samples(spans);
         let free = samples.iter().all(|s| s.nb.is_none());
@@ -1271,27 +1267,6 @@ fn dome_alm(grid: &Grid, k: &Banded, rows: &Rows, meta: &[DomeRow], wgt: f64) ->
         },
     );
     x.swap_remove(0)
-}
-
-/// The least share of its mean area in space the fill's parameters keep inside the domain (|S_u × S_v| against its
-/// mean, over a net of [`REGULAR_NET`] steps each way: 0 where it folds).
-fn regular(grid: &Grid, x: &[f64], poly: &Loops2) -> f64 {
-    let [(u0, u1), (v0, v1)] = grid.rectangle();
-    let mut areas = Vec::new();
-    for i in 0..=REGULAR_NET {
-        for j in 0..=REGULAR_NET {
-            let q = v2(
-                u0 + (u1 - u0) * i as f64 / REGULAR_NET as f64,
-                v0 + (v1 - v0) * j as f64 / REGULAR_NET as f64,
-            );
-            if poly.contains(q) {
-                let at = grid.at(q, 1);
-                areas.push(grid.point(x, &at, 1, 0).cross(grid.point(x, &at, 0, 1)).len());
-            }
-        }
-    }
-    let mean = areas.iter().sum::<f64>() / areas.len().max(1) as f64;
-    areas.iter().fold(f64::MAX, |a, &b| a.min(b)) / mean.max(1e-300)
 }
 
 #[cfg(test)]

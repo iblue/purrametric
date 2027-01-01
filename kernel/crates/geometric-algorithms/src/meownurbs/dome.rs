@@ -29,10 +29,7 @@ pub(super) fn ribbon(src: &MeowSource, fe: &FillEdge, t: f64, nrm: Vec3) -> Opti
 /// Whether every edge asked for tangency has its wall standing round the gap: the wall leaving it within
 /// `Policy::dome_tilt` of the plane's normal, at samples along it.
 pub(super) fn dome_walls(src: &MeowSource, chain: &[FillEdge], nrm: Vec3) -> bool {
-    let tangent: Vec<&FillEdge> = chain
-        .iter()
-        .filter(|fe| fe.continuity > Continuity::G0 && src.beside(fe.edge).is_some())
-        .collect();
+    let tangent: Vec<&FillEdge> = chain.iter().filter(|fe| src.holds(fe)).collect();
     !tangent.is_empty()
         && tangent.iter().all(|fe| {
             let ed = &src.edges[fe.edge];

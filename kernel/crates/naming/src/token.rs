@@ -193,7 +193,8 @@ pub enum Token {
     /// role: the boundary of the disc in the plane of a sketch within which a rib grows from its chain.
     Boundary = 88,
     /// Feature: the Faces of a Surface Sketch split along its curves; role: an Edge of the split, named after the
-    /// entities lying on it.
+    /// entities lying on it, or one along which a rebuilt Face is cut, named after the Face and the Vertices it runs
+    /// from.
     SplitLine = 89,
     /// Role: a curve in which the surface of a face cuts the plane of a sketch, within the face, ranked among the cuts
     /// of the face.
@@ -255,10 +256,18 @@ pub enum Token {
     CurvePattern = 114,
     /// Feature: Faces taken off their Bodies as sheets of their own, or copies of them.
     Unknit = 115,
+    /// Feature: solids from the regions that sheets enclose together.
+    Enclose = 116,
+    /// Feature: sheets that cut each other along their intersections, of whose pieces some stay.
+    MutualTrim = 117,
+    /// Feature: an additional solid of maximum stiffness in a design domain.
+    OptimizeTopology = 118,
+    /// A connected Face of a subdivision Surface, named by its first surviving chart.
+    SubdFace = 119,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Unknit as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::SubdFace as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -378,7 +387,16 @@ impl Token {
         Token::Conic,
         Token::CurvePattern,
         Token::Unknit,
+        Token::Enclose,
+        Token::MutualTrim,
+        Token::OptimizeTopology,
+        Token::SubdFace,
     ];
+
+    /// The dense index in [`Self::ALL`]. Stored values begin at one.
+    fn index(self) -> usize {
+        usize::from(self.value()) - 1
+    }
 
     /// The stored value.
     pub fn value(self) -> u16 {
@@ -518,6 +536,10 @@ impl Token {
             Token::Conic => "Conic",
             Token::CurvePattern => "CurvePattern",
             Token::Unknit => "Unknit",
+            Token::Enclose => "Enclose",
+            Token::MutualTrim => "MutualTrim",
+            Token::OptimizeTopology => "OptimizeTopology",
+            Token::SubdFace => "SubdFace",
         }
     }
 }
@@ -529,17 +551,17 @@ impl Token {
 /// kept by [`NameCounters::next`].
 ///
 /// # Cost
-/// [`TOKEN_SLOTS`] × 4 bytes inline, no heap.
+/// Four bytes inline for each entry of [`Token::ALL`], no heap.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NameCounters {
-    next: [u32; TOKEN_SLOTS],
+    next: [u32; Token::ALL.len()],
 }
 
 impl NameCounters {
     /// Counters that all start at [`FIRST_NUMBER`].
     pub fn new() -> NameCounters {
         NameCounters {
-            next: [FIRST_NUMBER; TOKEN_SLOTS],
+            next: [FIRST_NUMBER; Token::ALL.len()],
         }
     }
 
@@ -551,7 +573,7 @@ impl NameCounters {
     /// # Cost
     /// O(1).
     pub fn next(&mut self, kind: Token) -> u32 {
-        let slot = &mut self.next[usize::from(kind.value())];
+        let slot = &mut self.next[kind.index()];
         let number = *slot;
         *slot = number
             .checked_add(1)
@@ -565,7 +587,7 @@ impl NameCounters {
     /// # Cost
     /// O(1).
     pub fn peek(&self, kind: Token) -> u32 {
-        self.next[usize::from(kind.value())]
+        self.next[kind.index()]
     }
 
     /// Raises the counter of the kind to `next` if it is lower; a higher counter stays. Opening a file starts from
@@ -575,7 +597,7 @@ impl NameCounters {
     /// # Cost
     /// O(1).
     pub fn raise(&mut self, kind: Token, next: u32) {
-        let slot = &mut self.next[usize::from(kind.value())];
+        let slot = &mut self.next[kind.index()];
         *slot = (*slot).max(next);
     }
 }
@@ -593,7 +615,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 115] = [
+    const STORED: [(Token, u16); 119] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -709,6 +731,10 @@ mod tests {
         (Token::Conic, 113),
         (Token::CurvePattern, 114),
         (Token::Unknit, 115),
+        (Token::Enclose, 116),
+        (Token::MutualTrim, 117),
+        (Token::OptimizeTopology, 118),
+        (Token::SubdFace, 119),
     ];
 
     #[test]
@@ -757,6 +783,19 @@ mod tests {
         assert_eq!(counters.peek(Token::Line), FIRST_NUMBER + 1);
         assert_eq!(counters.peek(Token::Line), FIRST_NUMBER + 1);
         assert_eq!(counters.next(Token::Line), FIRST_NUMBER + 1);
+    }
+
+    #[test]
+    fn counters_have_one_slot_for_every_valid_token() {
+        let mut counters = NameCounters::new();
+        for (i, &token) in Token::ALL.iter().enumerate() {
+            assert_eq!(token.index(), i);
+            assert_eq!(counters.next(token), FIRST_NUMBER);
+            counters.raise(token, FIRST_NUMBER + u32::from(token.value()));
+        }
+        for token in Token::ALL {
+            assert_eq!(counters.peek(token), FIRST_NUMBER + u32::from(token.value()));
+        }
     }
 
     #[test]

@@ -8,13 +8,13 @@ use crate::error::{ExpressionError, Operation};
 use crate::quantity::Quantity;
 
 /// The millimetres of a centimetre.
-const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
+pub const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
 
 /// The millimetres of a metre.
-const MILLIMETRES_PER_METRE: f64 = 1000.0;
+pub const MILLIMETRES_PER_METRE: f64 = 1000.0;
 
 /// The millimetres of an inch, exact by its definition.
-const MILLIMETRES_PER_INCH: f64 = 25.4;
+pub const MILLIMETRES_PER_INCH: f64 = 25.4;
 
 /// The units of the language, lowercase, with the factor to millimetres or degrees and their quantity. `°` is a unit
 /// as well; it is no identifier and is told apart by the tokens.

@@ -2,7 +2,7 @@
 import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
-import { base64, Refusal, type ScriptedAnswer, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
+import { base64, Refusal, type ScriptedAnswer, ScriptedDebugBridge, settle } from '@purrametric/kernel-client/testing';
 import {
   createBugReporter,
   createDebugger,
@@ -212,21 +212,20 @@ describe('Shell', () => {
     expect(await row(feature('Extrude', 1))).toBeDefined();
   });
 
-  it('opens the X-Ray on the Evaluate tab, which inspects the selected object until it closes', async () => {
+  it('opens the X-Ray on the Evaluate tab, which shows the selected object until it closes', async () => {
     const { app, transport } = renderShell();
     await row(feature('Extrude', 1));
     fireEvent.click(screen.getByRole('tab', { name: t('tab.evaluate') }));
     const xray = await screen.findByRole('button', { name: t('command.xray') });
     fireEvent.click(xray);
-    expect(await screen.findByText(t('xray.fields'))).toBeDefined();
-    expect(screen.getByText(t('xray.hint'))).toBeDefined();
+    expect(await screen.findByText(t('xray.hint'))).toBeDefined();
     act(() => app.actions.select([13]));
-    expect(await screen.findByText('plane')).toBeDefined();
-    expect(transport.requestsOf('inspect')).toEqual([{ type: 'inspect', object: 13 }]);
-    expect(app.store.getState().inspection?.value.drawing.description).toBe('the tessellation of a face');
+    expect(await screen.findByText(t('measure.surface.plane'))).toBeDefined();
+    expect(transport.requestsOf('xray')).toEqual([{ type: 'xray', view: 'Main', object: 13, mesh: false }]);
+    expect(transport.requestsOf('inspect')).toEqual([]);
     fireEvent.click(xray);
-    await waitFor(() => expect(screen.queryByText(t('xray.fields'))).toBeNull());
-    expect(app.store.getState().inspection).toBeNull();
+    await waitFor(() => expect(screen.queryByText(t('xray.topology'))).toBeNull());
+    expect(app.store.getState().evaluations.xray).toBeNull();
     expect(await row(feature('Extrude', 1))).toBeDefined();
   });
 
@@ -1716,6 +1715,30 @@ describe('Viewport', () => {
     expect(fireEvent.wheel(overlay, { deltaY: -100, clientX: 12, clientY: 0 })).toBe(true);
     expect(fireEvent.wheel(overlay, { deltaY: -100, clientX: 100, clientY: 100 })).toBe(true);
     expect(lengthOfDraft()).toBe(24);
+  });
+
+  it('brings the page back without the preview that ended the kernel, says so, and asks again for a change', async () => {
+    const { app, transport } = renderShell({
+      answer: (request) =>
+        request.body.type === 'preview' ? { kind: 'transport', failure: 'sessionLost' } : answer(request),
+    });
+    await row(feature('Extrude', 1));
+    const spec = app.store.getState().part?.features.find(({ name }) => name === 11)?.spec;
+    if (spec?.type !== 'extrude') throw new Error('the extrusion of the test part');
+    act(() => app.actions.beginFeature(spec, 11, true));
+    await waitFor(() => expect(screen.queryByText(t('preview.lost'))).not.toBeNull());
+    await act(settle);
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    // A change without an action of the user asks nothing.
+    act(() => app.actions.updateDraft({ ...spec, flip: !spec.flip }, true));
+    await act(settle);
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    fireEvent.pointerDown(document.body);
+    act(() => app.actions.updateDraft(spec, true));
+    await waitFor(() => expect(transport.requestsOf('preview')).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText(t('preview.lost'))).not.toBeNull());
+    await act(settle);
+    expect(transport.requestsOf('preview')).toHaveLength(2);
   });
 
   it('slides the knob of a connector of a loft along its section into a connection, which a button resets', async () => {

@@ -3,7 +3,7 @@
 import type { NameId, SketchEntityView } from '@purrametric/protocol';
 import { named, type Ref, turned } from '@purrametric/store';
 
-import { outsideKind, type Seen, type SketchLookup } from './sketch-model';
+import { hasCenterOutside, outsideKind, type Seen, type SketchLookup } from './sketch-model';
 import type { SketchHit } from './snap';
 import { pointUnder, type ToolInput } from './tools';
 
@@ -43,10 +43,9 @@ export function isSource(name: NameId, lookup: SketchLookup): boolean {
   return type === undefined ? imageSources([name], lookup).length > 0 : type !== 'point';
 }
 
-/** Whether `name` is a line: one of the sketch, or an edge or a curve outside it that is one. */
+/** Whether `name` is a line: one of the sketch, or an edge or a curve outside it that becomes one. */
 export function isLine(name: NameId, lookup: SketchLookup): boolean {
-  const outside = lookup.outside(name);
-  return outside ? outsideKind(outside, lookup.sketch.space) === 'line' : lookup.entity(name)?.geometry.type === 'line';
+  return outsideKind(name, lookup) === 'line' || lookup.entity(name)?.geometry.type === 'line';
 }
 
 /** The line under the pointer (see `isLine`); none for others. */
@@ -70,7 +69,7 @@ const PATHS: ReadonlySet<SketchEntityView['geometry']['type']> = new Set([
 export function isPath(name: NameId, lookup: SketchLookup): boolean {
   const outside = lookup.outside(name);
   if (outside) {
-    const kind = outsideKind(outside, lookup.sketch.space);
+    const kind = outsideKind(name, lookup);
     return kind === 'line' || kind === 'fixedCurve' || (kind === 'round' && 'closed' in outside && !outside.closed);
   }
   const type = lookup.entity(name)?.geometry.type;
@@ -106,12 +105,8 @@ export function centerUnder(input: ToolInput, lookup: SketchLookup): PickedCente
   if (hit?.kind !== 'curve') {
     return null;
   }
-  const outside = lookup.outside(hit.name);
-  if (outside) {
-    const kind = outsideKind(outside, lookup.sketch.space);
-    return kind === 'round' || kind === 'ellipse'
-      ? { ref: turned({ type: 'pointOf', curve: hit.name, role: 'center' }, hit.turn), shown: hit.name }
-      : null;
+  if (hasCenterOutside(hit.name, lookup)) {
+    return { ref: turned({ type: 'pointOf', curve: hit.name, role: 'center' }, hit.turn), shown: hit.name };
   }
   const geometry = lookup.entity(hit.name)?.geometry;
   return geometry && 'center' in geometry ? centerAt(geometry.center, hit.turn) : null;

@@ -1,0 +1,186 @@
+{
+  "test": "fillet/a-curvature-continuous-round-running-out-where-a-block-meets-a-lofted-wall-tangentially",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 3 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 13,
+      "edges": 30,
+      "vertices": 19,
+      "genus": 0,
+      "volume": 796553.43203003,
+      "area": 60180.50032975891,
+      "centroid": [
+        19.56129300863189,
+        -0.18776838514640204,
+        28.797744710503373
+      ],
+      "min": [
+        -55.18922018348624,
+        -71.5978527010763,
+        -0.00001
+      ],
+      "max": [
+        113.00649680520715,
+        41.40864381002724,
+        62.00001000000001
+      ],
+      "faceNames": [
+        "Extrude 3 · Side(Sketch 1 / ControlPointSpline 1)",
+        "Extrude 3 · Side(Sketch 1 / Line 7)",
+        "Extrude 4 · Side(Sketch 1 / Line 3)",
+        "Extrude 4 · Side(Sketch 1 / Line 4)",
+        "Extrude 4 · Side(Sketch 1 / Line 5)",
+        "Fillet 7 · Blend(Edge(Extrude 3 · Side(Sketch 1 / ControlPointSpline 1), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›)))",
+        "Fillet 7 · Blend(Edge(Extrude 3 · Side(Sketch 1 / Line 7), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›)))",
+        "Loft 1 · Side(Sketch 5 / ControlPointSpline 1, Edge(Extrude 3 · Side(Sketch 1 / ControlPointSpline 1), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›)))",
+        "Loft 1 · Side(Sketch 5 / Line 6, Edge(Extrude 3 · Side(Sketch 1 / Line 7), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›)))",
+        "Merged(Extrude 3 · Side(Sketch 1 / Line 1), Extrude 4 · Side(Sketch 1 / Line 1), Loft 1 · Side(Sketch 5 / Line 8, Edge(Extrude 3 · Side(Sketch 1 / Line 1), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›))))",
+        "Merged(Extrude 3 · Side(Sketch 1 / Line 2), Loft 1 · Side(Sketch 5 / Line 7, Edge(Extrude 3 · Side(Sketch 1 / Line 2), Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›))))",
+        "Merged(Extrude 3 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Right, Sketch 1 / ControlPointSpline 1 Left)›), Extrude 4 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left)›))",
+        "Merged(Extrude 4 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left)›), PlanarSurface 3 · Face(Sketch 5 / Line 6, Sketch 5 / Line 7, Sketch 5 / Line 8, Sketch 5 / Line 9, Sketch 5 / ControlPointSpline 1))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 1423,
+        "NewtonSolves": 141,
+        "NewtonSteps": 152,
+        "Projections": 153
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "BandParts": 34,
+        "CurveEvaluations": 5666,
+        "CurveSurfaceIntersections": 26,
+        "NewtonSolves": 281,
+        "NewtonSteps": 426,
+        "Projections": 233,
+        "QuadratureIntervals": 18,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 4170
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 800,
+        "LeafCopies": 3,
+        "NewtonSolves": 106,
+        "NewtonSteps": 98,
+        "Projections": 148
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "BandParts": 34,
+        "CurveEvaluations": 4983,
+        "CurveSurfaceIntersections": 16,
+        "NewtonSolves": 225,
+        "NewtonSteps": 349,
+        "Projections": 238,
+        "QuadratureIntervals": 84,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 3759
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "BandParts": 34,
+        "CurveEvaluations": 3901,
+        "CurveSurfaceIntersections": 21,
+        "LeafCopies": 9,
+        "NewtonSolves": 133,
+        "NewtonSteps": 255,
+        "Projections": 60,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 3881
+      }
+    },
+    {
+      "feature": "PlanarSurface 3",
+      "counters": {
+        "CurveEvaluations": 1651,
+        "NewtonSolves": 215,
+        "NewtonSteps": 215,
+        "Projections": 290,
+        "QuadratureIntervals": 6,
+        "SurfaceEvaluations": 63
+      }
+    },
+    {
+      "feature": "Knit 3",
+      "counters": {
+        "BandParts": 153,
+        "CandidatePairs": 260,
+        "Classifications": 26,
+        "CurveEvaluations": 17443,
+        "CurveSurfaceIntersections": 99,
+        "LeafCopies": 62,
+        "NewtonSolves": 577,
+        "NewtonSteps": 872,
+        "NotConverged": 3,
+        "Projections": 634,
+        "RootSteps": 101,
+        "SurfaceEvaluations": 14631
+      }
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "BandParts": 148,
+        "CandidatePairs": 115,
+        "Classifications": 84,
+        "CurveEvaluations": 67000,
+        "CurveSurfaceIntersections": 84,
+        "FaceIntersections": 14,
+        "Fits": 1,
+        "IsolationParts": 516,
+        "LeafCopies": 39,
+        "MarchingSteps": 16,
+        "MatrixRounds": 301,
+        "NewtonSolves": 1271,
+        "NewtonSteps": 1797,
+        "Projections": 4607,
+        "RootSteps": 213,
+        "SubdivisionPairs": 1532,
+        "SurfaceEvaluations": 58568,
+        "SurfaceIntersections": 14
+      }
+    },
+    {
+      "feature": "Fillet 7",
+      "counters": {
+        "BandParts": 60,
+        "BlendSections": 934,
+        "Classifications": 24,
+        "CurveEvaluations": 145373,
+        "CurveSurfaceIntersections": 58,
+        "LeafCopies": 52,
+        "MatrixRounds": 2686,
+        "NewtonSolves": 22597,
+        "NewtonSteps": 33746,
+        "NotConverged": 450,
+        "Projections": 1584,
+        "RootSteps": 213,
+        "SurfaceEvaluations": 209338,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

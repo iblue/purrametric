@@ -4,11 +4,12 @@
 import type { AppState } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import { newExtrude } from './extrude-feature';
+import { newExtrude, turnedWithProfile } from './extrude-feature';
 import { DEFAULT_THICKNESS } from './thicken-feature';
 import { PLANAR_CURVE, PLANAR_REGION, PLANAR_SKETCH, stateWithSketches } from './testing';
 import {
   DEFAULT_WALL,
+  gapsToTell,
   newResult,
   profileComplete,
   resultNumbers,
@@ -26,6 +27,70 @@ const SECOND_THICKNESS = 5;
 
 /** A wall of the default thickness with the operation of a new body. */
 const DEFAULT_RESULT = { type: 'thin' as const, operation: { type: 'newBody' as const }, wall: DEFAULT_WALL };
+
+/** The state with a region of a 3D sketch for each of `reversed`, which a feature made of it starts reversed or not. */
+function stateWithStarts(reversed: readonly boolean[]): {
+  readonly state: AppState;
+  readonly names: readonly number[];
+} {
+  const state = stateWithSketches([], false);
+  const [sketch] = state.views.Main.sketches;
+  const [region] = sketch?.regions ?? [];
+  if (sketch === undefined || region === undefined) {
+    throw new Error('the state shows the planar sketch with a region');
+  }
+  const regions = reversed.map((startsReversed, i) => ({ ...region, name: PLANAR_REGION + 100 + i, startsReversed }));
+  return {
+    state: { ...state, views: { ...state.views, Main: { ...state.views.Main, sketches: [{ ...sketch, regions }] } } },
+    names: regions.map(({ name }) => name),
+  };
+}
+
+describe('an extrusion of regions of a 3D sketch', () => {
+  const { state, names } = stateWithStarts([true, false, true]);
+  const [down = 0, up = 0, other = 0] = names;
+
+  it('starts to the side the kernel says for its first region', () => {
+    expect(newExtrude({ ...state, selection: [down, up] }, 'solid').flip).toBe(true);
+    expect(newExtrude({ ...state, selection: [up, down] }, 'solid').flip).toBe(false);
+    expect(newExtrude(state, 'solid').flip).toBe(false);
+  });
+
+  it('keeps the side it goes to while its first region changes, and what the user turned', () => {
+    const empty = newExtrude(state, 'solid');
+    const pick = (spec: typeof empty, name: number) => ({ ...spec, profile: [...spec.profile, name] });
+    const first = turnedWithProfile(empty, pick(empty, down), state);
+    expect(first.flip).toBe(true);
+    const both = turnedWithProfile(first, pick(first, up), state);
+    expect(both.flip).toBe(true);
+    const second = turnedWithProfile(both, { ...both, profile: [up] }, state);
+    expect(second.flip).toBe(false);
+    expect(turnedWithProfile(second, { ...second, profile: [] }, state).flip).toBe(false);
+    const turned = { ...first, flip: false };
+    expect(turnedWithProfile(turned, { ...turned, profile: [other] }, state).flip).toBe(false);
+    expect(turnedWithProfile(turned, { ...turned, profile: [up] }, state).flip).toBe(true);
+  });
+});
+
+describe('the gaps in the regions of 3D sketches', () => {
+  const [sketch] = stateWithSketches([], false).views.Main.sketches;
+  const NOT_FLAT = { type: 'notFlat' as const, entities: [], deviation: 0.02 };
+  const NOT_CLOSED = { type: 'notClosed' as const };
+
+  it('are told where a contour is not flat, and where nothing closes only if there is no region to pick', () => {
+    if (sketch === undefined) {
+      throw new Error('the state shows the planar sketch');
+    }
+    const bent = { ...sketch, feature: 90, regions: [], regionGaps: [NOT_FLAT] };
+    const open = { ...sketch, feature: 91, regions: [], regionGaps: [NOT_CLOSED] };
+    expect(gapsToTell([sketch, bent, open])).toEqual([{ sketch: 90, gap: NOT_FLAT }]);
+    expect(gapsToTell([bent, open])).toEqual([
+      { sketch: 90, gap: NOT_FLAT },
+      { sketch: 91, gap: NOT_CLOSED },
+    ]);
+    expect(gapsToTell([sketch])).toEqual([]);
+  });
+});
 
 describe('what a feature builds from its profile', () => {
   const state = stateWithSketches([PLANAR_REGION, PLANAR_CURVE], false);

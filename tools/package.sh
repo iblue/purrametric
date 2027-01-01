@@ -58,9 +58,9 @@ TAURI_CLI_VERSION=2.13.1
 BINARY=purrametric
 APP_ID=de.purrametric.Purrametric
 
-# The memory a build may take: what every compilation of the repository is started with; linking the kernel and the
-# shell as one unit takes about 6 GB.
-BUILD_MEMORY_LIMIT=8G
+# The memory a build may take: what every compilation of the repository is started with, or what the environment names.
+# Linking the kernel and the shell as one unit takes about 6 GB on x86_64, and on aarch64 more than 8.
+BUILD_MEMORY_LIMIT=${BUILD_MEMORY_LIMIT:-8G}
 
 # The processors whose C runtime and SDK of Microsoft cargo-xwin downloads, as its names them: those of every Windows
 # target (x64, x86, ARM64), so that the three share one download. Its default leaves out x86.

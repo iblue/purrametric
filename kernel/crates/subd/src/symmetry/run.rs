@@ -171,6 +171,70 @@ impl Cage {
         self.conclude(op, folded, created, selection, deviation, &source)
     }
 
+    /// The elements of the domain an operation that only moves vertices moves for the elements it names: each carried into
+    /// the frame of the first, an element carried to an image standing for its source.
+    ///
+    /// # Parameters
+    /// - `elements`: the elements named.
+    /// - `images`: the image of each, in the order vertices, edges, faces; 0 for those beyond the list.
+    /// - `view`: this cage's symmetric components ([`Cage::symmetric_view`]).
+    ///
+    /// # Errors
+    /// [`CageError::NoSuchImage`] for an image that is not an element of the group, and for one other than 0 of an element
+    /// of no symmetric component.
+    pub(crate) fn carried_to_domain(
+        &self,
+        elements: &Elements,
+        images: &[u32],
+        view: &Expansion,
+    ) -> Result<Elements, CageError> {
+        let named = (elements.vertices.iter().map(|&id| Element::Vertex(id)))
+            .chain(elements.edges.iter().map(|&id| Element::Edge(id)))
+            .chain(elements.faces.iter().map(|&id| Element::Face(id)));
+        let mut first = None;
+        for (at, element) in named.enumerate() {
+            first = first.or(Some(element));
+            if images.get(at).is_some_and(|&image| image != 0) && view.symmetry_of(element).is_none() {
+                return Err(CageError::NoSuchImage(element));
+            }
+        }
+        Transport::carrier(view, first, images)?.element_set(elements)
+    }
+
+    /// The shares of a motion the vertices of the domain take, with one share for the two copies of a vertex on the
+    /// half-planes of a radial symmetry: that of the copy on the first half-plane, or, where only the copy on the second
+    /// has one, that one (see [`Cage::keep_sites`], which places the copies so).
+    ///
+    /// # Parameters
+    /// - `shares`: vertices of this cage with their shares, in ascending order of the handles.
+    /// - `view`: this cage's symmetric components ([`Cage::symmetric_view`]).
+    ///
+    /// # Cost
+    /// O(vertices of the symmetric components · log).
+    pub(crate) fn with_shares_of_partners(
+        &self,
+        shares: Vec<(CageVertexId, f64)>,
+        view: &Expansion,
+    ) -> Result<Vec<(CageVertexId, f64)>, CageError> {
+        let mut by_vertex: BTreeMap<CageVertexId, f64> = shares.into_iter().collect();
+        for k in 0..self.symmetries.len() {
+            let group = view.group(k);
+            let vertices = view.sources_of(k);
+            let sites: BTreeMap<CageVertexId, Site> = vertices
+                .iter()
+                .map(|&vertex| (vertex, group.site(self.vertex(vertex).position())))
+                .collect();
+            let (by_second, _) = pair_halves(self, group, &vertices, &sites, Pairing::Fold)?;
+            for (second, first) in by_second {
+                if let Some(share) = by_vertex.get(&first).or(by_vertex.get(&second)).copied() {
+                    by_vertex.insert(first, share);
+                    by_vertex.insert(second, share);
+                }
+            }
+        }
+        Ok(by_vertex.into_iter().collect())
+    }
+
     /// The result of an operation on the domain of this cage with the moved vertices kept on what they lay on.
     ///
     /// A vertex that lay on a bounding plane, on the axis or on a half-plane stays there: it is put onto what it lay on,

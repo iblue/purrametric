@@ -529,8 +529,8 @@ impl Hand {
                 plane: named(&self.entity(s, is_plane)?),
             },
             6 => G::Perpendicular {
-                line_a: a_line(self)?,
-                line_b: a_line(self)?,
+                curve_a: a_line(self)?,
+                curve_b: a_line(self)?,
             },
             7 => G::Parallel {
                 line_a: a_line(self)?,
@@ -906,7 +906,10 @@ fn off(s: &Sketch, constraint: &Constraint<SketchPointId, EntityId>) -> Option<f
             let [a, b] = line(s, on)?;
             above(a, plane).max(above(b, plane))
         }
-        Constraint::Geometric(G::Perpendicular { line_a, line_b }) => {
+        Constraint::Geometric(G::Perpendicular {
+            curve_a: line_a,
+            curve_b: line_b,
+        }) => {
             let (a, b) = (along(line_a)?, along(line_b)?);
             a.dot(b).abs() / a.length().max(b.length())
         }

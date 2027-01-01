@@ -479,17 +479,15 @@ struct Partials {
 
 impl Partials {
     fn over(p: &Piece, q: &Piece, r: Range) -> Self {
-        let mut u = None;
-        let mut v = None;
-        p[1].compare_polynomial_controls_over::<1>(&q[1], r.ends(), |_, x, y| u = Some(Directions::over(x, y)));
-        p[0].compare_polynomial_controls_over::<2>(&q[0], r.ends(), |k, x, y| {
-            if k == 1 {
-                v = Some(Directions::over(x, y))
-            }
-        });
+        let controls = |piece: &Segment<Vec3>, order: usize| {
+            let mut all = Vec::new();
+            piece.polynomial_controls_over::<2>(r.ends(), |_, cs| all.push(cs.to_vec()));
+            all.swap_remove(order)
+        };
+        let directions = |i: usize, order| Directions::over(&controls(&p[i], order), &controls(&q[i], order));
         Self {
-            u: u.unwrap(),
-            v: v.unwrap(),
+            u: directions(1, 0),
+            v: directions(0, 1),
         }
     }
 

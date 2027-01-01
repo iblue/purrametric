@@ -37,7 +37,7 @@ mod sign;
 use std::f64::consts::TAU;
 
 use pm_geometry::{
-    CurveEval, PCurve, PCurveEval, SidePiece, Surface, SurfaceDerivatives, SurfaceEval, representative_from,
+    CurveEval, Frame, PCurve, PCurveEval, SidePiece, Surface, SurfaceDerivatives, SurfaceEval, representative_from,
 };
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, larger_exact, part_bound, smaller_exact};
 use pm_topology::{
@@ -101,6 +101,41 @@ pub trait OrientedShellRef {
 /// O(lanes of `faces`), no allocation besides that of the ranges of the faces.
 pub fn faces_space_box<'w>(faces: impl IntoIterator<Item = FaceRef<'w>>) -> Box3 {
     faces.into_iter().fold(Box3::empty(), |b, f| b.union(&f.space_box()))
+}
+
+/// Encloses a set of Faces in local coordinates by taking the extent of each Face
+/// along each axis of the frame. The empty set has an empty box.
+///
+/// # Parameters
+/// - `faces` supplies the Faces to enclose.
+/// - `frame` gives the local origin and orthonormal directions.
+///
+/// # Preconditions
+/// Each Face has a Loop or is bounded over its parameter box.
+///
+/// # Cost
+/// Three calls of [`OrientedFaceRef::extent_along`] per Face and constant extra space.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::Frame;
+/// use pm_oriented_geometry::faces_box_in;
+/// use pm_topology::BodyRef;
+/// use pm_numerics::Box3;
+///
+/// fn local_bounds(body: BodyRef<'_>, frame: &Frame) -> Box3 {
+///     faces_box_in(body.faces(), frame)
+/// }
+/// ```
+pub fn faces_box_in<'w>(faces: impl IntoIterator<Item = FaceRef<'w>>, frame: &Frame) -> Box3 {
+    let axes = [frame.x(), frame.y(), frame.z()];
+    let origin = axes.map(|axis| frame.origin().dot(axis));
+    faces.into_iter().fold(Box3::empty(), |bounds, face| {
+        let spans = axes.map(|axis| face.extent_along(axis));
+        let min = std::array::from_fn::<_, 3, _>(|i| spans[i].0 - origin[i]);
+        let max = std::array::from_fn::<_, 3, _>(|i| spans[i].1 - origin[i]);
+        bounds.union(&Box3::new(min.into(), max.into()))
+    })
 }
 
 impl OrientedShellRef for ShellRef<'_> {

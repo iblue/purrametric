@@ -119,6 +119,67 @@ impl World {
         shells
     }
 
+    /// Moves everything of `bodies` into the first of them and regroups its shells as [`World::regroup_shells`] does, for
+    /// an operation that joined faces of several bodies. The other bodies stay, without shells. The first body may be a
+    /// sheet with several shells then, until the caller gives every piece a body.
+    ///
+    /// Returns the shells in the order of their smallest face; the first former shell keeps its component, the others
+    /// are removed.
+    ///
+    /// # Preconditions
+    /// `bodies` names at least one body, each once; no edge connects a face of them with one of another body.
+    ///
+    /// # Cost
+    /// That of [`World::regroup_shells`] once, and O(shells of the bodies).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Circle2, Curve, Frame, Frame2, PCurve, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// let mut world = World::new();
+    /// let name = Name::numbered(None, Token::Body, 1);
+    /// // Two discs above each other, each a sheet.
+    /// let discs = [0.0, 5.0].map(|height| {
+    ///     let frame = Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("not parallel");
+    ///     let plane = Plane::new(frame);
+    ///     let body = world.add_body(BodyKind::Sheet, name.clone());
+    ///     let shell = world.add_shell(body);
+    ///     let circle = Curve::Circle(Circle::new(frame, 2.0));
+    ///     let rim = world.add_edge(circle, 0.0, std::f64::consts::TAU, None, None, None, None);
+    ///     let pcurve = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 2.0));
+    ///     let lanes = vec![LaneSpec { edge: rim, direction: Direction::Along, pcurve }];
+    ///     let surface = Surface::Plane(plane);
+    ///     world.add_face(shell, surface, Facing::Outward, name.clone(), None, vec![LoopSpec { lanes }]);
+    ///     body
+    /// });
+    /// let shells = world.gather_shells(&discs);
+    /// assert_eq!(shells.len(), 2);
+    /// assert_eq!(world.body(discs[0]).faces().count(), 2);
+    /// assert_eq!(world.body(discs[1]).shells().count(), 0);
+    /// ```
+    pub fn gather_shells(&mut self, bodies: &[BodyId]) -> Vec<ShellId> {
+        let home = bodies[0];
+        for &body in &bodies[1..] {
+            for shell in self.bodies.get(body).shells.clone().iter() {
+                self.unlist_shell(body, shell);
+                self.bodies.get_mut(home).shells.push(shell);
+                self.shells.get_mut(shell).body = home;
+            }
+        }
+        // All faces in one shell: which of the former ones a component would reuse does not depend on the bodies then.
+        let first = self.bodies.get(home).shells.iter().next();
+        if let Some(first) = first {
+            let faces: Vec<FaceId> = self.body(home).faces().map(|face| face.id()).collect();
+            for face in faces {
+                self.move_face(face, first);
+            }
+        }
+        self.regroup_shells(home)
+    }
+
     /// Removes `shell` from the list of `body`, without touching the shell itself: the first half of moving it or of
     /// removing it.
     fn unlist_shell(&mut self, body: BodyId, shell: ShellId) {

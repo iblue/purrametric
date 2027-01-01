@@ -17,7 +17,7 @@ use crate::id::EntityId;
 use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec};
 use crate::sketch::Sketch;
 use crate::test_support::{
-    Nowhere, SOLVED, build, condition, entity_id, line_edits, model, named, projected, sketch_name,
+    Nowhere, SOLVED, build, condition, entity_id, line_edits, model, named, position, projected, sketch_name,
 };
 
 fn at(x: f64, y: f64) -> Vec3 {
@@ -563,7 +563,7 @@ fn an_offset_knows_whether_it_is_in_place_without_what_was_taken_over() {
 }
 
 #[test]
-fn a_relation_on_a_parallel_stays_where_a_spline_takes_it_and_goes_elsewhere() {
+fn the_relations_on_a_parallel_stay_on_the_spline_it_becomes() {
     let fixed = parallel(&wave().offset(1.0, &[]).expect("offsets"));
     let end = fixed.curve.eval(fixed.t1);
     let on = fixed.curve.eval(0.4);
@@ -595,11 +595,7 @@ fn a_relation_on_a_parallel_stays_where_a_spline_takes_it_and_goes_elsewhere() {
     );
     assert_eq!(related.constraints().count(), 2);
     let (own, _) = edited(&related, &[SketchEdit::ConvertSpline { entity: named(&curve) }]);
-    assert_eq!(
-        own.constraints().count(),
-        1,
-        "the tangency stays, no spline holds a point on it"
-    );
+    assert_eq!(own.constraints().count(), 2, "the tangency and the point on it stay");
     let [from, to] = ends(&own, entity_id(&own, &c[3][0]));
     let spline = own
         .entities()
@@ -610,6 +606,8 @@ fn a_relation_on_a_parallel_stays_where_a_spline_takes_it_and_goes_elsewhere() {
     let along = placed.curve.derivative(placed.t1).normalized().expect("a tangent");
     let of_line = (to - from).normalized().expect("a line");
     assert!(along.cross(of_line).length() < 1e-6);
+    let held = position(&own, &c[4][0]);
+    assert!(placed.curve.project(held, placed.t0, placed.t1).1 < SOLVED);
 }
 
 #[test]

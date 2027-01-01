@@ -35,7 +35,8 @@ A curve shaped by its control points outside a sketch, rebuilt from Edges, sketc
 | spline intersects itself | node at the intersection, the loop an edge from the node back to it | – |
 | spline runs back along itself within the linear resolution, up to one of its ends | – | `OverlapsItself` (in the regions) |
 | `Tangent`, `Perpendicular` with an open spline | by the leg of its end that lies on the other curve ([space-curves.md](space-curves.md), principle 11) | `NotOnEntity` if no end lies on it |
-| `PointOnCurve`, G2, G3 and every other constraint with the spline | – | `WrongEntityKind` |
+| `PointOnCurve` with the spline, open or closed, through points or by control points | the point lies on it wherever its points go, beyond an end on the tangent there (see A point on the spline) | – |
+| every other constraint with a spline through points, G2 and G3 among them | – | `WrongEntityKind` |
 | split, trim | pieces with the parameters of the original (see Pieces) | – |
 | extend, open | the same curve and its prolongation, up to the other curve (see Extension) | `NoIntersection` if the prolongation does not meet it |
 | extend, closed | – | `WrongEntityKind` |
@@ -74,10 +75,30 @@ In the translator: `points` are the fit points, the first and the last as ends (
 - **Point at the cut:** if it lies within the linear resolution on a fit point, on an end of the cutting entity or on the point of the other cut of the same operation (self-crossing), that point is taken, otherwise a new one, which the cutting entity holds if it takes `PointOnCurve`. The two ends of a single loop stay two points at the same location. Two pieces of a spline share it as a common end.
 - **Dragging afterwards:** where a solve moves the points, the parameters go with them, and the given derivatives stay as they are (principle 4). Two pieces stay tangent at their common point, because both have the same derivative.
 - **Deleting a fit point of a piece:** its parameter goes with it; after an end the remaining ones run from 0 to 1 again, and the derivative at the other end is scaled with them.
-- **Constraints:** a spline has none of its own; those on its points stay with the points, and those on the legs of its handles with the legs (tangent and perpendicular at an end are relations of its leg: [space-curves.md](space-curves.md), principle 11).
-- **Not included:** extend of an ellipse or a conic, a point on the spline, and dimensions on the spline.
+- **Constraints:** a point held on the spline goes with the piece it lies on (see A point on the spline); those on its points stay with the points, and those on the legs of its handles with the legs (tangent and perpendicular at an end are relations of its leg: [space-curves.md](space-curves.md), principle 11).
+- **Not included:** extend of an ellipse or a conic, and dimensions on the spline.
 
 **Cost:** one number per fit point, only for pieces; `nodes` (optional) on the entity, in the protocol (version 35) and in the file (without a new version, an older kernel rejects it). `cut.rs` loses its case distinctions per kind in split and trim.
+
+## A point on the spline
+
+A point is held on every curve of a sketch by `PointOnCurve`, a spline among them, in a planar and in a 3D sketch. The sketcher adds it where the pointer snaps to the spline.
+
+**Principle:** the spline is no carrier that is known in closed form, as a straight line or a circle is, so the condition is taken at the foot of the point on the curve as it lies in this step of the solve, and it says how it changes with the point and with every point of the spline (`OnMovingCurve` in the solver, `MovingCurve` for the curve). With the way w from the foot to the point and the unit tangent t there, w × t is zero: one equation in the plane, two in space, as for a fixed curve. The parameter of the foot is no unknown.
+
+| Case | Rule |
+|---|---|
+| the point lies beyond an end | it is held on the tangent there, as on a fixed curve |
+| closed spline | the foot runs on over the place where it closes |
+| the spline passes one position twice, or runs close by itself | the foot is sought from where the point lay before the edit, so the point stays on its branch |
+| a point the spline runs through anyway (a fit point) | the relation holds already and takes no freedom |
+| split, trim | the relation goes to the piece that runs through the point, and goes away where none does |
+| a point cut off with a part of the spline | nothing holds it: a spline has no carrier beyond its ends, so its tangent there says nothing of the part that went |
+| insert a point, raise the degree, convert | the relation stays |
+| another curve is cut by or extended to the spline | its new end is held on the spline |
+| the spline crosses itself and is cut there | the end is no point held on it: the piece ends there |
+
+**Cost:** per evaluation the curve built once from its points and its change with them (O(n²) for n fit points, O(n) for control points), and a search of the foot from the place where the point lay before the solve.
 
 ## Extension
 
@@ -148,7 +169,7 @@ The new first reasons of the parts that are not correct (last column): Unsupport
 - Two splines that lie almost on each other and only diverge toward one end (a spline and the same one without its last point): the general path without a sign does not decide the section (`Sketch.IntersectionFailed`). A signed distance from a spline would need the projection; open.
 - Projection of B-spline edges of the model into a sketch (`Convert`) as a spline.
 - A spline outside the sketch gives it its points and its pierce points, but no projection: [sketch-outside.md](sketch-outside.md).
-- Constraints on the spline (point on curve, tangent at the ends via the derivative) and derivatives as handles in the sketcher; the tool in the sketcher sets only fit points (natural ends). Built in [space-curves.md](space-curves.md): handle points, splines by control points, G2 and G3, the bridge, and tangent and perpendicular at an end of a spline through points (principle 11). Open: a point on the spline, and tangency away from its ends.
+- Constraints on the spline (point on curve, tangent at the ends via the derivative) and derivatives as handles in the sketcher; the tool in the sketcher sets only fit points (natural ends). Built in [space-curves.md](space-curves.md): handle points, splines by control points, G2 and G3, the bridge, and tangent and perpendicular at an end of a spline through points (principle 11). A point on the spline: see above. Open: tangency away from its ends.
 - Bugs among the 542: projection onto a sweep surface with unbounded range (2, `Sweep Internal.Unspecified`), loft (1), classification in the mirror (1).
 
 ## Measurement of the pieces

@@ -12,12 +12,12 @@
       "edges": 50,
       "vertices": 32,
       "genus": 1,
-      "volume": 515743.96753853536,
-      "area": 67689.56792022838,
+      "volume": 515743.96753856435,
+      "area": 67689.56792022847,
       "centroid": [
-        32.74722683781018,
-        -5.542643928964636e-12,
-        26.963157966661957
+        32.747226837819376,
+        -6.018515125959385e-12,
+        26.96315796666239
       ],
       "min": [
         -88.17264747917488,
@@ -56,13 +56,13 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 44
+        "CurveEvaluations": 60
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 396,
+        "CurveEvaluations": 420,
         "CurveSurfaceIntersections": 24,
         "Projections": 24,
         "SurfaceEvaluations": 264
@@ -71,8 +71,8 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 46,
-        "LeafCopies": 2,
+        "CurveEvaluations": 62,
+        "LeafCopies": 3,
         "Projections": 4
       }
     },
@@ -81,20 +81,22 @@
       "counters": {
         "CandidatePairs": 61,
         "Classifications": 64,
-        "CurveEvaluations": 3565,
+        "CurveEvaluations": 3673,
         "CurveSurfaceIntersections": 90,
         "FaceIntersections": 14,
         "LeafCopies": 16,
-        "Projections": 1508,
-        "SurfaceEvaluations": 523,
+        "NewtonSolves": 4,
+        "NewtonSteps": 2,
+        "Projections": 1532,
+        "SurfaceEvaluations": 603,
         "SurfaceIntersections": 14
       }
     },
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 35,
-        "LeafCopies": 2,
+        "CurveEvaluations": 47,
+        "LeafCopies": 3,
         "Projections": 2
       }
     },
@@ -103,20 +105,22 @@
       "counters": {
         "CandidatePairs": 591,
         "Classifications": 359,
-        "CurveEvaluations": 13013,
+        "CurveEvaluations": 13482,
         "CurveSurfaceIntersections": 314,
         "FaceIntersections": 77,
         "LeafCopies": 25,
-        "Projections": 6390,
-        "SurfaceEvaluations": 1274,
+        "NewtonSolves": 34,
+        "NewtonSteps": 23,
+        "Projections": 6572,
+        "SurfaceEvaluations": 1462,
         "SurfaceIntersections": 77
       }
     },
     {
       "feature": "Sketch 4",
       "counters": {
-        "CurveEvaluations": 18,
-        "LeafCopies": 2,
+        "CurveEvaluations": 26,
+        "LeafCopies": 3,
         "Projections": 2
       }
     },
@@ -125,14 +129,16 @@
       "counters": {
         "CandidatePairs": 98,
         "Classifications": 184,
-        "CurveEvaluations": 6874,
+        "CurveEvaluations": 7784,
         "CurveSurfaceIntersections": 147,
         "FaceIntersections": 32,
         "IsolationParts": 1952,
         "LeafCopies": 47,
-        "Projections": 2464,
-        "RootSteps": 3669,
-        "SurfaceEvaluations": 1411,
+        "NewtonSolves": 34,
+        "NewtonSteps": 78,
+        "Projections": 2531,
+        "RootSteps": 3738,
+        "SurfaceEvaluations": 1613,
         "SurfaceIntersections": 32
       }
     },
@@ -140,22 +146,22 @@
       "feature": "Fillet 4",
       "counters": {
         "BandParts": 100,
-        "BlendSections": 444,
+        "BlendSections": 446,
         "Classifications": 112,
-        "CurveEvaluations": 33757,
-        "CurveSurfaceIntersections": 188,
+        "CurveEvaluations": 27803,
+        "CurveSurfaceIntersections": 186,
         "FaceIntersections": 22,
         "Fits": 14,
         "IsolationParts": 3888,
         "LeafCopies": 65,
         "MarchingSteps": 413,
         "MatrixRounds": 248,
-        "NewtonSolves": 6179,
-        "NewtonSteps": 9373,
+        "NewtonSolves": 4151,
+        "NewtonSteps": 5267,
         "NotConverged": 17,
-        "Projections": 6084,
-        "RootSteps": 6335,
-        "SurfaceEvaluations": 44609,
+        "Projections": 4178,
+        "RootSteps": 5424,
+        "SurfaceEvaluations": 38751,
         "SurfaceIntersections": 30
       }
     }

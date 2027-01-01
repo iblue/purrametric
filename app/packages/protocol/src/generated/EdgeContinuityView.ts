@@ -14,9 +14,13 @@ export type EdgeContinuityView = {
  */
 edge: NameId, 
 /**
- * Its faces.
+ * Its faces; of an edge checked against another one its own and that of the other.
  */
 faces: Array<NameId>, 
+/**
+ * The open edge of another sheet it lies along and is checked against; none where its own faces are checked.
+ */
+beside: NameId | null, 
 /**
  * What it is to the check.
  */

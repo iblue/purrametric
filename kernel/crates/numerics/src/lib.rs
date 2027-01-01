@@ -89,14 +89,15 @@ mod vector;
 
 pub use accuracy::{
     ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, CORRECTOR_TARGET, ContactBudget, DISPLACEMENT_FACTOR,
-    FIT_ACCURACY, LINEAR_RESOLUTION, MAX_IMPORT_TOL, MAX_LOCAL_TOL, MEASURE_ACCURACY, MIN_CUT_SINE, MIN_FEATURE_FACTOR,
-    MODEL_EXTENT, MODEL_SPACING, NORMAL_ROUNDING, PARAMETER_RESOLUTION, RESIDUAL_ROUNDING, SKETCH_LENGTH_ACCURACY,
-    SKETCH_METRIC_TARGET, TARGET_DIVISOR, TENTH, TRANSVERSE_FIT_ACCURACY, UMBILIC_RESOLUTION, agrees_to_order_within,
-    ball_half_angle, capped_tolerance, compare_parameters, crossing_zone, exceeds_local_tolerance,
-    exceeds_stored_tolerance, first_order_reach, floored_tolerance, is_regular_within, is_same_curvature_within,
-    is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, nth_order_reach,
-    parameter_resolution_at, parameter_step, residual_rounding_at, same_parameter, second_order_angle,
-    second_order_reach, second_order_step, single_precision_rounding, total_order_key, touch_zone, zone_side,
+    EQUILIBRIUM_RESIDUAL, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_IMPORT_TOL, MAX_LOCAL_TOL, MEASURE_ACCURACY,
+    MIN_CUT_SINE, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING, NORMAL_ROUNDING, PARAMETER_RESOLUTION,
+    RESIDUAL_ROUNDING, SKETCH_LENGTH_ACCURACY, SKETCH_METRIC_TARGET, TARGET_DIVISOR, TENTH, TRANSVERSE_FIT_ACCURACY,
+    UMBILIC_RESOLUTION, agrees_to_order_within, ball_half_angle, capped_tolerance, compare_parameters, crossing_zone,
+    exceeds_local_tolerance, exceeds_stored_tolerance, first_order_reach, floored_tolerance, gap_of_order,
+    is_regular_within, is_same_curvature_within, is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance,
+    largest_tolerance, nth_order_reach, parameter_resolution_at, parameter_step, residual_rounding_at, same_parameter,
+    second_order_angle, second_order_reach, second_order_step, single_precision_rounding, total_order_key, touch_zone,
+    zone_side,
 };
 pub use antiderivative::Antiderivative;
 pub use assignment::least_assignment;
@@ -137,10 +138,10 @@ pub use math::{
 pub use matrix3::Mat3;
 pub use motion2::Motion2;
 pub use oriented_box::OrientedBox;
-pub use parts::{part_at, part_bound, part_bounds, smoothstep};
+pub use parts::{part_at, part_bound, part_bounds, part_middles, smoothstep};
 pub use places::with_places;
 pub use polynomial_places::PolynomialPlaces;
-pub use predicates::{crossing_share, in_circle, orient};
+pub use predicates::{convex_hull, crossing_share, in_circle, left_turns, orient};
 pub use quadrature::{
     BLOCK_NODES, COLUMN_EXACT_DEGREE, Integrand, KRONROD_EXACT_DEGREE, QUADRATURE_MAX_INTERVALS, Quadrature,
     QuadratureTarget, gauss_legendre,
@@ -156,7 +157,7 @@ pub use solve::{
     GN_PART_STEPS, GN_SHRINK, GN_SLIDE_FALL, GN_SLIDE_RATIO, GN_SLIDE_SHRINKS, GaussNewton, GaussNewtonResult,
     LeastSquares, Minimum, NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError, solve_small, solve_small_over,
 };
-pub use swings::swings;
+pub use swings::{swings, swings_above};
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
 pub use trig::TrigPolynomial;

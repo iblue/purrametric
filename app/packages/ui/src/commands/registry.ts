@@ -368,7 +368,7 @@ const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label
 
 /** The open sketch by name, with the objects outside it, or none if no sketch is open. */
 function openLookup(state: AppState) {
-  return state.sketch ? lookupSketch(state.sketch, outsideObjects(state)) : null;
+  return state.sketch ? lookupSketch(state.sketch, outsideObjects(state), state.curveImages) : null;
 }
 
 /** The operations of a constraint kind on the sketch's selection. */
@@ -1036,6 +1036,8 @@ const DEBUG_COMMANDS: readonly Command[] = [
 const TOOLS_ON_PAGES: ReadonlySet<EvaluateTool> = new Set([
   'section',
   'zebra',
+  'contours',
+  'sides',
   'draftAnalysis',
   'curvature',
   'comb',
@@ -1046,6 +1048,8 @@ const TOOLS_ON_PAGES: ReadonlySet<EvaluateTool> = new Set([
 function openedDisplay(tool: EvaluateTool, uiState: UiState, state: AppState): Partial<UiState> {
   switch (tool) {
     case 'zebra':
+    case 'contours':
+    case 'sides':
     case 'draftAnalysis':
     case 'curvature':
       return { faceAnalysis: tool };
@@ -1065,10 +1069,19 @@ function openedDisplay(tool: EvaluateTool, uiState: UiState, state: AppState): P
 /**
  * The command of an Evaluate tool: it opens the tool in the left column (and switches on what the tool shows in the
  * view: its analysis of the faces, the section), or closes the tool; one tool is open at a time. What a tool shows in
- * the view stays on when it closes; the tool's panel switches it off.
+ * the view stays on when it closes; the tool's panel switches it off. While another tab is in front, no panel shows,
+ * and the command of an analysis of the faces switches the analysis on and off, e.g. by its key from the page of a
+ * feature.
  */
-function evaluateCommand(tool: EvaluateTool, icon: IconName, label: MessageKey, tip: MessageKey): Command {
+function evaluateCommand(
+  tool: EvaluateTool,
+  icon: IconName,
+  label: MessageKey,
+  tip: MessageKey,
+  shortcut?: Shortcut,
+): Command {
   return command({
+    ...(shortcut ? { shortcut } : {}),
     id: tool,
     icon,
     label,
@@ -1078,12 +1091,14 @@ function evaluateCommand(tool: EvaluateTool, icon: IconName, label: MessageKey, 
         ? isReady(context.state) && (context.state.mode.kind === 'model' || context.state.mode.kind === 'editFeature')
         : inModel(context),
     active: ({ uiState }) => uiState.evaluateTool === tool,
-    run: ({ ui, uiState, state }) =>
-      ui.setState(
-        uiState.evaluateTool === tool
-          ? { evaluateTool: null }
-          : { evaluateTool: tool, ...openedDisplay(tool, uiState, state) },
-      ),
+    run: ({ ui, uiState, state }) => {
+      const opened = { evaluateTool: tool, ...openedDisplay(tool, uiState, state) };
+      if (uiState.commandTab !== 'evaluate' && 'faceAnalysis' in opened) {
+        ui.setState(uiState.faceAnalysis === tool ? { faceAnalysis: null, evaluateTool: null } : opened);
+      } else {
+        ui.setState(uiState.evaluateTool === tool ? { evaluateTool: null } : opened);
+      }
+    },
   });
 }
 
@@ -1093,7 +1108,9 @@ const EVALUATE_COMMANDS: readonly Command[] = [
   evaluateCommand('massProperties', 'massProperties', 'command.massProperties', 'tip.massProperties'),
   evaluateCommand('interference', 'interference', 'command.interference', 'tip.interference'),
   evaluateCommand('section', 'section', 'command.section', 'tip.section'),
-  evaluateCommand('zebra', 'zebra', 'command.zebra', 'tip.zebra'),
+  evaluateCommand('zebra', 'zebra', 'command.zebra', 'tip.zebra', key('z')),
+  evaluateCommand('contours', 'contours', 'command.contours', 'tip.contours', key('h')),
+  evaluateCommand('sides', 'sides', 'command.sides', 'tip.sides', key('i')),
   evaluateCommand('draftAnalysis', 'draftAnalysis', 'command.draftAnalysis', 'tip.draftAnalysis'),
   evaluateCommand('curvature', 'curvature', 'command.curvature', 'tip.curvature'),
   evaluateCommand('comb', 'comb', 'command.comb', 'tip.comb'),
@@ -1239,8 +1256,8 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
     panel({
       id: 'analyze',
       label: 'panel.analyze',
-      sections: [['zebra', 'draftAnalysis', 'curvature', 'comb', 'continuity']],
-      promoted: ['zebra', 'draftAnalysis', 'curvature'],
+      sections: [['zebra', 'contours', 'sides', 'draftAnalysis', 'curvature', 'comb', 'continuity']],
+      promoted: ['zebra', 'contours', 'curvature'],
     }),
     panel({
       id: 'display',

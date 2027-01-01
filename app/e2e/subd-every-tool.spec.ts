@@ -109,6 +109,7 @@ import type { Page } from '@playwright/test';
 import { appUrl, expect, isEnabled, snapshot, test, settled } from './fixtures';
 import {
   buildModel,
+  circlePiece,
   curveAt,
   MARK_ABOVE_END,
   MODEL,
@@ -134,6 +135,7 @@ import {
   faceAtCentre,
   fingerprint,
   movedTo,
+  openSection,
   openSubdTab,
   positionOf,
   redo,
@@ -937,7 +939,10 @@ const SHAPE_CASES: readonly Case[] = [
   {
     tool: 'transform',
     pick: (box) => [faceAtCentre(box, [5, 5, 20])],
-    fill: (page) => typeValue(page, 'Move Z', '5'),
+    fill: async (page) => {
+      await chooseOption(page, 'Space', 'World');
+      await typeValue(page, 'Move Z', '5');
+    },
     change: NOTHING,
     selects: { ...NOTHING, faces: 1 },
     previews: true,
@@ -1058,6 +1063,7 @@ const TRANSFORM_CASES: readonly Case[] = [
     tool: 'transform',
     pick: (box) => [faceAtCentre(box, [5, 5, 20])],
     fill: async (page) => {
+      await chooseOption(page, 'Space', 'World');
       await chooseOption(page, 'Turn about', 'Z axis');
       await typeValue(page, 'Turn', '90');
     },
@@ -1070,7 +1076,10 @@ const TRANSFORM_CASES: readonly Case[] = [
   {
     tool: 'transform',
     pick: (box) => [faceAtCentre(box, [5, 5, 20])],
-    fill: (page) => typeValue(page, 'Scale X', '2'),
+    fill: async (page) => {
+      await chooseOption(page, 'Space', 'World');
+      await typeValue(page, 'Scale X', '2');
+    },
     change: NOTHING,
     selects: { ...NOTHING, faces: 1 },
     previews: true,
@@ -1084,7 +1093,9 @@ const TRANSFORM_CASES: readonly Case[] = [
     tool: 'transform',
     pick: (box) => [vertexAtPoint(box, [0, 0, 20])],
     fill: async (page) => {
+      await chooseOption(page, 'Space', 'World');
       await setFlag(page, 'Soft selection', true);
+      await chooseOption(page, 'Reach given as', 'Length');
       await typeValue(page, 'Reach along the cage', '20');
       await typeValue(page, 'Move Z', '4');
     },
@@ -1103,6 +1114,9 @@ const TRANSFORM_CASES: readonly Case[] = [
     tool: 'transform',
     pick: (box) => [faceAtCentre(box, [5, 5, 20])],
     fill: async (page) => {
+      // The tool goes on with the softness of the case before.
+      await setFlag(page, 'Soft selection', false);
+      await chooseOption(page, 'Space', 'World');
       await setFlag(page, 'Extrude first', true);
       await typeValue(page, 'Move Z', '5');
     },
@@ -1646,7 +1660,8 @@ test('[display-check] the display of the cage changes with its commands and keys
     // oxlint-disable-next-line no-await-in-loop
     expect((await cage(page)).display, `the key ${key}`).toBe(display);
   }
-  // The page offers the same choice as a list.
+  // The page offers the same choice as a list, in a section that is folded at first.
+  await openSection(page, 'Display');
   await chooseOption(page, 'Display', 'Smooth');
   expect((await cage(page)).display).toBe('smooth');
   await chooseOption(page, 'Display', 'Both');
@@ -1654,6 +1669,7 @@ test('[display-check] the display of the cage changes with its commands and keys
   // Check: the numbers the last answer holds are on the page, and the elements it names can be selected.
   const { findings } = state;
   expect(findings).toMatchObject({ irregularVertices: 2, nonQuadFaces: 32, boundaryLoops: 1, automaticCorners: 4 });
+  await openSection(page, 'Check');
   await expect(page.getByText(`${findings.irregularVertices}, highest valence`, { exact: false })).toBeVisible();
   await choose(page, 'subd.check');
   await settled(page);
@@ -1749,7 +1765,7 @@ test('[curves] extrude curves, revolve, pipe, loft and from faces make cages tha
   // Extrude curves: the circle round the foot of the path, moved 20 mm along z, in 8 faces round and 4 along: a tube.
   await chooseTool(page, 'extrudeCurves');
   await pickAt(page, MODEL.circle);
-  expect(await pickedNames(page, 'curves')).toEqual([await curveAt(page, MODEL.circle)]);
+  expect(await pickedNames(page, 'curves')).toEqual([await circlePiece(page)]);
   await expect.poll(async () => (await cage(page)).previewing).toBe(true);
   const tube = await applied(page, 'extrudeCurves');
   expect(sizes(tube)).toEqual({ vertices: 40, edges: 72, faces: 32 });
@@ -1843,7 +1859,7 @@ test('[sweep] a circle is carried along a path, with and without a second rail',
   await pickAt(page, MODEL.circle);
   await activateField(page, 'Path');
   await pickAt(page, MODEL.path);
-  expect(await pickedNames(page, 'profiles')).toEqual([await curveAt(page, MODEL.circle)]);
+  expect(await pickedNames(page, 'profiles')).toEqual([await circlePiece(page)]);
   expect(await pickedNames(page, 'path')).toEqual([await curveAt(page, MODEL.path)]);
   // 8 faces round the circle and 8 along the path: an open tube as high as the path.
   await expect.poll(async () => (await cage(page)).previewing).toBe(true);
@@ -1991,6 +2007,7 @@ test('[match] a chain of a plane is matched to an edge of the model, kept with t
   expect(kept.matches[0]).toMatchObject({ chain: chain.map((vertex) => vertex.number), continuity: 'g0' });
   expect(kept.matches[0]?.target).toHaveLength(1);
   const entry = page.locator('[data-match="0"]');
+  await openSection(page, 'Matches');
   await expect(entry).toContainText('G0');
   await endTool(page);
   await entry.getByRole('button', { name: 'Remove the match', exact: true }).click();

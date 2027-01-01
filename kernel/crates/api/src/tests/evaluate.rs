@@ -1,13 +1,13 @@
 //! Tests of the requests of the Evaluate tab over the session: measure, direction, continuity of a fillet, combs,
-//! curvature maps and the curvature at a point, on the main and the preview view; and the appearance of the part through
+//! maps of curvature and normals and the curvature at a point, on the main and the preview view; and the appearance of the part through
 //! edits, undo, the file and a regeneration.
 
 use pm_protocol::appearance::{AppearanceTarget, LookView};
 use pm_protocol::feature::{BasePlane, FeatureSpec};
 use pm_protocol::measure::{
     ContinuityLevel, ContinuityScope, ContinuityStatus, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
-    DirectionTarget, DirectionView, EdgeContinuityKind, EdgeContinuityView, IsolineDirections, MeasureItemView,
-    MeasureView, SurfaceKind,
+    CurvatureQuantityView, CurvatureScaleView, DirectionTarget, DirectionView, EdgeContinuityKind, EdgeContinuityView,
+    IsolineDirections, MeasureItemView, MeasureView, SurfaceKind,
 };
 use pm_protocol::model::{ModelView, ViewKind};
 
@@ -249,34 +249,6 @@ fn a_fillet_combs_and_maps_its_curvature_of_its_radius() {
     let teeth = run["points"]["len"].as_u64().expect("a buffer");
     assert_eq!(run["curvatures"]["len"].as_u64(), Some(teeth));
     assert!(!envelope.is_empty());
-    // The map of the main view: every point of the meshes the UI holds, the blends curved by 1/2 and bulging out.
-    let (reply, header, _) = ui.send_raw(RequestBody::CurvatureMap {
-        view: ViewKind::Main,
-        faces: Vec::new(),
-    });
-    let ReplyResult::Ok {
-        body: ReplyBody::CurvatureMap { map },
-    } = reply.result
-    else {
-        panic!("a map")
-    };
-    assert_eq!(map.faces.len(), views[0].bodies[0].faces.len());
-    let held: std::collections::BTreeMap<NameId, u64> = views[0]
-        .faces
-        .iter()
-        .map(|f| (f.face, header_len(&serde_json::to_value(f.positions).expect("json"))))
-        .collect();
-    assert!(!held.is_empty());
-    for (i, face) in map.faces.iter().enumerate() {
-        let len = header["result"]["body"]["map"]["faces"][i]["curvatures"]["len"]
-            .as_u64()
-            .expect("a buffer");
-        if let Some(positions) = held.get(&face.face) {
-            assert_eq!(len, positions / 3 * 2, "two curvatures per point of the mesh");
-        }
-    }
-    assert!((map.ranges.max[1] - 0.5).abs() < 1e-6, "{:?}", map.ranges);
-    assert!((map.ranges.radius[0] - 1.0).abs() < 1e-6 && (map.ranges.radius[1] - 3.0).abs() < 1e-6);
     // Under the pointer on the blend.
     let at = match ui.send(RequestBody::CurvatureAt {
         view: ViewKind::Main,
@@ -288,6 +260,115 @@ fn a_fillet_combs_and_maps_its_curvature_of_its_radius() {
     };
     let CurvatureAtView { k1, k2, .. } = at;
     assert!((k1 - 0.5).abs() < 1e-6 && k2.abs() < 1e-6, "{at:?}");
+}
+
+/// The request for the curvature map of the main view.
+fn curvature_map(faces: Vec<NameId>, scale: Option<CurvatureScaleView>) -> RequestBody {
+    RequestBody::CurvatureMap {
+        view: ViewKind::Main,
+        faces,
+        scale,
+    }
+}
+
+/// The number of triangles of each face of `view` whose mesh it brings.
+fn triangles(view: &ModelView) -> std::collections::BTreeMap<NameId, u64> {
+    view.faces
+        .iter()
+        .map(|f| {
+            (
+                f.face,
+                header_len(&serde_json::to_value(f.triangles).expect("json")) / 3,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_curvature_map_covers_the_triangles_of_the_meshes_held() {
+    let mut ui = Ui::new();
+    let (_, views) = rounded_block(&mut ui);
+    let held = triangles(&views[0]);
+    assert!(!held.is_empty());
+    let (reply, header, _) = ui.send_raw(curvature_map(Vec::new(), None));
+    let ReplyResult::Ok {
+        body: ReplyBody::CurvatureMap { map },
+    } = reply.result
+    else {
+        panic!("a map")
+    };
+    assert_eq!(map.faces.len(), views[0].bodies[0].faces.len());
+    for (i, face) in map.faces.iter().enumerate() {
+        let buffers = &header["result"]["body"]["map"]["faces"][i];
+        // Planes and cylinders have one pair of curvatures per triangle.
+        let levels = header_len(&buffers["levels"]);
+        assert_eq!(header_len(&buffers["values"]), 2 * levels);
+        if let Some(&triangles) = held.get(&face.face) {
+            assert_eq!(levels, triangles);
+        }
+    }
+    // The blends are curved by 1/2 and bulge out.
+    assert!((map.ranges.max[1] - 0.5).abs() < 1e-6, "{:?}", map.ranges);
+    assert!((map.ranges.radius[0] - 1.0).abs() < 1e-6 && (map.ranges.radius[1] - 3.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_curvature_map_is_asked_for_single_faces_and_scales() {
+    let mut ui = Ui::new();
+    let (_, views) = rounded_block(&mut ui);
+    let blend = face_named(&ui, &views[0], "Blend(");
+    let scale = |range| {
+        Some(CurvatureScaleView {
+            quantity: CurvatureQuantityView::Mean,
+            range,
+        })
+    };
+    let ReplyBody::CurvatureMap { map } = ui.send(curvature_map(vec![blend], scale([-0.1, 0.1]))) else {
+        panic!("a map")
+    };
+    assert_eq!(map.faces.iter().map(|f| f.face).collect::<Vec<_>>(), [blend]);
+    // A range that does not rise has no colours.
+    assert!(matches!(
+        ui.refused(curvature_map(vec![blend], scale([0.1, 0.1]))),
+        RequestError::BadRequest { .. }
+    ));
+    // A body is no face.
+    let body = views[0].bodies[0].name;
+    assert!(matches!(
+        ui.refused(curvature_map(vec![body], None)),
+        RequestError::BadRequest { .. }
+    ));
+}
+
+#[test]
+fn a_normal_map_has_the_normals_of_the_triangles_of_the_meshes_held() {
+    let mut ui = Ui::new();
+    let (_, views) = rounded_block(&mut ui);
+    let held = triangles(&views[0]);
+    let ask = |faces| RequestBody::NormalMap {
+        view: ViewKind::Main,
+        faces,
+    };
+    let (reply, header, _) = ui.send_raw(ask(Vec::new()));
+    let ReplyResult::Ok {
+        body: ReplyBody::NormalMap { map },
+    } = reply.result
+    else {
+        panic!("a map")
+    };
+    assert_eq!(map.faces.len(), views[0].bodies[0].faces.len());
+    for (i, face) in map.faces.iter().enumerate() {
+        let buffers = &header["result"]["body"]["map"]["faces"][i];
+        let levels = header_len(&buffers["levels"]);
+        if let Some(&triangles) = held.get(&face.face) {
+            assert_eq!(levels, triangles);
+        }
+        // One normal per triangle of a plane, those of six points on a blend.
+        let values = header_len(&buffers["values"]);
+        assert!(values == 3 * levels || values == 3 * 6 * levels, "{values} of {levels}");
+    }
+    let body = views[0].bodies[0].name;
+    assert!(matches!(ui.refused(ask(vec![body])), RequestError::BadRequest { .. }));
 }
 
 /// The length of a buffer as the header gives it.
@@ -642,4 +723,48 @@ fn a_construction_curve_is_combed_along_its_pieces() {
     let (r, c) = (4.0, pitch / std::f64::consts::TAU);
     let peak = combs[0].peak.expect("the helix bends");
     assert!((peak.curvature - r / (r * r + c * c)).abs() < 1e-6, "{peak:?}");
+}
+
+#[test]
+fn subdivision_is_picked_measured_and_mapped_as_one_face() {
+    use super::subd_session::{Cage3, box_op, finish};
+
+    let mut cage = Cage3::open();
+    cage.edit(vec![box_op([3; 3])]);
+    let (_, views) = finish(&mut cage.ui);
+    let view = &views[0];
+    assert_eq!(view.faces.len(), 1);
+    let mesh = &view.faces[0];
+    assert_eq!(view.bodies[0].faces, [mesh.face]);
+    assert!(mesh.edges.is_empty() && mesh.vertices.is_empty());
+    let measured = measure(&mut cage.ui, ViewKind::Main, vec![mesh.face]);
+    let MeasureItemView::Face { surface, area, .. } = &measured.items[0] else {
+        panic!("a Face")
+    };
+    assert_eq!(*surface, SurfaceKind::Subd);
+    assert!(*area > 60.0 && *area < 96.0, "{area}");
+    let (reply, header, _) = cage.ui.send_raw(RequestBody::NormalMap {
+        view: ViewKind::Main,
+        faces: vec![mesh.face],
+    });
+    let ReplyResult::Ok {
+        body: ReplyBody::NormalMap { map },
+    } = reply.result
+    else {
+        panic!("a map")
+    };
+    assert_eq!(map.faces.len(), 1);
+    assert_eq!(map.faces[0].face, mesh.face);
+    let levels = &header["result"]["body"]["map"]["faces"][0]["levels"];
+    assert_eq!(header_len(levels), triangles(view)[&mesh.face]);
+    let (shown, views) = part(cage.ui.send(RequestBody::Edit {
+        edit: FeatureEdit::SetAppearance {
+            target: AppearanceTarget::Faces { faces: vec![mesh.face] },
+            look: Some(look("chrome")),
+        },
+        quality: None,
+    }));
+    assert_eq!(shown.appearance.faces[0].faces, vec![mesh.face]);
+    assert_eq!(materials(&views[0]), [(mesh.face, "chrome".to_string())]);
+    assert!(views[0].faces.is_empty());
 }

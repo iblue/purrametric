@@ -57,9 +57,10 @@ A Face **stops** in the plane across E where its boundary Edge is flat and the i
 | W stops, T goes on | the new Edge and the offset of W end at the tip; the offset of T has a new Edge in the plane from the tip to P_T and goes on beyond it. The side over the boundary Edge of W ends at that new Edge. The usual case: the top of a plate and one of its sides beside a rounded corner |
 | W stops, T hands on to X | the new Edge, the offset of W, that of T and the image of the Edge between T and X end at the tip; the offset of X has the new Edge in the plane from the tip to its image of V and goes on beyond it. The usual case: a side that goes on in a round tangent to it, the Edge between the two at a right angle to E |
 | both go on, and the images of both boundary Edges meet the new Edge in one point | that point. Checked by places: every piece of an image between that point and its own end lies above the other Face, and in the side over the other boundary Edge where the image runs on |
+| one ends beside a side that leans out of the plane across E | the wall over the other stands free beyond the end: [free-ends.md](free-ends.md), with the cases that are refused |
 | anything else | not covered: `OverlapsAtRim` with V |
 
-The last row holds two cases. The Edge between T and X leaves V before the plane: the new Edge crosses its image and goes on between W and X. Or one Face ends beside a side that leans out of the plane across E, and the boundary there is the section of the offset of the other with that side: a Curve between Faces that are no neighbours in the sheet. Where both boundary Edges run back into the sheet, each wall stands out beyond the rim of the other in a wedge of its own. Such sections come with the arrangement of all offsets and sides (below, "Limits").
+The last row holds the case in which the Edge between T and X leaves V before the plane: the new Edge crosses its image and goes on between W and X. Its sections come with the arrangement of all offsets and sides (below, "Limits"). In the row before it the boundary is the section of the offset of one Face with the side over the other: a Curve between Faces that are no neighbours in the sheet.
 
 ### The wall between the offsets
 
@@ -90,7 +91,7 @@ A step is a smooth Edge whose Faces T and W move by different distances (Hollow,
 
 | What | Refusal | What it needs |
 |---|---|---|
-| Faces that cut into each other at an end beside a side that leans (last row of the table above), or at an Edge that does not lie at the rim of the fan of V | `OverlapsAtRim` | the arrangement of the offsets with the sides over the boundary Edges |
+| Faces that cut into each other at an end beside a side that leans, in the cases [free-ends.md](free-ends.md#what-is-refused) lists, or at an Edge that does not lie at the rim of the fan of V | `OverlapsAtRim` | the arrangement of the offsets with the sides over the boundary Edges |
 | the wall over a Face that passes the Face beside it at V (an acute angle) | `OverlapsAtRim` | the same |
 | a wall that meets the mitre of the wall beside it again | `OverlapsAtRim` | the same |
 | a mitre that is a Face of its own beside a wall on the other side of the sheet | `VertexSplits` | a corner of the mitre inside the wall is no corner: the union of the walls of both sides |

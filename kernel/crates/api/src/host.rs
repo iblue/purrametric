@@ -228,7 +228,10 @@ impl Sessions {
             }
         };
         let Ok(mut session) = slot.session.lock() else {
-            self.sessions.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+            let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            if sessions.get(id).is_some_and(|current| Arc::ptr_eq(current, &slot)) {
+                sessions.remove(id);
+            }
             return Session::lost(request);
         };
         let running = slot.begin(exchange);
@@ -250,6 +253,22 @@ impl Sessions {
             .cloned();
         if let Some(slot) = slot {
             slot.stop_through(exchange);
+        }
+    }
+
+    /// Releases the session of a page that has gone away, including its part, undo history
+    /// and previews. An unknown ID has no effect. Any exchange still holding the old slot
+    /// is stopped at its next check and releases its reference when it ends.
+    ///
+    /// # Preconditions
+    /// The owner has retired this ID. A new page chooses a new ID.
+    ///
+    /// # Cost
+    /// O(log sessions) under the map lock. Destruction of the part runs outside that lock.
+    pub fn release(&self, id: &str) {
+        let slot = self.sessions.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+        if let Some(slot) = slot {
+            slot.stop_through(u64::MAX);
         }
     }
 
@@ -360,6 +379,25 @@ mod tests {
         assert!(sessions.is_empty());
         sessions.handle("a", 2, &hello());
         assert!(header(&sessions.handle("a", 3, NEW_PART)).contains(r#""type":"part""#));
+    }
+
+    #[test]
+    fn closing_a_page_stops_only_its_exchanges_and_releases_its_session() {
+        let sessions = Sessions::new(Arc::new(Unused));
+        for id in ["a", "b"] {
+            sessions.handle(id, 1, &hello());
+        }
+        let slot = sessions.sessions.lock().unwrap()["a"].clone();
+        let running = slot.begin(2);
+        sessions.release("a");
+        sessions.release("a");
+        assert!(running.token.is_stopped());
+        assert_eq!(sessions.len(), 1);
+        assert!(header(&sessions.handle("a", 3, NEW_PART)).contains(r#""type":"sessionLost""#));
+        assert!(header(&sessions.handle("b", 2, NEW_PART)).contains(r#""type":"part""#));
+        drop(running);
+        assert!(slot.begin(3).token.is_stopped());
+        assert_eq!(Arc::strong_count(&slot), 1);
     }
 
     #[test]

@@ -88,7 +88,7 @@ pub(super) struct Held {
 }
 
 /// The values of a buffer of the envelope.
-struct Buffers<'a>(&'a [u8]);
+pub(super) struct Buffers<'a>(pub(super) &'a [u8]);
 
 impl Buffers<'_> {
     fn range(&self, buffer: &impl serde::Serialize) -> (usize, usize) {
@@ -97,7 +97,7 @@ impl Buffers<'_> {
         (at("offset"), at("len"))
     }
 
-    fn u32s(&self, buffer: &U32Buffer) -> Vec<u32> {
+    pub(super) fn u32s(&self, buffer: &U32Buffer) -> Vec<u32> {
         let (offset, len) = self.range(buffer);
         (0..len)
             .map(|k| {
@@ -110,7 +110,7 @@ impl Buffers<'_> {
             .collect()
     }
 
-    fn f32s(&self, buffer: &F32Buffer) -> Vec<f32> {
+    pub(super) fn f32s(&self, buffer: &F32Buffer) -> Vec<f32> {
         let (offset, len) = self.range(buffer);
         (0..len)
             .map(|k| {
@@ -274,6 +274,7 @@ impl Cage3 {
     /// Opens the cage of the feature.
     pub(super) fn open_again(&mut self) -> Answer {
         let answer = self.answer(RequestBody::OpenSubd {
+            thickness: None,
             feature: self.feature,
             quality: None,
         });
@@ -641,6 +642,7 @@ fn while_a_cage_is_open_the_part_cannot_change_and_nothing_else_opens() {
     wrong(cage.refused(RequestBody::Undo { quality: None }), "SubdClosed");
     wrong(
         cage.refused(RequestBody::OpenSubd {
+            thickness: None,
             feature: cage.feature,
             quality: None,
         }),
@@ -698,6 +700,7 @@ fn a_sketch_open_refuses_the_cage_and_a_cage_open_refuses_a_sketch() {
         quality: None,
     });
     let error = ui.refused(RequestBody::OpenSubd {
+        thickness: None,
         feature: subd_feature,
         quality: None,
     });
@@ -707,6 +710,7 @@ fn a_sketch_open_refuses_the_cage_and_a_cage_open_refuses_a_sketch() {
     );
     ui.send(RequestBody::CancelSketch);
     ui.send(RequestBody::OpenSubd {
+        thickness: None,
         feature: subd_feature,
         quality: None,
     });
@@ -926,7 +930,7 @@ fn a_cage_that_folds_answers_with_the_error_and_keeps_the_last_surface() {
 }
 
 /// The cage of a box of 4 × 2 × 2 faces made symmetric at the plane x = 0: the half with x ≥ 0 is the domain.
-fn symmetric() -> Cage3 {
+pub(super) fn symmetric() -> Cage3 {
     let mut cage = Cage3::open();
     cage.edit(vec![box_op([4, 2, 2])]);
     let faces = cage.held.numbers(SubdKind::Face);
