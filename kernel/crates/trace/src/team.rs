@@ -3,8 +3,9 @@
 //! sees all that this one wrote.
 //!
 //! A phase of [`crate::map_parallel`] starts its threads anew, which a step of some microseconds is not worth. A team
-//! starts them once for the whole computation, e.g. for all rounds of an iterative solver. Between the steps its
-//! members wait actively, so a team is for work without long serial stretches.
+//! starts them once for the whole computation, e.g. for all rounds of an iterative solver. A member that waits for the
+//! others looks for the end of their work for some microseconds, longer than most steps last, and then sleeps until one
+//! of them wakes it, so that it leaves its processor to other threads and processes.
 //!
 //! The members come from the pool of the process and count among its threads ([`crate::pool`]): a team that starts
 //! while the processors are taken has fewer members, down to the calling thread alone. Which member computes an item
@@ -14,13 +15,13 @@
 use std::any::Any;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering, fence};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use crate::{Trace, pool, stop};
 
-/// How often a waiting member looks for the end of a step before it offers its processor to other threads each time:
-/// some ten microseconds, longer than most steps last and shorter than a time slice of the system.
+/// How often a waiting member looks for what it waits for before it sleeps: some ten microseconds, longer than most steps
+/// last and about what it takes to put a thread to sleep and to wake it.
 const SPINS: usize = 4096;
 
 /// What the members of a team share.
@@ -37,25 +38,52 @@ struct Shared {
     aborted: AtomicBool,
     /// The payload of the first abort.
     payload: Mutex<Option<Box<dyn Any + Send>>>,
+    /// The members that sleep or are about to. Changed only under `bed`.
+    sleepers: AtomicUsize,
+    /// Held by a member from before its last look at what it waits for until it sleeps.
+    bed: Mutex<()>,
+    /// Wakes all members that sleep.
+    alarm: Condvar,
 }
 
 /// The payload with which a member leaves because another one has aborted.
 struct Left;
 
 impl Shared {
-    /// Waits until `ready`, or leaves the team if a member has aborted.
+    /// Waits until `ready`, or leaves the team if a member has aborted. Whoever makes it ready calls [`Self::wake`]
+    /// afterwards.
     fn wait(&self, ready: impl Fn() -> bool) {
-        let mut spins = 0;
-        while !ready() {
-            if self.aborted.load(Ordering::Relaxed) {
-                panic::resume_unwind(Box::new(Left));
+        if ready() {
+            return;
+        }
+        let over = || ready() || self.aborted.load(Ordering::Relaxed);
+        let soon = (0..SPINS).any(|_| {
+            std::hint::spin_loop();
+            over()
+        });
+        if !soon {
+            let mut bed = self.bed.lock().unwrap_or_else(PoisonError::into_inner);
+            self.sleepers.fetch_add(1, Ordering::Relaxed);
+            // Either this member sees here what another one has written, or that one sees in `wake` that it sleeps.
+            fence(Ordering::SeqCst);
+            while !over() {
+                bed = self.alarm.wait(bed).unwrap_or_else(PoisonError::into_inner);
             }
-            if spins < SPINS {
-                spins += 1;
-                std::hint::spin_loop();
-            } else {
-                std::thread::yield_now();
-            }
+            self.sleepers.fetch_sub(1, Ordering::Relaxed);
+        }
+        if !ready() {
+            panic::resume_unwind(Box::new(Left));
+        }
+    }
+
+    /// Wakes the members that sleep, so that they look again for what they wait for. The caller has written before what
+    /// one of them may wait for.
+    fn wake(&self) {
+        fence(Ordering::SeqCst);
+        if self.sleepers.load(Ordering::Relaxed) > 0 {
+            // A member that has looked in vain holds the lock until it sleeps, so the alarm reaches it.
+            drop(self.bed.lock().unwrap_or_else(PoisonError::into_inner));
+            self.alarm.notify_all();
         }
     }
 
@@ -68,6 +96,7 @@ impl Shared {
             self.arrived.store(0, Ordering::Relaxed);
             self.next.store(0, Ordering::Relaxed);
             self.step.store(step + 1, Ordering::Release);
+            self.wake();
         } else {
             self.wait(|| self.step.load(Ordering::Acquire) != step);
         }
@@ -83,6 +112,7 @@ impl Shared {
                     let mut first = self.payload.lock().unwrap_or_else(PoisonError::into_inner);
                     first.get_or_insert(payload);
                 }
+                self.wake();
                 None
             }
         }
@@ -156,7 +186,8 @@ impl Member<'_> {
     /// `grain` ≥ 1. `work` takes no step itself. The result of a range does not depend on another range of the step.
     ///
     /// # Cost
-    /// An atomic addition per range and one per member, no allocation. The members that finish first wait actively.
+    /// An atomic addition per range and one per member, no allocation. The members that finish first wait for the others,
+    /// beyond some microseconds asleep.
     ///
     /// # Examples
     /// ```
@@ -212,8 +243,8 @@ impl Member<'_> {
     /// a member aborted. `work` takes no step itself.
     ///
     /// # Cost
-    /// An atomic addition per item and a look at the mark of each item it waits for, no allocation. A member whose item
-    /// is not ready waits actively. So neighbors in `order` should not depend on one another.
+    /// An atomic addition and a memory fence per item and a look at the mark of each item it waits for, no allocation. A
+    /// member whose item is not ready waits, beyond some microseconds asleep. So neighbors in `order` should not depend on one another.
     ///
     /// # Examples
     /// ```
@@ -250,6 +281,7 @@ impl Member<'_> {
             }
             work(item);
             marks.done[item].store(pass, Ordering::Release);
+            shared.wake();
         }
         shared.complete(step, || marks.passes.store(pass, Ordering::Relaxed));
     }
@@ -307,6 +339,9 @@ pub fn team<R>(participants: usize, program: impl Fn(&Member<'_>) -> R + Sync) -
         step: AtomicUsize::new(0),
         aborted: AtomicBool::new(false),
         payload: Mutex::new(None),
+        sleepers: AtomicUsize::new(0),
+        bed: Mutex::new(()),
+        alarm: Condvar::new(),
     };
     let mut result = None;
     pool::alongside(
@@ -323,6 +358,7 @@ pub fn team<R>(participants: usize, program: impl Fn(&Member<'_>) -> R + Sync) -
                     return program(&Member::alone());
                 }
                 shared.members.store(helpers + 1, Ordering::Release);
+                shared.wake();
                 program(&Member { shared: Some(&shared) })
             });
         },
@@ -461,6 +497,52 @@ mod tests {
         }));
         let payload = abort.expect_err("the abort is passed on");
         assert_eq!(payload.downcast_ref::<&str>(), Some(&"the first item"));
+    }
+
+    /// An item that takes much longer than a waiting member stays awake.
+    fn long_item() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    #[test]
+    fn members_that_sleep_wake_for_the_end_of_a_step_and_for_an_item() {
+        let items = 6;
+        let waits: Vec<Vec<u32>> = (0..items as u32).map(|k| (0..k).collect()).collect();
+        let order: Vec<u32> = (0..items as u32).collect();
+        let (marks, done) = (Marks::new(items), AtomicU64::new(0));
+        team(4, |member| {
+            for round in 1..=3 {
+                member.once(|| {
+                    long_item();
+                    done.store(0, Ordering::Relaxed);
+                });
+                member.ordered(
+                    &marks,
+                    &order,
+                    |k| &waits[k],
+                    |k| {
+                        long_item();
+                        assert_eq!(done.fetch_add(1, Ordering::Relaxed), k as u64, "round {round}");
+                    },
+                );
+                assert_eq!(done.load(Ordering::Relaxed), items as u64, "round {round}");
+                member.each(0, 1, |_| {});
+            }
+        });
+    }
+
+    #[test]
+    fn an_abort_wakes_the_members_that_sleep() {
+        let abort = panic::catch_unwind(|| {
+            team(4, |member| {
+                member.once(|| {
+                    long_item();
+                    panic::resume_unwind(Box::new("the long item"));
+                });
+            });
+        });
+        let payload = abort.expect_err("the abort is passed on");
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"the long item"));
     }
 
     #[test]

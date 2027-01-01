@@ -438,7 +438,7 @@ fn the_product_on_several_threads_has_the_bits_of_adding_element_by_element() {
 #[test]
 fn a_solve_on_several_threads_has_the_bits_of_a_single_one() {
     let (_, mesh) = graded_mesh();
-    assert!(mesh.threads() > 1);
+    assert!(mesh.solvers() > 1);
     let mut cells = mesh.cells.clone();
     for (e, cell) in cells.iter_mut().enumerate() {
         cell.scale = if e % 5 == 0 { 1.0e-3 } else { 1.0 };

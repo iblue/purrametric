@@ -30,13 +30,15 @@ const RESTART: f64 = 1.0001;
 
 /// Elements or nodes that a member takes at a time in a product. They take some ten microseconds.
 const GRAIN: usize = 128;
-/// Independent nodes for each further thread of a solve.
+/// Independent nodes for each further thread.
 const NODES_PER_THREAD: usize = 2048;
-/// The most threads of a solve. The dependencies between the rows of an adaptive mesh let
-/// hardly more of them work at the same time in a sweep.
+/// The most threads that build the matrices of a level.
 const THREADS: usize = 8;
+/// The most threads of an iterative solve. In a sweep the dependencies between the rows of an
+/// adaptive mesh let hardly more of them work at the same time, and a sum is taken by one.
+const SOLVERS: usize = 4;
 
-/// The threads that work on a level with the given number of independent nodes.
+/// The threads that build the matrices of a level with the given number of independent nodes.
 fn threads(nodes: usize) -> usize {
     (1 + nodes / NODES_PER_THREAD).min(THREADS)
 }
@@ -356,7 +358,7 @@ impl Fem {
     /// The solution replaces the warm start in independent node order.
     pub(crate) fn filter(&self, sites: &Sites, values: &[f64], warm: &mut Arc<[f32]>) -> Result<Vec<f64>, Failure> {
         let rhs = self.integrate(sites, values);
-        self.assembly.solve(&self.incidence, &rhs, warm, self.threads())?;
+        self.assembly.solve(&self.incidence, &rhs, warm, self.solvers())?;
         let corners: Vec<f64> = (0..self.basis.corners())
             .map(|c| self.basis.row(c).iter().map(|&(i, w)| f64::from(warm[i]) * w).sum())
             .collect();
@@ -434,7 +436,7 @@ impl Fem {
         }
         let values = self.assembly.stiffness(&cells, &self.elements, self.threads());
         let cycle = Cycle::new(&self.assembly.pattern, values, &self.fixed, &self.links)?;
-        let (u, rounds) = self.iterate(&cells, previous, (tol, maxit), &cycle, self.threads())?;
+        let (u, rounds) = self.iterate(&cells, previous, (tol, maxit), &cycle, self.solvers())?;
         let full = self.expand(&u);
         let mut sensitivity = Vec::with_capacity(self.count());
         let mut stress = Vec::with_capacity(self.count());
@@ -515,9 +517,14 @@ impl Fem {
         self.constrain(member, out);
     }
 
-    /// The threads that a pass over this mesh is worth.
+    /// The threads that build the matrices of this mesh.
     fn threads(&self) -> usize {
         threads(self.basis.masters.len())
+    }
+
+    /// The threads that an iterative solve on this mesh is worth.
+    fn solvers(&self) -> usize {
+        self.threads().min(SOLVERS)
     }
 
     /// Flexible conjugate gradients on up to `threads` threads. The preconditioned
