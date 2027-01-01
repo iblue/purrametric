@@ -18,6 +18,11 @@
 # the larger amount of work in shorter pieces, so that both end together instead of the end-to-end tests running on
 # after the kernel's tests are done.
 #
+# What depends on the kernel alone is not checked twice: if a gate on this machine, in whatever worktree, has passed
+# every check of the kernel in the state it has now (`tools/kernel_state.sh`), only `build` runs of them, which then has
+# little or nothing to do and gives the end-to-end tests their server. The states that passed stand in `PASSED_STATES`;
+# without that file everything runs.
+#
 # The gate is a heavy job that runs alone (`tools/heavy.sh --alone`), also on a machine that allows several: it waits
 # until no other one runs. Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=…`:
 # `BUILD_MEMORY_LIMIT` for a step that compiles, `TESTS_MEMORY_LIMIT` for the kernel's tests, `MEMORY_LIMIT` for any
@@ -26,7 +31,7 @@
 # in which it sums up what it ran. Exits with a status other than 0 if a step failed, after every step that started has
 # ended.
 #
-# Takes no arguments: it checks everything.
+# Takes no arguments: it checks everything that has not passed.
 
 set -uo pipefail
 
@@ -71,9 +76,13 @@ limited() {
 # filler still never stalls.
 FILLER_NICENESS=10
 
+# The states of the kernel that passed, a key per line, for all worktrees of the repository.
+PASSED_STATES=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/kernel-states-passed
+
 declare -A step_of started summary
 failed=()
 passed=()
+skipped=()
 
 # Starts a step in the background: its name, the directory it runs in, the extended regular expression of the lines of
 # its log that sum it up, its memory limit, and its command, whose output goes to its log.
@@ -110,6 +119,25 @@ await_one() {
 # the tests follow.
 compile_steps=(fmt clippy dylint dylint-wasm build)
 
+# The checks of the kernel: the steps whose result depends on its state alone.
+kernel_checks=("${compile_steps[@]}" kernel-tests)
+
+# The state of the kernel that is checked; empty if it cannot be told, which then counts as one that never passed.
+kernel_state=$("$root/tools/kernel_state.sh") || kernel_state=
+if [[ -n $kernel_state && -e $PASSED_STATES ]] && grep -qxF "$kernel_state" "$PASSED_STATES"; then
+  compile_steps=(build)
+  skipped=(fmt clippy dylint dylint-wasm kernel-tests)
+  echo "gate: the kernel is in a state that passed; skipped: ${skipped[*]}"
+fi
+
+# Whether every check of the kernel ran and passed.
+kernel_passed() {
+  local check
+  for check in "${kernel_checks[@]}"; do
+    [[ " ${passed[*]} " == *" $check "* ]] || return 1
+  done
+}
+
 # Starts the next of the steps that compile, if one is left.
 start_next_compile() {
   ((${#compile_steps[@]} > 0)) || return 0
@@ -136,14 +164,21 @@ while ((${#step_of[@]} > 0)); do
     build)
       # Not after a failed build: the tests would run what an earlier one left.
       if ((ended_status == 0)); then
-        start kernel-tests "$root" '^ +Summary |^test result:' "$TESTS_MEMORY_LIMIT" \
-          nice -n "$FILLER_NICENESS" tools/kernel_tests.sh
+        if ((${#skipped[@]} == 0)); then
+          start kernel-tests "$root" '^ +Summary |^test result:' "$TESTS_MEMORY_LIMIT" \
+            nice -n "$FILLER_NICENESS" tools/kernel_tests.sh
+        fi
         start e2e "$app" '^ +[0-9]+ (passed|failed|flaky|skipped|did not run)' "$MEMORY_LIMIT" \
           env PM_SERVER_PROGRAM="$kernel/target/debug/pm-server" npm run e2e
       fi
       ;;
   esac
 done
+
+# Not if a file changed while the steps ran: they may have checked some of it before and some after.
+if [[ -n $kernel_state ]] && kernel_passed && [[ $("$root/tools/kernel_state.sh") == "$kernel_state" ]]; then
+  echo "$kernel_state" >>"$PASSED_STATES"
+fi
 
 for name in "${passed[@]}"; do
   echo
@@ -157,5 +192,5 @@ for name in "${failed[@]}"; do
 done
 
 echo
-echo "gate: $((SECONDS - begin)) s; passed: ${passed[*]:-none}; failed: ${failed[*]:-none}"
+echo "gate: $((SECONDS - begin)) s; passed: ${passed[*]:-none}; skipped: ${skipped[*]:-none}; failed: ${failed[*]:-none}"
 ((${#failed[@]} == 0))

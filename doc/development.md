@@ -29,7 +29,8 @@ tools/float_comparisons.py counts the messages of the lint float_comparison per 
 tools/build_kernel_tests.sh builds the kernel's tests and runs none, the largest crate before all others
 tools/kernel_tests.sh   runs the kernel's tests and the examples of its doc comments side by side
 tools/heavy.sh          runs a heavy command (a large build, all tests) once it is its turn on the machine; its tests: cd tools && python3 -m unittest test_heavy
-tools/gate.sh           the gate: every check a change passes before it goes to main
+tools/gate.sh           the gate: every check a change passes before it goes to main; its tests: cd tools && python3 -m unittest test_gate
+tools/kernel_state.sh   names the state of everything the gate's checks of the kernel depend on; its tests: cd tools && python3 -m unittest test_kernel_state
 tools/land.sh           lands the commits of all worktrees that are ready, with one run of the gate
 tools/package.sh        builds the packages of the desktop app for every target of the machine
 tools/notices.py        writes the licenses a package of the desktop app carries; its tests: cd tools && python3 -m unittest test_notices
@@ -142,6 +143,16 @@ tools/gate.sh
 
 First it compiles, one step after the other so that one build at a time holds memory: `cargo fmt`, `cargo clippy`, the kernel's own lints over the native and the WebAssembly target, and the kernel's tests (`tools/build_kernel_tests.sh`, which builds those of the largest crate before all others, because they take most of the memory of a job by themselves); beside that run the checks of the app (`npm run check`). Then `tools/kernel_tests.sh` and `npm run e2e` run side by side. The end-to-end tests use the debug server that the build of the tests made (`PM_SERVER_PROGRAM`), so the kernel is not built again for them. Every step has a memory limit of its own, 8 GiB for one that compiles and 6 GiB for any other. The gate prints a line when a step ends, then the summary of every step that passed and the whole output of every step that failed, and fails if one failed.
 
+**A kernel that passed is not checked again.** What the checks of the kernel (`fmt`, `clippy`, both `dylint`, `build`, `kernel-tests`) say depends on the kernel alone, so the gate remembers the states in which they all passed and skips them when it meets one again, e.g. for a change of the UI or of the documentation. Only `build` still runs, for the server of the end-to-end tests; it has nothing to do where the kernel was built before. The checks of the app and the end-to-end tests always run.
+
+| State of the kernel | What the gate runs |
+| --- | --- |
+| never passed on this machine, or a check of it failed | everything |
+| passed, in whatever worktree, committed or not, also if the app failed in that run | `app-check`, `build`, `e2e` |
+| changed while the gate ran | everything; the run is not remembered |
+
+The state (`tools/kernel_state.sh`) is a key over all files that git does not ignore, except `app/`, `desktop/`, `doc/`, `.github/` and the Markdown files beside them, and over the versions of the tools. The generated types of the protocol (`app/packages/protocol/src/generated`) belong to it, because a test of the kernel writes them. **If a check or a test of the kernel is to read anything else in the folders left out, add it to `READ_IN_APP` in the script first**; otherwise a change of it goes unchecked. The states stand in `kernel-states-passed` in the repository's git directory; the gate runs everything once that file is deleted.
+
 ### One heavy job at a time
 
 Builds of several worktrees at once take the memory of the machine and make each other slower. `tools/heavy.sh <command>` therefore runs one heavy job at a time on the machine: it waits for its turn, in the order in which the jobs came, and for 20 GiB of free memory, then runs the command with at most 8 GiB and five compilers. The gate and `tools/kernel_tests.sh` are heavy jobs on their own; call it for any other large build:
@@ -171,6 +182,7 @@ It marks the commits of the worktree as ready and waits for its turn. The landin
 | Case | What happens |
 | --- | --- |
 | The gate passes | everything in it is pushed; every call ends with 0 |
+| The kernel, with everything merged, is in a state that passed | the gate skips its checks (see above); the rest as in the other cases |
 | The gate fails for several changes | the caller's change runs alone: pushed if it passes, else the call fails; every other one then lands or fails alone on its own turn |
 | The gate fails for one change | nothing is pushed, the call fails |
 | A change conflicts with main | the call fails: merge main into it first |

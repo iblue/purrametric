@@ -211,6 +211,8 @@ Where the CPU of the kernel's tests goes (each crate's tests alone, `nextest -E 
 
     Not taken, measured on the library of `pm-geometry` (99 CPU seconds, 1.01 GiB): `opt-level = 1` 75 CPU seconds, `opt-level = 2` 82, no debug information 98, four codegen units 104 and 1.51 GiB. The tests would run slower for a quarter of the build. Open: the 12 integration tests of `pm-testing` are 12 programs of about 350 MB, each linked with the whole kernel; as one program they would be linked once.
 
+26. ~~The kernel is checked again for a change that does not touch it.~~ Done. A landing of the UI alone ran every check of the kernel: 55 of the 60 minutes of the gate on 2027-01-01. The gate remembers the states of the kernel that passed (`tools/kernel_state.sh`) and skips their checks, which is principle 1, no work twice. The key names what is left out, not what belongs to it, so that a file nobody thought of leads to a check too many and never to one too few.
+
 ## Measurements
 
 - 2026-12-08, before point 1: fmt 5.4 s, clippy 0.3 s (cached), nextest 130.1 s, doc tests 26.6 s, dylint 0.8 s (cached), dylint wasm 29.8 s, typecheck 0.4 s, oxlint 2.6 s, Prettier 6.7 s, Vitest 22.3 s, e2e 1002.2 s (of which 121 s building the WebAssembly kernel; test time summed per project: wasm 1180 s on 4 pages at a time, native 580 s on one).
