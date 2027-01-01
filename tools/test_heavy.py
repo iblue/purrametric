@@ -114,6 +114,19 @@ class Turns(unittest.TestCase):
         self.allow("many")
         self.assertEqual(self.start("true").wait(), 2)
 
+    def test_a_job_waits_until_its_memory_is_free(self):
+        beyond_any_machine = str(10**6)
+        job = self.job("a", "--memory", beyond_any_machine)
+        time.sleep(SETTLED)
+        self.assertEqual(self.noted(), [])
+        job.send_signal(signal.SIGTERM)
+        job.wait(10)
+        self.assertEqual(self.job("b", "--memory", "1").wait(10), 0)
+
+    def test_a_memory_that_is_no_number_is_refused(self):
+        for memory in ["much", "0", "true"]:
+            self.assertEqual(self.start("--memory", memory, "true").wait(10), 2)
+
     def test_a_flag_it_does_not_know_is_refused(self):
         self.assertEqual(self.start("--else", "true").wait(), 2)
 

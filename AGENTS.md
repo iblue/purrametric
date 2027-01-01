@@ -117,7 +117,7 @@ Code from other projects whose copyright the user does not hold must in no case 
 
 # Memory limit
 
-**RAM** Start every command, including compilations, with an 8 GB memory limit to keep excessive memory use from slowing down WSL. Use `systemd-run --user --scope -p MemoryMax=8G {command}`.
+**RAM** Start every command, including compilations, with an 8 GB memory limit to keep excessive memory use from slowing down WSL. Use `systemd-run --user --scope -p MemoryMax=8G {command}`. The one exception is the gate, which runs alone: its steps that compile take up to 16 GB with ten compilers.
 
 **One heavy job at a time:** Whatever compiles more than a crate or two, builds in the release profile or runs all tests starts with `tools/heavy.sh {command}` instead, from any worktree. It waits until no other heavy job runs on the machine, then runs the command with the memory limit and with five compilers. `tools/gate.sh`, `tools/kernel_tests.sh` and `tools/land.sh` do so on their own. A check of a single crate (`cargo check -p`, `cargo clippy -p`) does not wait.
 

@@ -6,10 +6,12 @@
 #     tools/heavy.sh <command> [argument…]                 # e.g. tools/heavy.sh cargo nextest run -p pm-operations
 #     tools/heavy.sh --own-limits <command> [argument…]    # a job that starts its own steps, each under a limit
 #     tools/heavy.sh --alone <command> [argument…]         # a job beside which no other one runs, on any machine
+#     tools/heavy.sh --memory 16 <command> [argument…]     # a job that may take so many GiB instead of the usual
 #
 # The job runs in a scope of its own that may take `MEMORY_LIMIT_GB`, so that one that runs away ends alone instead of
-# taking the machine with it, and with `COMPILERS` compilers side by side. With `--own-limits` the job itself gets no
-# limit: it gives one to each of its steps (`tools/gate.sh`).
+# taking the machine with it, and with `COMPILERS` compilers side by side unless the caller sets `CARGO_BUILD_JOBS`.
+# With `--own-limits` the job itself gets no limit: it gives one to each of its steps (`tools/gate.sh`), and `--memory`
+# says what the largest of them may take. A job starts once its memory is free.
 #
 # Called from within a heavy job it runs the command at once, as a part of that job. The first turn is the lock of a
 # file that `flock <file> <command>` takes as well, so a job started that way counts as one too. The jobs that wait
@@ -34,7 +36,7 @@ readonly JOBS_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/purrametric/heavy-jobs
 # one file only.
 readonly TURN_POLL=1
 
-# The memory of a job, in GiB: what every command of the repository may take.
+# The memory of a job without `--memory`, in GiB: what every command of the repository may take.
 readonly MEMORY_LIMIT_GB=8
 
 # The memory that stays free for everything else on the machine when a job starts, in GiB: the editor, the browser and
@@ -50,16 +52,21 @@ readonly COMPILERS=5
 
 own_limits=
 alone=
+memory=$MEMORY_LIMIT_GB
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --own-limits) own_limits=1 ;;
     --alone) alone=1 ;;
+    --memory)
+      memory=${2:-}
+      if [[ $memory =~ ^[1-9][0-9]*$ ]]; then shift; else set --; fi
+      ;;
     *) set -- ;;
   esac
   (($# == 0)) || shift
 done
 if (($# == 0)); then
-  echo "usage: tools/heavy.sh [--own-limits] [--alone] <command> [argument…]" >&2
+  echo "usage: tools/heavy.sh [--own-limits] [--alone] [--memory <GiB>] <command> [argument…]" >&2
   exit 2
 fi
 
@@ -136,9 +143,9 @@ elif ! take_any_turn; then
 fi
 exec {door}>&-
 
-if (($(available_gb) < MEMORY_LIMIT_GB + RESERVE_GB)); then
-  echo "heavy: waiting for $((MEMORY_LIMIT_GB + RESERVE_GB)) GiB of free memory" >&2
-  while (($(available_gb) < MEMORY_LIMIT_GB + RESERVE_GB)); do
+if (($(available_gb) < memory + RESERVE_GB)); then
+  echo "heavy: waiting for $((memory + RESERVE_GB)) GiB of free memory" >&2
+  while (($(available_gb) < memory + RESERVE_GB)); do
     sleep "$MEMORY_POLL"
   done
 fi
@@ -146,7 +153,7 @@ fi
 export PURRAMETRIC_HEAVY_JOB=1
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$COMPILERS}
 if [[ -z $own_limits ]]; then
-  run=(systemd-run --user --scope --quiet -p MemoryMax="${MEMORY_LIMIT_GB}G" "${run[@]}")
+  run=(systemd-run --user --scope --quiet -p MemoryMax="${memory}G" "${run[@]}")
 fi
 
 # The locks are closed for the command: a process it leaves behind would keep the turn for good.

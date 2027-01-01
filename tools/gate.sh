@@ -25,7 +25,7 @@
 #
 # The gate is a heavy job that runs alone (`tools/heavy.sh --alone`), also on a machine that allows several: it waits
 # until no other one runs. Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=…`:
-# `BUILD_MEMORY_LIMIT` for a step that compiles, `TESTS_MEMORY_LIMIT` for the kernel's tests, `MEMORY_LIMIT` for any
+# `BUILD_MEMORY_LIMIT_GB` for a step that compiles, `TESTS_MEMORY_LIMIT` for the kernel's tests, `MEMORY_LIMIT` for any
 # other) and writes into a log of its own. A line tells when each step started and when it ended, with its status and
 # its wall time. At the end the log of every step that failed follows in full, and of every step that passed the lines
 # in which it sums up what it ran. Exits with a status other than 0 if a step failed, after every step that started has
@@ -44,8 +44,16 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 kernel=$root/kernel
 app=$root/app
 
+# The memory a step that compiles may take, in GiB. Above `MEMORY_LIMIT`, because every compiler beside the others holds
+# a whole crate at once, and twice what any other build of the repository may take, because the gate runs alone.
+BUILD_MEMORY_LIMIT_GB=16
+
+# The compilers of such a step side by side. They hold up to 13.1 GiB together while the tests are built (measured),
+# 1.3 GiB each, so the limit has no room for an eleventh and twelfth besides the page cache.
+BUILD_COMPILERS=10
+
 if [[ -z ${PURRAMETRIC_HEAVY_JOB:-} ]]; then
-  exec "$root/tools/heavy.sh" --alone --own-limits "$root/tools/gate.sh"
+  exec "$root/tools/heavy.sh" --alone --own-limits --memory "$BUILD_MEMORY_LIMIT_GB" "$root/tools/gate.sh"
 fi
 
 logs=$(mktemp -d)
@@ -55,10 +63,6 @@ trap 'jobs -pr | xargs -r kill 2>/dev/null; rm -rf "$logs"' EXIT
 # The memory a step that runs what was built may take: what every process of the repository is started with, so that a
 # step that runs away ends alone instead of taking the machine with it.
 MEMORY_LIMIT=6G
-
-# The memory a step that compiles may take: what every compilation of the repository is started with. Above
-# `MEMORY_LIMIT`, because every compiler beside the others holds a whole crate at once.
-BUILD_MEMORY_LIMIT=8G
 
 # The memory the kernel's tests may take. The largest of them runs every part test on all threads and holds about 5 GB on
 # 32 threads (measured), the short tests and the compilation of the doc examples run beside it.
@@ -143,7 +147,8 @@ start_next_compile() {
   ((${#compile_steps[@]} > 0)) || return 0
   local name=${compile_steps[0]}
   compile_steps=("${compile_steps[@]:1}")
-  local compile=(start "$name" "$kernel" '^(warning|error)|Finished' "$BUILD_MEMORY_LIMIT")
+  local compile=(start "$name" "$kernel" '^(warning|error)|Finished' "${BUILD_MEMORY_LIMIT_GB}G"
+    env CARGO_BUILD_JOBS="$BUILD_COMPILERS")
   case $name in
     fmt) "${compile[@]}" cargo fmt --all -- --check ;;
     clippy) "${compile[@]}" cargo clippy --workspace --all-targets -- -D warnings ;;

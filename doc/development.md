@@ -141,7 +141,7 @@ Every check a change passes before it goes to main runs with one command, from a
 tools/gate.sh
 ```
 
-First it compiles, one step after the other so that one build at a time holds memory: `cargo fmt`, `cargo clippy`, the kernel's own lints over the native and the WebAssembly target, and the kernel's tests (`tools/build_kernel_tests.sh`, which builds those of the largest crate before all others, because they take most of the memory of a job by themselves); beside that run the checks of the app (`npm run check`). Then `tools/kernel_tests.sh` and `npm run e2e` run side by side. The end-to-end tests use the debug server that the build of the tests made (`PM_SERVER_PROGRAM`), so the kernel is not built again for them. Every step has a memory limit of its own, 8 GiB for one that compiles and 6 GiB for any other. The gate prints a line when a step ends, then the summary of every step that passed and the whole output of every step that failed, and fails if one failed.
+First it compiles, one step after the other so that one build at a time holds memory: `cargo fmt`, `cargo clippy`, the kernel's own lints over the native and the WebAssembly target, and the kernel's tests (`tools/build_kernel_tests.sh`, which builds those of the largest crate before all others, because they take most of the memory of a job by themselves); beside that run the checks of the app (`npm run check`). Then `tools/kernel_tests.sh` and `npm run e2e` run side by side. The end-to-end tests use the debug server that the build of the tests made (`PM_SERVER_PROGRAM`), so the kernel is not built again for them. Every step has a memory limit of its own: 16 GiB for one that compiles, which runs ten compilers side by side, 8 GiB for the tests of the kernel and 6 GiB for any other. The gate prints a line when a step ends, then the summary of every step that passed and the whole output of every step that failed, and fails if one failed.
 
 **A kernel that passed is not checked again.** What the checks of the kernel (`fmt`, `clippy`, both `dylint`, `build`, `kernel-tests`) say depends on the kernel alone, so the gate remembers the states in which they all passed and skips them when it meets one again, e.g. for a change of the UI or of the documentation. Only `build` still runs, for the server of the end-to-end tests; it has nothing to do where the kernel was built before. The checks of the app and the end-to-end tests always run.
 
@@ -155,7 +155,7 @@ The state (`tools/kernel_state.sh`) is a key over all files that git does not ig
 
 ### One heavy job at a time
 
-Builds of several worktrees at once take the memory of the machine and make each other slower. `tools/heavy.sh <command>` therefore runs one heavy job at a time on the machine: it waits for its turn, in the order in which the jobs came, and for 20 GiB of free memory, then runs the command with at most 8 GiB and five compilers. The gate and `tools/kernel_tests.sh` are heavy jobs on their own; call it for any other large build:
+Builds of several worktrees at once take the memory of the machine and make each other slower. `tools/heavy.sh <command>` therefore runs one heavy job at a time on the machine: it waits for its turn, in the order in which the jobs came, and for 20 GiB of free memory, then runs the command with at most 8 GiB and five compilers. A job that needs more says so (`--memory 16`) and waits until that much is free besides the 12 GiB that stay so; it sets the number of its compilers itself (`CARGO_BUILD_JOBS`). The gate and `tools/kernel_tests.sh` are heavy jobs on their own; call it for any other large build:
 
 ```sh
 tools/heavy.sh cargo nextest run -p pm-operations
@@ -169,7 +169,7 @@ A machine with room for more says so itself, in a file that is not part of the r
 mkdir -p ~/.config/purrametric && echo 3 > ~/.config/purrametric/heavy-jobs   # up to three heavy jobs at a time on this machine
 ```
 
-The gate runs alone on every machine (`--alone`): the end-to-end tests wait for the pages they drive and get slower beside other jobs.
+The gate runs alone on every machine (`--alone`): the end-to-end tests wait for the pages they drive and get slower beside other jobs, and its steps that compile take 16 GiB, so it waits for 28 GiB of free memory.
 
 ### Landing changes on main
 
