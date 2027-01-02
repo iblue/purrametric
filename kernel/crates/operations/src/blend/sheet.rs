@@ -178,13 +178,13 @@ impl Sheet {
                 }
             }
             if let SheetCurveKind::Extension(e) = c.kind {
-                rim.continued = world
-                    .edge(e)
+                let edge = world.edge(e);
+                rim.continued = edge
                     .lanes()
                     .enumerate()
                     .map(|(k, lane)| {
                         let pcurve = c
-                            .continued_lane(&self.corners, lane.face().surface(), (lane.pcurve(), k))
+                            .continued_lane(lane.face().surface(), (edge.t0(), edge.t1()), (lane.pcurve(), k))
                             .map_err(|why| {
                                 BlendError::IntersectionFailed(rim.extension_cell(self), SewPartner::Edge(e), why)
                             })?;
@@ -214,6 +214,41 @@ impl Sheet {
             .map(|u| u.curve)
             .filter(|&c| matches!(self.curves[c].kind, SheetCurveKind::Cross))
             .collect()
+    }
+
+    /// The corners of the whole continuation ([`SheetCurveKind::Extension`]) of which the curve `curve` is a part: its
+    /// own ends and those of the parts joined to it at the poles that split the continuation, in no particular order.
+    /// The corner at a pole lies on no object of the body.
+    ///
+    /// # Preconditions
+    /// The curve is a continuation.
+    ///
+    /// # Cost
+    /// O(parts · curves of the sheet).
+    pub(super) fn ends_of_continuation(&self, curve: usize) -> Vec<usize> {
+        let SheetCurveKind::Extension(edge) = self.curves[curve].kind else {
+            unreachable!("only a continuation of an edge has parts, the precondition");
+        };
+        let ends = |c: &SheetCurve| [c.start, c.end].map(|k| k.expect("a continuation runs between two corners"));
+        let mut found = ends(&self.curves[curve]).to_vec();
+        let mut next = 0;
+        while next < found.len() {
+            let at = found[next];
+            next += 1;
+            if !matches!(self.corners[at].on, CornerOn::Nothing) {
+                continue;
+            }
+            let joined = self
+                .curves
+                .iter()
+                .filter(|c| matches!(c.kind, SheetCurveKind::Extension(e) if e == edge));
+            for k in joined.map(ends).filter(|k| k.contains(&at)).flatten() {
+                if !found.contains(&k) {
+                    found.push(k);
+                }
+            }
+        }
+        found
     }
 }
 
@@ -322,7 +357,9 @@ pub(super) enum SheetCurveKind {
     /// support vanishes in the strip.
     OnEdge(EdgeId),
     /// The continuation of an edge of the body beyond its vertex up to the sheet, on the curve of the edge; or up to
-    /// a smooth edge of the face it continues, where it goes on as an `ExtensionAcross`.
+    /// a smooth edge of the face it continues, where it goes on as an `ExtensionAcross`. Where it passes a pole of the
+    /// surface of a face of the edge, a corner lies there and the parts on both sides are curves of their own: none
+    /// passes a pole.
     Extension(EdgeId),
     /// The continuation of the edge `.0` beyond a smooth edge of its face that its `Extension` crosses, up to the
     /// sheet: the cut of the face of the edge that grows along the continuation with the face beyond the smooth edge,
@@ -394,23 +431,24 @@ impl SheetCurve {
     /// The curve on `surface` of this continuation of an edge ([`SheetCurveKind::Extension`]), from `lane`, the curve
     /// of the `k`-th lane of that edge (or of a piece of it) in a face on `surface`: the joined curve of that lane
     /// where the continuation extends the edge across the end of its data ([`AcrossTheData`]); otherwise continued over
-    /// the range of the continuation from its end at the vertex of the edge, its corner on that vertex in `corners`
+    /// the range of the continuation from its end towards the edge, whose range is `along`
     /// ([`GeometricAlgorithmsCurve::continued_pcurve`] within the tolerance of the continuation). The curve of a lane
-    /// holds beyond its edge only where it is exact; a fitted one is fitted again over the continuation.
+    /// holds beyond its edge only where it is exact, and up to a pole of the surface; a fitted one is fitted again over
+    /// the continuation.
     ///
     /// # Preconditions
-    /// The curve is a continuation, with a corner on the vertex of its edge at one end; `k` is 0 or 1 where it extends
-    /// the edge across the end of its data.
+    /// The curve is a continuation beyond `along`, which passes no pole of `surface` ([`SheetCurveKind::Extension`]);
+    /// `k` is 0 or 1 where it extends the edge across the end of its data.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if the curve has to be fitted and the fit fails.
+    /// Those of [`GeometricAlgorithmsCurve::continued_pcurve`].
     ///
     /// # Cost
     /// That of [`GeometricAlgorithmsCurve::continued_pcurve`].
     pub(super) fn continued_lane(
         &self,
-        corners: &[SheetCorner],
         surface: &Surface,
+        along: (f64, f64),
         (lane, k): (&PCurve, usize),
     ) -> Result<PCurve, IntersectionError> {
         assert!(
@@ -421,16 +459,12 @@ impl SheetCurve {
         if let Some(across) = &self.beyond_data {
             return Ok(across.pcurve_of_lane(k).clone());
         }
-        let at_vertex = |corner: Option<usize>| corner.is_some_and(|k| matches!(corners[k].on, CornerOn::Vertex(_)));
-        let at = if at_vertex(self.start) {
-            self.t0
-        } else {
-            assert!(
-                at_vertex(self.end),
-                "a continuation starts or ends at the vertex of its edge"
-            );
-            self.t1
-        };
+        let beyond_the_end = compare_exact(
+            along.1,
+            self.t0,
+            "the end of an edge against the start of its continuation on the same curve, which begins there or beyond",
+        ) != Ordering::Greater;
+        let at = if beyond_the_end { self.t0 } else { self.t1 };
         self.curve
             .continued_pcurve(surface, lane, (self.t0, self.t1), at, self.tol)
             .map(|(pcurve, _)| pcurve)

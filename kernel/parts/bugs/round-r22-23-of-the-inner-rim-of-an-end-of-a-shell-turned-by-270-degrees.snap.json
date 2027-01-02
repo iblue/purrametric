@@ -1,0 +1,99 @@
+{
+  "test": "bugs/round-r22-23-of-the-inner-rim-of-an-end-of-a-shell-turned-by-270-degrees",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 8,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 82713.76259314764,
+      "area": 35021.60203111054,
+      "centroid": [
+        -4.766799010780129e-10,
+        -7.953451252006911,
+        7.203946467367185
+      ],
+      "min": [
+        -44.91267422457307,
+        -44.912674217380506,
+        -44.912674217380506
+      ],
+      "max": [
+        44.912674224573024,
+        44.91267422457303,
+        44.912674217380506
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Left)›), Hollow 1 · Offset(Revolve 1 · Side(Sketch 1 / Arc 1))))",
+        "Hollow 1 · Offset(Revolve 1 · Side(Sketch 1 / Arc 1))",
+        "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Left)›)",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 37,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 177,
+        "CurveSurfaceIntersections": 3,
+        "Projections": 8,
+        "RootSteps": 10,
+        "SurfaceEvaluations": 185
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "CandidatePairs": 48,
+        "Classifications": 69,
+        "CurveEvaluations": 2622,
+        "CurveSurfaceIntersections": 30,
+        "FaceIntersections": 4,
+        "IsolationParts": 1982,
+        "LeafCopies": 11,
+        "NewtonSolves": 45,
+        "NewtonSteps": 84,
+        "Projections": 922,
+        "RootSteps": 22,
+        "SurfaceEvaluations": 1491,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 14,
+        "BlendSections": 558,
+        "Classifications": 25,
+        "CurveEvaluations": 19501,
+        "CurveSurfaceIntersections": 36,
+        "FaceIntersections": 2,
+        "Fits": 11,
+        "IsolationParts": 188,
+        "LeafCopies": 20,
+        "MarchingSteps": 32,
+        "MatrixRounds": 3035,
+        "NewtonSolves": 1384,
+        "NewtonSteps": 130,
+        "Projections": 2331,
+        "RootSteps": 277,
+        "SurfaceEvaluations": 41900,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

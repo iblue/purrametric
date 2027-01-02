@@ -50,7 +50,7 @@ impl Lift {
 
     /// The exact curve over the piece [p0, p1]; empty where it is fitted. A half meridian is chosen by the latitude
     /// of the middle, with its line moved by the whole turns the piece lies off.
-    fn exact(&self, p0: f64, p1: f64) -> Option<PCurve> {
+    pub(crate) fn exact(&self, p0: f64, p1: f64) -> Option<PCurve> {
         let middle = (p0 + p1) / 2.0;
         match self {
             Lift::Exact(p) => Some(p.clone()),

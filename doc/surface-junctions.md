@@ -230,3 +230,21 @@ In the parameter rectangle every meridian has the same tangent. Around a pole th
 Each chord probe adds a sine and cosine pair and constant work, without allocation. Away from the poles the order in the parameter plane stays unchanged.
 
 In the cut of a sphere by a cylinder that touches it internally at a pole and passes through its centre, each lobe of the intersection separates a cap of the sphere. The remaining wall pinches at the pole. Correct orientation puts the exterior on the same side of both lobes, so the final fan check detects that the subtraction would give a nonmanifold Body.
+
+## An Edge that runs on past a pole
+
+No PCurve passes a pole. In the parameter rectangle a great circle through a pole of a sphere is two meridians half a turn apart, and the line of the first one goes on beyond the rectangle: its points lie on the circle, but the region it bounds is not that of the Face. So a distance in space does not tell that such a PCurve is wrong. The PCurve has to lie in the domain of the Surface ([`Surface::holds_pcurve`](../kernel/crates/geometry/src/surface.rs)), and the run of Edges has a Vertex at the pole.
+
+An operation that lets an Edge run on beyond its Vertex, such as a round whose strip takes the Face at the end of a shell and lets the other end grow up to the band, decides by where the pole lies:
+
+| The pole lies | Curve of the Lane beyond the Vertex | Vertex at the pole |
+|---|---|---|
+| on no part of the grown Edge | the PCurve of the Lane goes on; a fitted one is fitted again | none; the grown part merges with the Edge |
+| at the Vertex the Edge grows from | a new PCurve from the pole: the other meridian for a great circle, else a fit | that Vertex stays, the grown part is an Edge of its own |
+| inside the grown part | one PCurve per side of the pole | a new one splits the grown part; the piece up to it merges with the Edge |
+| at the far end | the PCurve of the Lane goes on up to the pole | the Vertex at the far end |
+| at an apex of a cone or a spindle torus that the Curve runs through | none: the Curve leaves the Surface there | the growth is refused |
+
+[`continued_pcurve`](../kernel/crates/geometric-algorithms/src/create.rs) gives the PCurve and refuses a range with a pole inside, `poles_passed` beside it finds the places to split at, and merging two Edges at a Vertex on a pole is refused in both places that merge ([after a merge of Faces](../kernel/crates/operations/src/merge.rs) and [after a blend](../kernel/crates/operations/src/blend/stitch.rs)). The cost is one test of the domain per continued Lane, and one projection per pole of the Surface.
+
+**Open:** a flat end Face of a round whose rim on a sphere runs through a pole. The cut of its plane with the sphere ends at the pole, no one branch joins the Vertex to the contact point, and the round is refused with `IntersectionFailed`.
