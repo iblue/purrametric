@@ -31,7 +31,7 @@ tools/kernel_tests.sh   runs the kernel's tests and the examples of its doc comm
 tools/heavy.sh          runs a heavy command (a large build, all tests) once it is its turn on the machine; its tests: cd tools && python3 -m unittest test_heavy
 tools/gate.sh           the gate: every check a change passes before it goes to main; its tests: cd tools && python3 -m unittest test_gate
 tools/kernel_state.sh   names the state of everything the gate's checks of the kernel depend on; its tests: cd tools && python3 -m unittest test_kernel_state
-tools/land.sh           lands the commits of all worktrees that are ready, with one run of the gate
+tools/land.sh           lands the commits of all worktrees that are ready, with one run of the gate, and documents alone without it; its tests: cd tools && python3 -m unittest test_land
 tools/package.sh        builds the packages of the desktop app for every target of the machine
 tools/notices.py        writes the licenses a package of the desktop app carries; its tests: cd tools && python3 -m unittest test_notices
 ```
@@ -181,6 +181,7 @@ It marks the commits of the worktree as ready and waits for its turn. The landin
 
 | Case | What happens |
 | --- | --- |
+| The change holds only Markdown in the root or under `doc/` | it is merged with main and pushed at once, without the gate and without waiting for its turn |
 | The gate passes | everything in it is pushed; every call ends with 0 |
 | The kernel, with everything merged, is in a state that passed | the gate skips its checks (see above); the rest as in the other cases |
 | The gate fails for several changes | the caller's change runs alone: pushed if it passes, else the call fails; every other one then lands or fails alone on its own turn |

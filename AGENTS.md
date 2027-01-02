@@ -129,7 +129,7 @@ We work on main. Subagents work in worktrees.
 
 **Worktrees beside the repository:** A worktree lives next to the repository, e.g. `../purrametric-<name>`, never under `/tmp` or in a scratchpad: a crash or reboot wipes those, and with them every change not yet committed.
 
-**Landing:** Finished changes come to main with `tools/land.sh`, never with a push of your own. Commit everything, then run it in the worktree of the change, in the background: it may wait for its turn. It merges the commits of all worktrees that wait to land, runs the gate once for all of them and pushes. If it fails for your change, fix it and run it again. After it the local main is brought up with `git pull --ff-only`, and the worktree of the change is deleted.
+**Landing:** Finished changes come to main with `tools/land.sh`, never with a push of your own. Commit everything, then run it in the worktree of the change, in the background: it may wait for its turn. It merges the commits of all worktrees that wait to land, runs the gate once for all of them and pushes. A change of Markdown alone, in the root or under `doc/`, is pushed at once without the gate. If it fails for your change, fix it and run it again. After it the local main is brought up with `git pull --ff-only`, and the worktree of the change is deleted.
 
 **Main has moved:** If main has moved and the tests have been green, it can be merged and pushed without the tests running again; `tools/land.sh` does so.
 

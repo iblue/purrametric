@@ -17,6 +17,9 @@
 #
 # If main has moved while the gate ran, it is merged in and pushed without a second gate.
 #
+# Commits that change documents only (`DOCUMENTS`) have nothing the gate checks: they are merged with main and pushed at
+# once, without the gate and without waiting for the landing that runs.
+#
 # Ends with 0 when the commits of the caller are on main, with another status if not. Takes no arguments.
 
 set -euo pipefail
@@ -28,6 +31,10 @@ fi
 
 # Where the commits that are ready are marked, one ref per branch; the worktrees of a repository share its refs.
 readonly READY=refs/ready
+
+# The files no check of the gate reads, as pathspecs of git: the Markdown in the root and under `doc/`. Not that of the
+# app, whose formatting is checked, and not that of the kernel, whose tests may read every file beside them.
+readonly DOCUMENTS=(':(glob)*.md' ':(glob)doc/**/*.md')
 
 # How often the push is tried again when main moved between the merge and the push.
 readonly PUSH_ATTEMPTS=5
@@ -58,6 +65,40 @@ is_landed() {
 git fetch --quiet origin main
 if is_landed "$commit"; then
   say "$name is on main already"
+  exit 0
+fi
+
+# Whether the commits that are not on main change documents and nothing else. A file that is renamed counts under both of
+# its names.
+changes_only_documents() {
+  local changed documents
+  changed=$(git diff --no-renames --name-only "origin/main...$commit") || return 1
+  documents=$(git diff --no-renames --name-only "origin/main...$commit" -- "${DOCUMENTS[@]}") || return 1
+  [[ -n $changed && $changed == "$documents" ]]
+}
+
+# Merges the commit with main and pushes it, in no worktree, so that a landing that runs is not disturbed: it takes up
+# what came to main before it pushes.
+land_documents() {
+  local attempt tree landed
+  for ((attempt = 1; attempt <= PUSH_ATTEMPTS; attempt++)); do
+    git fetch --quiet origin main
+    landed=$commit
+    if ! git merge-base --is-ancestor origin/main "$commit"; then
+      tree=$(git merge-tree --write-tree origin/main "$commit") ||
+        fail "$name conflicts with main; merge main into it first"
+      landed=$(git commit-tree "$tree" -p origin/main -p "$commit" -m "Merge $name")
+    fi
+    if git push --quiet origin "$landed:refs/heads/main"; then
+      say "$name landed as $(git rev-parse --short "$landed") without the gate: it changes documents only"
+      return 0
+    fi
+  done
+  fail "main moved $PUSH_ATTEMPTS times between the merge and the push"
+}
+
+if changes_only_documents; then
+  land_documents
   exit 0
 fi
 
