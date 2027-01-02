@@ -412,28 +412,36 @@ fn sphere_lift(sp: &Sphere, axis: &Axis, circle: &Curve) -> (Lift, f64) {
     let Curve::Circle(c) = circle else {
         unreachable!("the curve about an axis is a circle")
     };
-    // A great circle in a plane through the axis of the sphere runs through both poles along two meridians: its centre
-    // and radius those of the sphere within the linear resolution, its unit normal perpendicular to the axis over the
-    // radius within it. Otherwise its curve is fitted.
+    // Every other circle is fitted.
+    meridian_lift(sp, c).unwrap_or((Lift::Fitted, 0.0))
+}
+
+/// The curve on a sphere of a great circle in a plane through the axis of the sphere, which runs through both poles
+/// along two meridians, exactly ([`Lift::Meridian`]), with the bound of the distance by which it moves the points of
+/// the circle. Empty for every other circle: the centre and the radius are those of the sphere within the linear
+/// resolution, and the unit normal is perpendicular to the axis over the radius within it.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn meridian_lift(sp: &Sphere, c: &Circle) -> Option<(Lift, f64)> {
+    let f = sp.frame();
     let great = c.frame().origin().coincides(f.origin(), LINEAR_RESOLUTION)
-        && compare_with_tolerance(c.radius(), sp.radius(), LINEAR_RESOLUTION) == Comparison::Within;
-    if great
+        && compare_with_tolerance(c.radius(), sp.radius(), LINEAR_RESOLUTION) == Comparison::Within
         && c.frame()
             .z()
-            .is_perpendicular_within(f.z(), sp.radius(), LINEAR_RESOLUTION)
-    {
-        let north = f.origin() + f.z() * sp.radius();
-        let local = c.frame().local(north);
-        let t_north = local.azimuth();
-        let x = f.local_vector(c.frame().radial(t_north - FRAC_PI_2)).xy();
-        // The meridians are the circle moved onto the centre and the radius of the sphere and turned about x by the
-        // angle between its plane and the axis.
-        let moved = c.frame().origin().dist(f.origin())
-            + (c.radius() - sp.radius()).abs()
-            + c.frame().z().dot(f.z()).abs() * sp.radius();
-        return (Lift::Meridian(x.azimuth(), t_north - FRAC_PI_2), moved);
+            .is_perpendicular_within(f.z(), sp.radius(), LINEAR_RESOLUTION);
+    if !great {
+        return None;
     }
-    (Lift::Fitted, 0.0)
+    let north = f.origin() + f.z() * sp.radius();
+    let t_north = c.frame().local(north).azimuth();
+    let x = f.local_vector(c.frame().radial(t_north - FRAC_PI_2)).xy();
+    // The meridians are the circle moved onto the centre and the radius of the sphere and turned about x by the
+    // angle between its plane and the axis.
+    let moved = c.frame().origin().dist(f.origin())
+        + (c.radius() - sp.radius()).abs()
+        + c.frame().z().dot(f.z()).abs() * sp.radius();
+    Some((Lift::Meridian(x.azimuth(), t_north - FRAC_PI_2), moved))
 }
 
 /// The parameters at which a circle runs through a pole of a sphere: the poles within the linear resolution of it.

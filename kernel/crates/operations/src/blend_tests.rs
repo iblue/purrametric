@@ -11635,3 +11635,138 @@ fn a_round_from_a_wall_to_a_smooth_edge_is_the_same_in_whatever_order_the_faces_
         assert_valid_with_volume(&mut world, body, expected);
     }
 }
+
+/// The outer and the inner radius of the shell of [`shell_less_a_quarter`].
+const SHELL_RADII: [f64; 2] = [45.0, 40.0];
+
+/// A spherical shell about the origin with its poles on the z axis, less the quarter of space x > `x`, y < 0: its two
+/// open ends lie in the planes x = `x` and y = 0, the second through the poles. Returns the body and the two edges
+/// of the first end, a half circle of the outer and one of the inner sphere.
+fn shell_less_a_quarter(world: &mut World, x: f64) -> (BodyId, [EdgeId; 2]) {
+    let [outer, inner] = SHELL_RADII;
+    let body = boolean_tests::ball(world, 1, Vec3::ZERO, outer);
+    let cavity = boolean_tests::ball(world, 2, Vec3::ZERO, inner);
+    let quarter = block(
+        world,
+        3,
+        Vec3::new(x, -2.0 * outer, -2.0 * outer),
+        Vec3::new(2.0 * outer, 0.0, 2.0 * outer),
+    );
+    world
+        .boolean(body, &[cavity, quarter], BoolOp::Subtract)
+        .expect("the shell with its open ends");
+    name_all(world);
+    let rims = SHELL_RADII.map(|r| {
+        let lowest = Vec3::new(x, -sqrt(r * r - x * x), 0.0);
+        world
+            .body(body)
+            .edges()
+            .find(|e| e.curve().project(lowest, e.t0(), e.t1()).1 <= LINEAR_RESOLUTION)
+            .map(|e| e.id())
+            .expect("the rim through the lowest point of the end")
+    });
+    (body, rims)
+}
+
+/// The steps of the midpoint rule of [`rounded_shell_volume`]: its error falls with their square and lies far below the
+/// relative tolerance of the volumes, 1e-6, also where the cross section bends at a rim of the end.
+const SECTION_STEPS: u32 = 200_000;
+
+/// The volume of [`shell_less_a_quarter`] with its end at x = `x` rounded by `r` at the rim of the outer sphere
+/// (`outside`) or of the inner one. The round is half a ring about the x axis, which runs across that end, so what it
+/// takes is π times the integral of the distance from that axis over its cross section. The ball touches the sphere of
+/// the rim from inside the wall and the plane of the end, or where it is wider than the end, the other rim.
+fn rounded_shell_volume(x: f64, r: f64, outside: bool) -> f64 {
+    let [outer, inner] = SHELL_RADII;
+    let cap = |radius: f64| PI * (radius - x) * (radius - x) * (2.0 * radius + x) / 3.0;
+    let ball = |radius: f64| 4.0 / 3.0 * PI * radius * radius * radius;
+    let shell = ball(outer) - ball(inner) - (cap(outer) - cap(inner)) / 2.0;
+    // The cross section in polar coordinates about the centre of the spheres, the angle from the plane x = 0 into the
+    // wall: the plane of the end lies at the height −x, the centre of the ball at the distance c.
+    let (c, far) = if outside {
+        (outer - r, inner)
+    } else {
+        (inner + r, outer)
+    };
+    let rim = sqrt(far * far - x * x);
+    let on_plane = sqrt(c * c - (r - x) * (r - x));
+    let over = if outside { on_plane < rim } else { on_plane > rim };
+    let centre = if over {
+        // At the distance c from the origin and r from the other rim.
+        let along = (c * c + far * far - r * r) / (2.0 * far);
+        atan2(sqrt(c * c - along * along), along) - asin(x / far)
+    } else {
+        atan2(r - x, on_plane)
+    };
+    let taken = |a: f64| {
+        let b = c * cos(centre - a);
+        let d = sqrt((b * b - c * c + r * r).max(0.0));
+        let end = if a < 0.0 { x / sin(-a) } else { f64::INFINITY };
+        let (lo, hi) = if outside {
+            (inner.max(b + d), outer.min(end))
+        } else {
+            (inner, (b - d).min(end).min(outer))
+        };
+        (hi * hi * hi - lo * lo * lo).max(0.0) / 3.0 * cos(a)
+    };
+    let from = -asin(x / inner);
+    let step = (centre - from) / f64::from(SECTION_STEPS);
+    let sum: f64 = (0..SECTION_STEPS)
+        .map(|k| taken(from + (f64::from(k) + 0.5) * step))
+        .sum();
+    shell - PI * sum * step
+}
+
+#[test]
+fn a_round_wider_than_the_wall_of_a_shell_leaves_the_other_end_its_vertices_at_the_poles() {
+    // The round takes the whole end at x = `x`, and the other one, in the plane y = 0 through the poles, grows up to it
+    // along the two great circles that bound it. At x = 0 each grows from its corners at the poles, at x = 1 from
+    // corners beside them and past the poles. The circle of the rounded sphere grows up to the contact curve of the
+    // round and keeps a vertex at each pole, which no curve in the parameter plane passes; the round ends on the corners
+    // of the other rim, whose circle does not grow.
+    for x in [0.0, 1.0] {
+        for outside in [true, false] {
+            for r in [6.0, 12.0, 22.0] {
+                let mut world = World::new();
+                let (body, rims) = shell_less_a_quarter(&mut world, x);
+                fillet(&mut world, body, &[(vec![rims[usize::from(!outside)]], r)]).expect("the round");
+                let case = format!("x = {x}, outside {outside}, r = {r}");
+                let b = world.body(body);
+                assert_eq!(
+                    (b.faces().count(), b.edges().count(), b.vertices().count()),
+                    (4, 8, 6),
+                    "{case}"
+                );
+                assert_eq!(b.vertices().filter(|v| v.carries_no_shape()).count(), 2, "{case}");
+                assert!(
+                    b.vertices()
+                        .filter(|v| v.carries_no_shape())
+                        .all(|v| v.lies_on_a_pole()),
+                    "{case}"
+                );
+                for edge in b.edges() {
+                    for lane in edge.lanes() {
+                        assert!(
+                            lane.face()
+                                .surface()
+                                .holds_pcurve(lane.pcurve(), (edge.t0(), edge.t1()), edge.tolerance()),
+                            "{case}: the curve of a lane lies in the domain of its surface"
+                        );
+                    }
+                }
+                assert_valid_with_volume(&mut world, body, rounded_shell_volume(x, r, outside));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_round_narrower_than_the_wall_of_a_shell_keeps_its_end() {
+    for outside in [true, false] {
+        let mut world = World::new();
+        let (body, rims) = shell_less_a_quarter(&mut world, 0.0);
+        fillet(&mut world, body, &[(vec![rims[usize::from(!outside)]], 2.0)]).expect("the round");
+        assert_eq!(world.body(body).faces().count(), 5);
+        assert_valid_with_volume(&mut world, body, rounded_shell_volume(0.0, 2.0, outside));
+    }
+}
