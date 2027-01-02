@@ -1,0 +1,12 @@
+description = "A square of 2 x 2 in the plane y = 0 swept along the spline through (0, 0, 0), (1, 10, 0.5), (0, 20, 2) and (3, 30, 1) that starts along y, and the four edges of each end rounded r = 0.25. At a corner of an end two rounds cross the long edge that their side faces share at two places. At the last point of the spline, where it has no curvature, they lie less than the largest local tolerance of 0.001 apart, some of them nearer than the shortest edge of 0.0001: one vertex holds both, so that end has 8 vertices. At the start, where the radius of curvature is 16.3, they lie farther apart: two vertices with an edge between them on each long edge, 12 in all. The spline is 30.830467 long: volume 4 x 30.830467 = 123.321870 less 2 x 0.101309 for the rounds of the ends of a straight bar, 123.119252, area 8 x 30.830467 + 2 x (2.25 + 2.856194 - 2) = 252.856126."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 14
+edges = 32
+vertices = 20
+genus = 0
+volume = 123.1192931562525
+area = 252.85643574153406
+centroid = [0.7251044674266455, 15.189625355917222, 1.0583263246857828]

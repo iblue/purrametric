@@ -24,7 +24,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendKind, BlendSide, BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, TangentEnds, VertexId, World,
+    BlendKind, BlendSide, BodyId, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, TangentEnds, VertexId, World,
 };
 
 use std::collections::BTreeMap;
@@ -11768,5 +11768,82 @@ fn a_round_narrower_than_the_wall_of_a_shell_keeps_its_end() {
         fillet(&mut world, body, &[(vec![rims[usize::from(!outside)]], 2.0)]).expect("the round");
         assert_eq!(world.body(body).faces().count(), 5);
         assert_valid_with_volume(&mut world, body, rounded_shell_volume(0.0, 2.0, outside));
+    }
+}
+
+/// What the rounds of `r` around one end take from a square bar of side 2 bent along a circle of radius `bend`: per
+/// depth y below the end, in the section parallel to it, the rest is a rectangle again. Between the two flat sides it is
+/// narrower by r - √(r² - (r - y)²) on each. Towards the outer side the ball rolls at the depth r with its centre on
+/// the circle of radius `bend` + 1 - r, towards the inner one on that of `bend` - 1 + r; it touches the
+/// outer side deeper than r and the inner one less deep, each where the line from the axis through its centre meets it.
+fn taken_at_the_end_of_a_bent_bar(bend: f64, r: f64) -> f64 {
+    let (outer, inner) = (bend + 1.0, bend - 1.0);
+    let centre = |radius: f64| sqrt(radius * radius - r * r);
+    let (from_outer, from_inner) = (centre(outer - r), centre(inner + r));
+    // Down the rounds by the angle a of the ball: y = r · (1 - cos a).
+    let at_contact = |depth: f64| acos(1.0 - depth / r);
+    let (to_outer, to_inner) = (at_contact(r * outer / (outer - r)), at_contact(r * inner / (inner + r)));
+    let taken = |a: f64| {
+        let y = r * (1.0 - cos(a));
+        let (far, near) = (sqrt(outer * outer - y * y), sqrt(inner * inner - y * y));
+        let right = if a < to_outer { from_outer + r * sin(a) } else { far };
+        let left = if a < to_inner { from_inner - r * sin(a) } else { near };
+        let height = if a < PI / 2.0 {
+            2.0 - 2.0 * r * (1.0 - sin(a))
+        } else {
+            2.0
+        };
+        (2.0 * (far - near) - height * (right - left)) * r * sin(a)
+    };
+    [0.0, to_inner, PI / 2.0, to_outer]
+        .windows(2)
+        .map(|w| Quadrature::integrate(taken, w[0], w[1], 1e-13).expect("a smooth integrand converges"))
+        .sum()
+}
+
+#[test]
+fn the_ends_of_a_bent_bar_are_rounded_with_one_corner_or_two_on_each_bent_edge() {
+    // Each of the four long edges is an arc that leaves the end at a right angle. The round beside the flat side
+    // crosses it at the depth r, the one beside the bent side deeper or less deep by r² / (bend ± (1 - r)): from
+    // 2.5·10⁻⁶ to 6·10⁻² mm apart, not told from each other, nearer than the shortest edge of 10⁻⁴ mm, within the
+    // largest local tolerance and beyond it.
+    for bend in [5.0, 10.0, 50.0, 200.0, 1000.0] {
+        for r in [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5] {
+            let what = format!("bent by {bend}, r = {r}");
+            let mut world = World::new();
+            let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+            let corners = square.map(|(x, y)| Vec3::new(bend + x, y, 0.0));
+            let length = 20.0;
+            let body = turned(&mut world, &corners, length / bend);
+            let is_end =
+                |f: &FaceRef<'_>| matches!(f.surface(), Surface::Plane(p) if p.frame().z().dot(Vec3::Y).abs() < 0.5);
+            let ends: Vec<(Vec<EdgeId>, f64)> = world
+                .body(body)
+                .faces()
+                .filter(is_end)
+                .map(|f| (f.edges().map(|e| e.id()).collect(), r))
+                .collect();
+            assert_eq!(ends.len(), 2, "{what}");
+            fillet(&mut world, body, &ends).unwrap_or_else(|why| panic!("{what}: {why:?}"));
+            name_all(&mut world);
+            assert_eq!(world.deep_check(Some(body)), vec![], "{what}");
+
+            // Four corners on each end face, and on each long edge one, or two where its crossings lie farther apart
+            // than a vertex can hold.
+            let on_edge = |apart: f64| if apart > MAX_LOCAL_TOL { 2 } else { 1 };
+            let apart = [r * r / (bend + 1.0 - r), r * r / (bend - 1.0 + r)];
+            let vertices = 2 * (4 + 2 * on_edge(apart[0]) + 2 * on_edge(apart[1]));
+            let rounded = world.body(body);
+            let counts = [
+                rounded.faces().count(),
+                rounded.edges().count(),
+                rounded.vertices().count(),
+            ];
+            assert_eq!(counts, [14, vertices + 12, vertices], "{what}");
+
+            let expected = 4.0 * length - 2.0 * taken_at_the_end_of_a_bent_bar(bend, r);
+            let volume = rounded.mass_properties(1e-10).expect("converges").volume;
+            assert!((volume - expected).abs() <= 1e-6, "{what}: {volume} against {expected}");
+        }
     }
 }
