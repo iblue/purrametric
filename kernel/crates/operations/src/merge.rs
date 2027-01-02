@@ -16,7 +16,7 @@ use pm_face_algorithms::FaceExtent;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, unroll};
 use pm_numerics::{
     Box2, Comparison, DisjointSets, MAX_LOCAL_TOL, Vec3, classify, compare_exact, compare_parameters,
     compare_with_tolerance, exceeds_stored_tolerance, larger_tolerance, largest_exact, same_parameter,
@@ -641,7 +641,9 @@ fn ring(world: &mut World, edge: EdgeId) {
 ///   one place of the curve: each end lies within the tolerance of the vertex of its point, so the two lie within the
 ///   change of the parameter that covers twice that tolerance. The pieces of a split edge share the parameter exactly;
 ///   two edges that came to lie on one curve from two intersections (two cuts of one ellipse that end at one point
-///   of both) share it within what each intersection resolves. Ranges a period apart stay apart.
+///   of both) share it within what each intersection resolves. On a closed curve they also meet where the ends lie
+///   whole periods apart (the last and the first piece of an ellipse cut at its start): t is then the far end of
+///   `other` moved by these periods, and the curves of the lanes do not count as shared.
 /// - **The same curve twice:** two lines or two circles, `other` lying on the curve of `keep` within the sum of their
 ///   tolerances (the largest distance of its points from the whole curve), and its far vertex on the curve beyond
 ///   the vertex within that sum: e.g. two edges on one line from two operands of a boolean. The projection onto the
@@ -673,11 +675,23 @@ fn continuation(
             Comparison::Within => true,
             Comparison::Less | Comparison::Greater => false,
         };
-        if at_end && starts_here && shared(o.t0()) {
-            return Some((o.t1(), true, None));
-        }
-        if !at_end && !starts_here && shared(o.t1()) {
-            return Some((o.t0(), true, None));
+        if at_end == starts_here {
+            let (here, far) = if starts_here {
+                (o.t0(), o.t1())
+            } else {
+                (o.t1(), o.t0())
+            };
+            if shared(here) {
+                return Some((far, true, None));
+            }
+            // On a closed curve the parameters whole periods apart are one place. The curves of the lanes of `other`
+            // need not repeat with it, so those of `keep` do not count as shared.
+            if let Some(period) = curve.period() {
+                let turned = unroll(here, at, period);
+                if shared(turned) {
+                    return Some((far + (turned - here), false, None));
+                }
+            }
         }
     }
     let far = if starts_here { o.end() } else { o.start() }?.point();
@@ -1141,9 +1155,9 @@ mod tests {
 
     #[test]
     fn two_edges_on_one_curve_whose_ranges_do_not_meet_at_the_vertex_stay_apart() {
-        // The second edge a period on, and one that starts a tenth of a micrometre from the vertex along the curve:
-        // other places of the curve than the end of the first.
-        for from in [1.0 + std::f64::consts::TAU, 1.0 + 2.5e-5] {
+        // The second edge starts a tenth of a micrometre from the vertex along the curve, in the range of the first and
+        // a period on: another place of the curve than the end of the first.
+        for from in [1.0 + 2.5e-5, 1.0 + 2.5e-5 + std::f64::consts::TAU] {
             let (mut world, vertex, first) = two_edges_on_one_ellipse(from, from + 1.0);
             merge_edges_at(&mut world, vertex);
             assert!(world.vertices().try_get(vertex).is_some(), "from {from}");
@@ -1153,6 +1167,45 @@ mod tests {
                 "from {from}"
             );
         }
+    }
+
+    #[test]
+    fn two_edges_on_one_closed_curve_merge_where_their_parameters_lie_periods_apart() {
+        // The place of the curve at the end of the first edge, whole periods on or back.
+        for turns in [-2.0, -1.0, 1.0, 2.0] {
+            let from = 1.0 + turns * std::f64::consts::TAU;
+            let (mut world, vertex, first) = two_edges_on_one_ellipse(from, from + 1.0);
+            merge_edges_at(&mut world, vertex);
+            assert!(world.vertices().try_get(vertex).is_none(), "{turns} periods");
+            let edge = world.edge(first);
+            assert_eq!(edge.t0(), 0.0, "{turns} periods");
+            assert!((edge.t1() - 2.0).abs() < 1e-12, "{turns} periods: {}", edge.t1());
+        }
+    }
+
+    #[test]
+    fn two_arcs_merge_at_the_start_of_the_range_of_their_ellipse() {
+        // The ellipse of the semi-axes 5 and 3.5 without the part between the parameters 4 and 5: [0, 4] and [5, 2 pi],
+        // which meet where its range starts.
+        let tau = std::f64::consts::TAU;
+        let curve = Curve::Ellipse(pm_geometry::Ellipse::new(
+            pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            5.0,
+            3.5,
+        ));
+        let mut world = World::new();
+        let at = |world: &mut World, t: f64| world.add_vertex(curve.eval(t), None, None);
+        let (start, end, far) = (at(&mut world, 0.0), at(&mut world, 4.0), at(&mut world, 5.0));
+        let first = world.add_edge(curve.clone(), 0.0, 4.0, Some(start), Some(end), None, None);
+        let second = world.add_edge(curve.clone(), 5.0, tau, Some(far), Some(start), None, None);
+        merge_edges_at(&mut world, start);
+        assert!(world.vertices().try_get(start).is_none() && world.edges().try_get(second).is_none());
+        let edge = world.edge(first);
+        assert!((edge.t0() - (5.0 - tau)).abs() < 1e-12);
+        assert_eq!(
+            (edge.t1(), edge.start().map(|v| v.id()), edge.end().map(|v| v.id())),
+            (4.0, Some(far), Some(end))
+        );
     }
 
     /// Where the first of the two edges of [`side_of_two_edges`] lies off the side.

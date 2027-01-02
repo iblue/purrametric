@@ -1,0 +1,13 @@
+# Checked against the same round chosen by an Edge on the other side of the rim: the volumes agree within 1e-6 mm³.
+description = "A round of radius 2 on the elliptic rim of a cut, whose Edge runs over the start of the range of its Curve."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 39
+vertices = 23
+genus = 0
+volume = 147684.1447897451
+area = 19162.111617375944
+centroid = [15.497850129331608, -0.031766729672881515, -1.8712574367672652]

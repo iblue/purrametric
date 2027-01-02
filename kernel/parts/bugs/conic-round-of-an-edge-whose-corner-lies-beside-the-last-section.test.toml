@@ -6,9 +6,9 @@ description = "An elliptic Edge with a conic round of size 0.1. Its corner lies 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 20
-edges = 53
-vertices = 34
+faces = 19
+edges = 50
+vertices = 32
 genus = 1
 volume = 10461.6149608407
 area = 9216.171240571102
