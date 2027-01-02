@@ -1,0 +1,14 @@
+# Checked against the area of the profile with its back moved by 4 times the path of its centroid, within a hundredth, by
+# which the twisted Faces lean against the path.
+description = "A strip swept along a line and an arc with a twist, its four Faces at the back moved outwards by 4: at the joint of the path the moved Faces are nearly tangent, and each Vertex there becomes two."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 14
+edges = 33
+vertices = 21
+genus = 0
+volume = 174945.84516624373
+area = 62754.59360821336
+centroid = [-121.4211090221105, -36.357643683046675, 58.06632833878595]

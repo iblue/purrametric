@@ -1,0 +1,96 @@
+{
+  "test": "bugs/move-the-back-of-a-twisted-swept-strip-by-4",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 33,
+      "vertices": 21,
+      "genus": 0,
+      "volume": 174945.84516624373,
+      "area": 62754.59360821336,
+      "centroid": [
+        -121.4211090221105,
+        -36.357643683046675,
+        58.06632833878595
+      ],
+      "min": [
+        -262.83810052444335,
+        -94.29523361697053,
+        -5.239958106211
+      ],
+      "max": [
+        8.69937913640159,
+        39.31508952368717,
+        115.8665590925849
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 1 / Line 1, Sketch 1 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / SketchPoint 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / SketchPoint 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / SketchPoint 3, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / SketchPoint 3, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 2 / Arc 1, Sketch 1 · Back(Sketch 1 / Arc 1))",
+        "Sweep 1 · Side(Sketch 2 / Arc 1, Sketch 1 · Back(Sketch 1 / Line 1))",
+        "Sweep 1 · Side(Sketch 2 / Arc 1, Sketch 1 · Front(Sketch 1 / Arc 1))",
+        "Sweep 1 · Side(Sketch 2 / Arc 1, Sketch 1 · Front(Sketch 1 / Line 1))",
+        "Sweep 1 · Side(Sketch 2 / Line 1, Sketch 1 · Back(Sketch 1 / Arc 1))",
+        "Sweep 1 · Side(Sketch 2 / Line 1, Sketch 1 · Back(Sketch 1 / Line 1))",
+        "Sweep 1 · Side(Sketch 2 / Line 1, Sketch 1 · Front(Sketch 1 / Arc 1))",
+        "Sweep 1 · Side(Sketch 2 / Line 1, Sketch 1 · Front(Sketch 1 / Line 1))",
+        "Sweep 1 · Start(Sketch 1 / Line 1, Sketch 1 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 7,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 5,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 13445,
+        "CurveSurfaceIntersections": 2,
+        "NewtonSolves": 326,
+        "NewtonSteps": 453,
+        "Projections": 803,
+        "RootSteps": 31,
+        "SurfaceEvaluations": 6754
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 118519,
+        "CurveSurfaceIntersections": 4,
+        "IsolationParts": 4699,
+        "LeafCopies": 59,
+        "MarchingSteps": 1421,
+        "NewtonSolves": 4341,
+        "NewtonSteps": 5584,
+        "Projections": 1254,
+        "QuadratureIntervals": 83,
+        "RootSteps": 333,
+        "SurfaceEvaluations": 91163,
+        "SurfaceIntersections": 16
+      }
+    }
+  ]
+}
