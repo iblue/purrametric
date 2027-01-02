@@ -36,6 +36,7 @@ mod section;
 mod self_contact;
 mod sides;
 mod source;
+mod swept_face;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
@@ -1458,6 +1459,22 @@ pub trait FaceAlgorithmsEdgeRef {
     /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_curve`].
     fn intersect_edge(self, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError>;
 
+    /// Where the curve of the edge meets itself over the range of the edge, within twice its tolerance, the sum for its
+    /// two places. The joint of a closed edge or a ring is no such place, nor is a meeting at an end vertex of the
+    /// edge, within its tolerance and that of the edge (the vertex question finds it).
+    ///
+    /// # Returns
+    /// The points and sections as [`pm_geometric_algorithms::GeometricAlgorithmsCurve::self_crossings`] gives them,
+    /// both parameters on the edge; none for a line, and for a circle and an ellipse within a period.
+    ///
+    /// # Errors
+    /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::self_crossings`].
+    ///
+    /// # Cost
+    /// That of [`pm_geometric_algorithms::GeometricAlgorithmsCurve::self_crossings`]: nothing for an analytic curve,
+    /// one cone for a NURBS curve whose control points run forward along one direction.
+    fn self_crossings(self) -> Result<CurveIntersection, IntersectionError>;
+
     /// True if every crossing of the curves of the edge and `other` lies in the zone of the crossing at the one vertex
     /// they share, so that [`FaceAlgorithmsEdgeRef::intersect_edge`] keeps no transversal point: decided by the cones
     /// of the tangents the curves store ([`pm_geometry::CurveEval::hull_tangent_cone`]), without intersecting them.
@@ -1740,6 +1757,9 @@ pub trait FaceAlgorithmsBodyRef {
     /// | two loops of a face cross at a vertex of one | the vertex on the edge of the other |
     /// | two loops of a face touch at a point, or cross away from the vertices | none: the loops of one face are compared with each other elsewhere |
     /// | two edges leave a vertex they share along one tangent and lie on each other up to where they part | none: the stretch belongs to the vertex ([`FaceAlgorithmsEdgeRef::leaves_shared_vertex_along`]) |
+    /// | an edge touches or runs through itself | the edge with itself |
+    /// | a face on a sweep surface, or an offset surface on a sweep by a screw, touches or runs through itself | the face with itself |
+    /// | a face on another surface without a closed form touches or runs through itself and its edges do not | none: not asked |
     /// | two faces that share an edge or a vertex cut each other along a closed curve inside both | none: not asked |
     ///
     /// A question the geometry does not decide is a contact as well ([`SelfContact::is_undecided`]), since nothing says
@@ -1754,7 +1774,9 @@ pub trait FaceAlgorithmsBodyRef {
     /// # Cost
     /// The boxes of all faces, edges and vertices of the body and a tree over those of the faces; per pair of faces
     /// whose boxes meet and of which one is asked [`EnclosedFace::is_apart_from`]; then, in parallel, per pair of
-    /// objects on two faces not proven apart and whose boxes meet a projection (with a vertex) or an intersection.
+    /// objects on two faces not proven apart and whose boxes meet a projection (with a vertex) or an intersection, per
+    /// edge without a closed form [`FaceAlgorithmsEdgeRef::self_crossings`], and per face on a sweep surface the
+    /// sections of it ([`pm_geometric_algorithms::SweptPath::meeting`]).
     fn self_contacts_of(self, faces: &[FaceId]) -> Vec<SelfContact>;
 
     /// The solids that the shells of the body bound: per shell whose normals point out of what it encloses
@@ -2183,6 +2205,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn intersect_edge(self, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError> {
         lower::intersect_edge(self, other)
+    }
+
+    fn self_crossings(self) -> Result<CurveIntersection, IntersectionError> {
+        lower::self_crossings(self)
     }
 
     fn leaves_shared_vertex_along(self, other: EdgeRef<'_>, section: &CurveOverlap) -> bool {

@@ -2934,6 +2934,9 @@ export const en = {
   'error.Check.MeetsItself': 'The result would run into itself: {o1} and {o2} meet where the body is not joined.',
   'error.Check.MeetingUndecided':
     'Whether {o1} and {o2} of the result meet cannot be decided, so the result is not known to be right.',
+  'error.Check.RunsThroughItself': 'The result would run into itself: {o1} touches or crosses itself.',
+  'error.Check.SelfMeetingUndecided':
+    'Whether {o1} of the result runs into itself cannot be decided, so the result is not known to be right.',
   'error.Operation.Profile.GapAtCorner': 'The profile has a gap at a corner.',
   'error.Operation.Sweep.TooShort': 'The profile moves too short a distance ({n0} mm).',
   'error.Operation.Sweep.CrossesAxis': 'The profile crosses the axis. Keep it on one side of the axis.',

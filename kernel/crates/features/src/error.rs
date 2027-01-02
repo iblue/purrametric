@@ -1149,6 +1149,18 @@ pub enum CheckError {
         /// The two objects, each an edge or a face.
         objects: [Name; 2],
     },
+    /// An edge or a face of the result touches or runs through itself, e.g. the wall of a slot moved outward by more
+    /// than half the slot.
+    RunsThroughItself {
+        /// The edge or the face.
+        object: Name,
+    },
+    /// Whether an edge or a face of the result meets itself is not decided, so that the result is not known to be
+    /// right.
+    SelfMeetingUndecided {
+        /// The edge or the face.
+        object: Name,
+    },
 }
 
 /// What a feature that built says about its result: not wrong enough to fail, but the user should know. The feature

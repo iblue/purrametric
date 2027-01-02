@@ -9,6 +9,7 @@
 //! | cylinder, sphere | the same about the same axis or centre, of the radius r + σ · d | (u, v) |
 //! | torus | the same with the minor radius r + σ · d | (u, v); where the offset meets its axis, by whole turns of v next to 0 |
 //! | cone | the cone of the same axis and half angle α, of the radius R + σ · d / cos α at its origin | (u, v − σ · d · tan α) |
+//! | tube: the sweep of a circle about its path, in the plane across it | the tube of the radius r ± d about the same path ([`offset_tube`]) | (u, v) |
 //! | offset surface on B at the distance e | the offset of B by e + d, by this table | (u, v) |
 //! | every other that carries an offset surface ([`Surface::carries_offset`]) | the offset surface on it ([`pm_geometry::OffsetSurface`]) | (u, v) |
 //! | every other | a fit of S + d · n over the region ([`pm_geometry::NurbsSurface::fit`]) | (u, v) |
@@ -46,9 +47,9 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Cone, CrossSection, Cylinder, DomainLimit,
-    Law, NormalSide, NurbsSurface, OffsetSurface, Plane, Principal, Sphere, Surface, SurfaceEval, SurfaceSide, Torus,
-    Wave, covers_period, fit_breaks, periods_between,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Circle, Cone, CrossSection, Curve,
+    CurveEval, Cylinder, DomainLimit, Law, NormalSide, NurbsSurface, OffsetSurface, Plane, Principal, Sphere, Surface,
+    SurfaceEval, SurfaceSide, SweepSurface, Torus, Wave, covers_period, fit_breaks, periods_between,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, classify, compare_exact,
@@ -56,6 +57,7 @@ use pm_numerics::{
 };
 
 use crate::GeometricAlgorithmsBlendSurface;
+use crate::create::{is_normal_ring, signum_of_unit};
 
 /// Why a surface has no offset by a distance over a region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,12 +236,13 @@ pub(crate) fn offset_over(
             Some(round) => round,
             None => general()?,
         },
-        Surface::Nurbs(_)
-        | Surface::Subd(_)
-        | Surface::Extrusion(_)
-        | Surface::Sweep(_)
-        | Surface::Loft(_)
-        | Surface::GuidedLoft(_) => general()?,
+        Surface::Sweep(sweep) => match offset_tube(surface, sweep, distance, parts)? {
+            Some(tube) => tube,
+            None => general()?,
+        },
+        Surface::Nurbs(_) | Surface::Subd(_) | Surface::Extrusion(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => {
+            general()?
+        }
     };
     // The offset of a closed form may end where the base does not: the apex of a cone moves along its axis.
     for part in parts {
@@ -402,6 +405,74 @@ fn offset_round(
         })),
         Comparison::Greater => fit(),
     }
+}
+
+/// The offset of a tube as a tube. A circle about the path in the plane across it stays there wherever the motion
+/// takes it, and every point of it moves across that plane, or along the circle where the motion turns about the path.
+/// The normal of the surface is therefore the radius of the circle, and the offset is the sweep of the circle of the
+/// changed radius by the same motion, with the same parameters. It is regular as long as every point of it moves
+/// forward ([`SweepSurface::runs_forward_over`]): the radius stays below that of the bends of the path.
+///
+/// **Measured.** The circle may lie off the path and across it within the linear resolution ([`is_normal_ring`]), which
+/// turns the radius from the normal. The tube is measured against the moved points of the base as a round is
+/// ([`offset_round`]): at the middle of every span along the path, at [`ROUND_PLACES`] parts across.
+///
+/// # Returns
+/// The tube with the deviation measured. Nothing where `sweep` is no tube, where the new one departs from the moved
+/// points by more than the linear resolution, or where it is not proven regular over a part.
+///
+/// # Errors
+/// [`SurfaceOffsetError::Focal`] where the distance reaches the path; [`SurfaceOffsetError::SurfaceEnds`] where the
+/// base is not defined and regular over a part.
+///
+/// # Cost
+/// O(1) where `sweep` is no tube; otherwise the proof that the tube runs forward per part, and per span of the base
+/// along the path a normal and a point per place measured.
+fn offset_tube(
+    surface: &Surface,
+    sweep: &SweepSurface,
+    distance: f64,
+    parts: &[Box2],
+) -> Result<Option<SurfaceOffset>, SurfaceOffsetError> {
+    let Curve::Circle(ring) = sweep.profile() else {
+        return Ok(None);
+    };
+    if !sweep.motion().follows() || !is_normal_ring(ring, sweep.spine(), sweep.at(), LINEAR_RESOLUTION) {
+        return Ok(None);
+    }
+    for &part in parts {
+        whole_over(surface, part)?;
+    }
+    let region = box_of(parts);
+    let outward = ring.eval(region.min.x) - ring.frame().origin();
+    let along = signum_of_unit(surface.normal(region.min.x, sweep.at()).dot(outward));
+    let ring = Circle::new(*ring.frame(), offset_radius(ring.radius(), along * distance)?);
+    let tube = SweepSurface::along(Curve::Circle(ring), sweep.motion().clone());
+    if !parts.iter().all(|&part| tube.runs_forward_over(part)) {
+        return Ok(None);
+    }
+    let tube = Surface::Sweep(Arc::new(tube));
+    let mut deviation = 0.0;
+    for span in surface.spans(region).1.windows(2) {
+        let v = (span[0] + span[1]) / 2.0;
+        for k in 0..=ROUND_PLACES {
+            let u = part_bound(region.min.x, region.max.x, ROUND_PLACES, k);
+            let moved = surface.eval(u, v) + surface.normal(u, v) * distance;
+            deviation = larger_exact(
+                deviation,
+                tube.eval(u, v).dist(moved),
+                "distances measured at places, the largest of which is the deviation; a tie changes nothing",
+            );
+        }
+    }
+    Ok(match classify(deviation, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => Some(SurfaceOffset {
+            surface: tube,
+            shift: Vec2::ZERO,
+            deviation,
+        }),
+        Comparison::Greater => None,
+    })
 }
 
 /// Displacement of a round along the radii of its sections. The caller supplies the signed change divided
@@ -1219,6 +1290,64 @@ mod tests {
         let inner = Box2::new(Vec2::new(0.2, 2.5), Vec2::new(1.1, 3.6));
         let ends = SurfaceOffsetError::SurfaceEnds(DomainLimit::Pole);
         assert_eq!(offset(&ring, 8.0, inner).err(), Some(ends));
+    }
+
+    /// The sweep of `profile` along two turns of a helix of the radius 20 and the pitch 24 about z, which starts at
+    /// (20, 0, 0) at the parameter 0 and ends at 1, by the screw about z.
+    fn along_a_helix(profile: impl FnOnce(Frame) -> Curve) -> Surface {
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let helix = Curve::Surface(Arc::new(SurfaceCurve::helix(&axis, 20.0, 48.0, 2.0, false, 0.0)));
+        let across = helix.derivative(0.0).normalized().expect("a helix has a tangent");
+        let ring = Frame::new(helix.eval(0.0), across, Vec3::X).expect("not parallel");
+        Surface::Sweep(Arc::new(SweepSurface::new(
+            profile(ring),
+            helix,
+            Vec3::Z,
+            0.0,
+            pm_geometry::Twist::Rate(0.0),
+        )))
+    }
+
+    #[test]
+    fn a_tube_is_offset_as_the_tube_of_the_changed_radius() {
+        let region = Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0));
+        // The normal away from the path and, with the circle turned the other way, towards it.
+        for turned in [1.0, -1.0] {
+            let tube = along_a_helix(|ring| {
+                let ring = Frame::new(ring.origin(), ring.z() * turned, ring.x()).expect("not parallel");
+                Curve::Circle(Circle::new(ring, 3.0))
+            });
+            for distance in [2.0, -2.0] {
+                let found = offset(&tube, distance, region).expect("short of the bends and of the path");
+                let Surface::Sweep(sweep) = &found.surface else {
+                    panic!("{} is no tube", found.surface);
+                };
+                let Curve::Circle(ring) = sweep.profile() else {
+                    panic!("{} has no round profile", found.surface);
+                };
+                assert!((ring.radius() - 3.0 - turned * distance).abs() < 1e-12);
+                assert!(found.deviation < 1e-9, "{:e}", found.deviation);
+                check(&tube, &found, distance, region, 1e-9);
+            }
+            // The path, and the centres of its bends at 20.7.
+            for distance in [-3.0, 18.0] {
+                let found = offset(&tube, turned * distance, region);
+                assert_eq!(found.expect_err("focal"), SurfaceOffsetError::Focal);
+            }
+        }
+    }
+
+    #[test]
+    fn a_sweep_that_is_no_tube_carries_an_offset_surface() {
+        // A circle beside the path, whose points the screw moves across the plane of the circle and along it.
+        let beside = along_a_helix(|ring| {
+            let frame = Frame::new(ring.origin() + Vec3::X * 2.0, ring.z(), ring.x()).expect("not parallel");
+            Curve::Circle(Circle::new(frame, 3.0))
+        });
+        let region = Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0));
+        let found = offset(&beside, 1.0, region).expect("short of the bends");
+        assert!(matches!(found.surface, Surface::Offset(_)), "{}", found.surface);
+        check(&beside, &found, 1.0, region, 1e-9);
     }
 
     #[test]

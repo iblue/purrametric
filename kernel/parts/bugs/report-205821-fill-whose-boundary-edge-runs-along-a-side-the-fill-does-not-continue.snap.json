@@ -172,37 +172,37 @@
       "feature": "Sweep 2",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 2150,
+        "CurveEvaluations": 3039,
         "CurveSurfaceIntersections": 1,
         "NewtonSolves": 28,
         "Projections": 62,
         "QuadratureIntervals": 18,
         "RootSteps": 2,
-        "SurfaceEvaluations": 322
+        "SurfaceEvaluations": 436
       }
     },
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 3569,
+        "CurveEvaluations": 6204,
         "NewtonSolves": 25,
-        "Projections": 72,
+        "Projections": 98,
         "QuadratureIntervals": 16,
-        "SurfaceEvaluations": 1857
+        "SurfaceEvaluations": 3318
       }
     },
     {
       "feature": "ExtendSurface 3",
       "counters": {
-        "CurveEvaluations": 46555,
+        "CurveEvaluations": 66972,
         "Fits": 1,
         "LeafCopies": 10,
         "MatrixRounds": 51,
-        "NewtonSolves": 60,
-        "NewtonSteps": 133,
-        "Projections": 177,
+        "NewtonSolves": 367,
+        "NewtonSteps": 251,
+        "Projections": 753,
         "RootSteps": 12,
-        "SurfaceEvaluations": 24281
+        "SurfaceEvaluations": 34927
       }
     },
     {
@@ -214,7 +214,7 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 24137,
+        "CurveEvaluations": 24173,
         "Fits": 4,
         "LightNets": 1,
         "MatrixRounds": 114,
@@ -223,7 +223,7 @@
         "Projections": 85,
         "QuadratureIntervals": 288,
         "RootSteps": 12,
-        "SurfaceEvaluations": 16748
+        "SurfaceEvaluations": 16784
       }
     },
     {
@@ -235,14 +235,14 @@
     {
       "feature": "MeowNurbs 2",
       "counters": {
-        "CurveEvaluations": 69293,
+        "CurveEvaluations": 76034,
         "Fits": 4,
         "MatrixRounds": 1037,
-        "NewtonSolves": 2460,
-        "NewtonSteps": 3634,
-        "Projections": 132,
+        "NewtonSolves": 2590,
+        "NewtonSteps": 3685,
+        "Projections": 378,
         "QuadratureIntervals": 738,
-        "SurfaceEvaluations": 63655
+        "SurfaceEvaluations": 66981
       }
     },
     {
@@ -262,14 +262,14 @@
     {
       "feature": "MeowNurbs 3",
       "counters": {
-        "CurveEvaluations": 89102,
+        "CurveEvaluations": 98914,
         "Fits": 4,
         "MatrixRounds": 1393,
-        "NewtonSolves": 2768,
-        "NewtonSteps": 4298,
-        "Projections": 130,
+        "NewtonSolves": 2896,
+        "NewtonSteps": 4349,
+        "Projections": 376,
         "QuadratureIntervals": 880,
-        "SurfaceEvaluations": 80244
+        "SurfaceEvaluations": 85612
       }
     }
   ]

@@ -81,6 +81,7 @@ mod plane_crossing;
 mod rebuild;
 mod result;
 mod sample;
+mod screw_section;
 mod smooth;
 mod spine;
 mod square_lattice;
@@ -924,23 +925,27 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// # Returns
     /// The points with t < s (both parameters of the curve), ascending by t, and the sections with [t0, t1] before
-    /// [s0, s1], as [`GeometricAlgorithmsCurve::intersect_curve`] gives them. None for a line, a circle or an ellipse.
-    /// Where the curve turns more sharply than the tolerance, the sides of the turn lie within it of each other beside
-    /// the corner: no place where the curve meets itself, if they part from there. Where they stay on each other up to
-    /// an end of the curve, or all around a closed one, it lies on itself there.
+    /// [s0, s1], as [`GeometricAlgorithmsCurve::intersect_curve`] gives them. None for a line, a circle, an ellipse
+    /// or a helix whose turns lie apart. A range longer than the period of the curve lies on itself over what it runs
+    /// through again. Where the curve turns more sharply than the tolerance, the sides of the turn
+    /// lie within it of each other beside the corner: no place where the curve meets itself, if they part from there.
+    /// Where they stay on each other up to an end of the curve, or all around a closed one, it lies on itself there.
     ///
     /// # Preconditions
-    /// t0 < t1; a periodic curve spans at most its period; the curve is regular; with `normal`, the curve lies in a
+    /// t0 < t1; the curve is regular; with `normal`, the curve lies in a
     /// plane with that normal within the tolerance.
     ///
     /// # Errors
     /// Those of [`GeometricAlgorithmsCurve::intersect_curve`] for a pair of its pieces.
     ///
     /// # Cost
-    /// For a curve without a closed form its spans, a tangent cone per piece and per halving, and an intersection per
-    /// pair of pieces whose boxes meet, but for two neighbours whose tangents lie together within 80° of one direction,
-    /// which meet only at their joint; for a sharp turn some 40 tangents to find it, and per place found a measurement
-    /// whether the sides of a turn lie on each other there; allocations of the pieces, their cones and their tree.
+    /// O(1) for a line, a circle, an ellipse and a helix whose turns lie apart. One cone for a NURBS curve whose
+    /// control points run forward along one direction ([`pm_geometry::CurveEval::hull_tangent_cone`]). For any other
+    /// curve its spans, a tangent cone per span and per halving, and an intersection per pair of pieces whose boxes
+    /// meet, each of the spans along which the tangent stays within 40° of one direction, but for two neighbours
+    /// without a corner between them, which meet only at their joint; for a sharp turn some 40 tangents to find it, and
+    /// per place found a measurement whether the sides of a turn lie on each other there; allocations of the pieces,
+    /// their cones and their tree.
     ///
     /// # Examples
     /// ```
@@ -2103,6 +2108,56 @@ pub trait GeometricAlgorithmsSurface {
     /// assert!((15.0..15.3).contains(&reach));
     /// ```
     fn offset_reach(&self, side: NormalSide, region: Box2) -> Option<f64>;
+
+    /// Whether the turns of a surface that a screw carries meet: two places of the surface over `region` are one point
+    /// within `tol`, for a sweep by a screw ([`pm_geometry::SweepMotion::screw`]) and an offset surface on one, whose
+    /// profile may lie in any plane or in none. E.g. the skin of a spring moved outward by more than half the gap
+    /// between its turns. Decided on the section of the surface across its axis, which is one curve for the whole
+    /// surface.
+    ///
+    /// # Returns
+    /// None where the section does not tell it: for every other surface, for one that comes within `tol` of the axis of
+    /// the screw or reaches half a turn around it from the start of its profile, and where no curve is fitted to the
+    /// section.
+    ///
+    /// # Parameters
+    /// - `region`: the box of (u, v) of which every two places are asked, along u at most a period.
+    /// - `tol`: how near two places lie that meet, in mm.
+    ///
+    /// # Preconditions
+    /// `region` is bounded and has a width in both directions; `tol` > 0.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::intersect_curve_in_plane`] for the section with itself.
+    ///
+    /// # Cost
+    /// O(1) for a surface no screw carries. Otherwise the fit of the section, some hundred points of the surface, and
+    /// the intersection of the section with itself and with a copy per turn that its extent along the axis spans.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::{f64::consts::TAU, sync::Arc};
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Surface, SurfaceCurve, SweepSurface, Twist};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // A spring of two turns of the radius 30 that rise by 20 each, of a wire drawn in a plane through the axis.
+    /// let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let helix = Curve::Surface(Arc::new(SurfaceCurve::helix(&axis, 30.0, 40.0, 2.0, false, 0.0)));
+    /// let spring = |wire: f64| {
+    ///     let round = Frame::new(Vec3::X * 30.0, Vec3::Y, Vec3::X).expect("not parallel");
+    ///     let round = Curve::Circle(Circle::new(round, wire));
+    ///     Surface::Sweep(Arc::new(SweepSurface::new(round, helix.clone(), Vec3::Z, 0.0, Twist::Rate(0.0))))
+    /// };
+    /// let region = Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0));
+    /// assert_eq!(spring(9.9).screw_turns_meet(region, 1e-5), Ok(Some(false)));
+    /// assert_eq!(spring(10.1).screw_turns_meet(region, 1e-5), Ok(Some(true)));
+    /// // Less than a turn has nothing beside it.
+    /// let short = Box2::new(Vec2::ZERO, Vec2::new(TAU, 0.4));
+    /// assert_eq!(spring(10.1).screw_turns_meet(short, 1e-5), Ok(Some(false)));
+    /// ```
+    fn screw_turns_meet(&self, region: Box2, tol: f64) -> Result<Option<bool>, IntersectionError>;
 
     /// Whether the offset of the surface by `distance` is turned inside out at every place of `region`: the distance
     /// reaches a centre of curvature everywhere, or passes it, or comes to within the least size of a feature of it
@@ -3480,6 +3535,10 @@ impl GeometricAlgorithmsSurface for Surface {
 
     fn offset(&self, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError> {
         surface_offset::offset(self, distance, region)
+    }
+
+    fn screw_turns_meet(&self, region: Box2, tol: f64) -> Result<Option<bool>, IntersectionError> {
+        screw_section::screw_turns_meet(self, region, tol)
     }
 
     fn offset_reach(&self, side: NormalSide, region: Box2) -> Option<f64> {

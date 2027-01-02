@@ -1,0 +1,28 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A tube of the radius 4.97 along three turns of a helix of the pitch 24, its circle not across the helix, its wall moved outward by 9 mm: one Face runs through itself from turn to turn and the feature is refused."
+
+[fails]
+feature = "MoveFace 1"
+error = "Check.RunsThroughItself"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 36
+vertices = 20
+genus = 0
+volume = 344566.44844719477
+area = 65457.50364081177
+centroid = [-0.0000000000587903765326448, -62.0073037518619, -0.49858562295051634]
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 47659.09183669917
+area = 22283.72412384957
+centroid = [0.7843492112988795, 26.52055631021998, -12.130009246737245]

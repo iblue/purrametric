@@ -99,6 +99,15 @@ pub(crate) fn intersect_edge(edge: EdgeRef<'_>, other: EdgeRef<'_>) -> Result<Cu
     Ok(x)
 }
 
+/// See [`crate::FaceAlgorithmsEdgeRef::self_crossings`].
+pub(crate) fn self_crossings(edge: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError> {
+    let tol = 2.0 * edge.tolerance();
+    let closed = edge.is_closed() || edge.is_ring();
+    let mut x = edge.curve().self_crossings((edge.t0(), edge.t1()), closed, tol, None)?;
+    x.points.retain(|p| !at_end(edge, p.position, edge.tolerance()));
+    Ok(x)
+}
+
 /// True if the curves of `edge` and `other` cross at `position` (at the parameters `t` on `edge` and `s` on `other`)
 /// within the zone of a crossing at an end vertex of `edge` that lies on `other` ([`end_in_zone`]): within the reach
 /// w / sin β at which two curves crossing at the angle β part by the width w of the meeting at the vertex by their

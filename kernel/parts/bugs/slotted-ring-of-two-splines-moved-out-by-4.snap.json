@@ -1,0 +1,82 @@
+{
+  "test": "bugs/slotted-ring-of-two-splines-moved-out-by-4",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "MoveFace 1",
+    "error": "Operation.Offset.LoopsPass"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 7142.297884917296,
+      "area": 3351.3435406698945,
+      "centroid": [
+        -1.7729124034663695,
+        0.0,
+        5.0
+      ],
+      "min": [
+        -20.00001,
+        -19.885835959238097,
+        -0.00001
+      ],
+      "max": [
+        18.06226468978018,
+        19.885835959238097,
+        10.000010000000001
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / ControlPointSpline 1 Right, Sketch 1 / ControlPointSpline 2 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / ControlPointSpline 1)",
+        "Extrude 1 · Side(Sketch 1 / ControlPointSpline 2)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / ControlPointSpline 1 Right, Sketch 1 / ControlPointSpline 2 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 240,
+        "NewtonSolves": 1,
+        "NewtonSteps": 3,
+        "Projections": 41
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 2924,
+        "CurveSurfaceIntersections": 4,
+        "NewtonSolves": 3,
+        "NewtonSteps": 9,
+        "Projections": 207,
+        "QuadratureIntervals": 204,
+        "SurfaceEvaluations": 1868
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 6,
+        "CurveEvaluations": 38153,
+        "IsolationParts": 1168,
+        "MarchingSteps": 496,
+        "NewtonSolves": 3461,
+        "NewtonSteps": 3281,
+        "Projections": 275,
+        "QuadratureIntervals": 840,
+        "RootSteps": 450,
+        "SurfaceEvaluations": 60475,
+        "SurfaceIntersections": 6
+      }
+    }
+  ]
+}

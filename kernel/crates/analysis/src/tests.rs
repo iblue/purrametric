@@ -944,6 +944,58 @@ fn a_square_with_a_hole() {
     assert_eq!(on_boundary.len(), mesh.points.len(), "no point inside the square");
 }
 
+#[test]
+fn a_hole_whose_edge_crosses_itself_is_told_and_one_that_touches_itself_is_not() {
+    // A cubic that starts and ends at (2, 1) and is mirrored at x = 2: an hourglass about (2, 2) whose sides are `gap`
+    // apart at the waist.
+    let hourglass = |gap: f64| {
+        let right = [
+            (1.0, 0.0),
+            (1.2, 0.5),
+            (0.3, 1.0),
+            (-0.15, 1.5),
+            (0.3, 2.0),
+            (1.2, 2.5),
+            (1.0, 3.0),
+        ];
+        let mut points = vec![Vec2::new(2.0, 0.5)];
+        points.extend(right.iter().map(|&(x, y)| Vec2::new(2.0 + x + gap / 2.0, 0.5 + y)));
+        points.extend(
+            right
+                .iter()
+                .rev()
+                .map(|&(x, y)| Vec2::new(2.0 - x - gap / 2.0, 0.5 + y)),
+        );
+        points.push(points[0]);
+        let mut knots = vec![0.0; 4];
+        knots.extend((1..13).map(f64::from));
+        knots.extend([13.0; 4]);
+        let knots = Arc::new(KnotVector::new(3, knots, false).expect("knots of 13 pieces"));
+        let weights = vec![1.0; points.len()];
+        let in_space = points.iter().map(|p| Vec3::new(p.x, p.y, 0.0)).collect();
+        let curve = NurbsCurve::new(knots.clone(), in_space, weights.clone()).expect("regular");
+        let pcurve = NurbsCurve2::new(knots, points, weights).expect("regular");
+        (
+            Curve::Nurbs(Arc::new(curve)),
+            PCurve::Nurbs2(Arc::new(pcurve)),
+            (0.0, 13.0),
+            true,
+        )
+    };
+    let found = |gap: f64| {
+        let mut world = World::new();
+        let face = square_with_rings(&mut world, vec![hourglass(gap)]);
+        world.face(face).loop_crossings()
+    };
+    assert_eq!(found(0.5), vec![]);
+    assert_eq!(found(0.0), vec![]);
+    let crossed = found(-0.2);
+    assert!(
+        matches!(crossed[..], [DeepCheckError::EdgeCrossesItself { .. }]),
+        "{crossed:?}"
+    );
+}
+
 /// The area of the triangles of `mesh`.
 fn mesh_area(mesh: &FaceMesh) -> f64 {
     mesh.triangles

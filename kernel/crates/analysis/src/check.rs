@@ -105,12 +105,21 @@ pub enum DeepCheckError {
         /// The two edges that cross, the first in the order of the search.
         edges: [EdgeId; 2],
     },
+    /// An edge of a face crosses itself in it or runs back along itself, so that the loop of the edge bounds no region;
+    /// the face has no mesh. Told of a face alone ([`crate::AnalysisFaceRef::loop_crossings`]); the check of a body
+    /// tells it as [`DeepCheckError::MeetsItself`].
+    EdgeCrossesItself {
+        /// The face.
+        face: FaceId,
+        /// The edge.
+        edge: EdgeId,
+    },
     /// Whether two lanes of a face cross is not decided: the intersection of the curves of their edges failed, so
     /// whether the loops of the face bound a region is not known.
     CrossingUndecided {
         /// The face.
         face: FaceId,
-        /// The two edges.
+        /// The two edges, one edge twice where it is asked against itself.
         edges: [EdgeId; 2],
     },
     /// The body touches or passes through itself at a place where its topology does not join it, or whether it does is
@@ -385,7 +394,8 @@ impl CheckedObjects {
     /// # Cost
     /// A few evaluations per span of every edge, for every edge, every vertex at the ends of its edges and every loop
     /// on a periodic surface; per face the sweep of [`near_lanes`], and of the pairs it finds the distance of the
-    /// edges of two loops ([`coinciding_loops`]) and an intersection of two curves per pair ([`crossing_lanes`]).
+    /// edges of two loops ([`coinciding_loops`]) and an intersection of two curves per pair ([`crossing_lanes`]). An
+    /// edge against itself is asked once for the body, not per face ([`FaceAlgorithmsBodyRef::self_contacts_of`]).
     pub(crate) fn check(&self, world: &World) -> Vec<DeepCheckError> {
         let mut errors = Vec::new();
         for &e in &self.edges {
@@ -400,16 +410,28 @@ impl CheckedObjects {
             }
         }
         for &f in &self.faces {
-            errors.extend(loop_crossings(world.face(f)));
+            errors.extend(lane_crossings(world.face(f)));
         }
         errors
     }
 }
 
-/// See [`crate::AnalysisFaceRef::loop_crossings`]: of the pairs of lanes of `face` whose boxes meet ([`near_lanes`]),
-/// the first of two loops that lie on each other ([`coinciding_loops`]) and, of the others, the first that cross or
-/// whose crossing is not decided ([`crossing_lanes`]).
+/// See [`crate::AnalysisFaceRef::loop_crossings`]: how the lanes of `face` cross each other ([`lane_crossings`]), and
+/// the first edge that crosses itself or of which that is not decided ([`self_crossing_edge`]).
 pub(crate) fn loop_crossings(face: FaceRef<'_>) -> Vec<DeepCheckError> {
+    let mut errors = lane_crossings(face);
+    errors.extend(self_crossing_edge(face));
+    errors
+}
+
+/// Of the pairs of lanes of `face` whose boxes meet ([`near_lanes`]), the first of two loops that lie on each other
+/// ([`coinciding_loops`]) and, of the others, the first that cross or whose crossing is not decided
+/// ([`crossing_lanes`]).
+///
+/// # Cost
+/// The sweep of [`near_lanes`], and of the pairs it finds the distance of the edges of two loops and an intersection of
+/// two curves per pair.
+fn lane_crossings(face: FaceRef<'_>) -> Vec<DeepCheckError> {
     let pairs = near_lanes(face);
     let on_each_other = coinciding_loops(&pairs);
     let coinciding = pairs
@@ -424,6 +446,41 @@ pub(crate) fn loop_crossings(face: FaceRef<'_>) -> Vec<DeepCheckError> {
         .into_iter()
         .chain(crossing_lanes(face.id(), &pairs, &on_each_other))
         .collect()
+}
+
+/// The first edge of `face` whose curve crosses itself in the face or lies on itself over a stretch
+/// ([`FaceAlgorithmsEdgeRef::self_crossings`]), as [`DeepCheckError::EdgeCrossesItself`], or of which that is not
+/// decided, as [`DeepCheckError::CrossingUndecided`]; none where no edge does. As between two edges ([`crosses`]) a
+/// touch is no crossing, nor is a point of space at which the edge lies at two places of the surface
+/// ([`at_one_place`]).
+///
+/// # Cost
+/// Per edge without a closed form [`FaceAlgorithmsEdgeRef::self_crossings`], and per crossing found an evaluation of
+/// the surface.
+fn self_crossing_edge(face: FaceRef<'_>) -> Option<DeepCheckError> {
+    let id = face.id();
+    face.lanes().map(|lane| lane.edge()).find_map(|edge| {
+        let tol = 2.0 * edge.tolerance();
+        let meets_at = |t: f64, s: f64| at_one_place((edge, t), (edge, s), id, tol);
+        match edge.self_crossings() {
+            Ok(met) => {
+                let crosses = met.points.iter().any(|p| match p.contact {
+                    Contact::Tangential => false,
+                    Contact::Transversal => meets_at(p.t, p.s),
+                });
+                (crosses || met.overlaps.iter().any(|o| meets_at(o.t0, o.s0))).then_some(
+                    DeepCheckError::EdgeCrossesItself {
+                        face: id,
+                        edge: edge.id(),
+                    },
+                )
+            }
+            Err(_) => Some(DeepCheckError::CrossingUndecided {
+                face: id,
+                edges: [edge.id(); 2],
+            }),
+        }
+    })
 }
 
 /// A lane of a face in the sweep of [`near_lanes`]: its edge, the box of the curve of the edge over its range grown

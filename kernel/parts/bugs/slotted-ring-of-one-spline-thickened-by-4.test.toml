@@ -1,0 +1,26 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The wall of a slotted ring drawn as one closed spline, copied as a sheet and thickened by 4 mm into the slot, more than half of it: refused."
+
+[fails]
+feature = "Thicken 1"
+error = "Check.RunsThroughItself"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 6932.96000685453
+area = 3280.328588477264
+centroid = [-1.7954293892210542, -0.00000000000000037694427096039377, 5.0]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 1893.7365871063585

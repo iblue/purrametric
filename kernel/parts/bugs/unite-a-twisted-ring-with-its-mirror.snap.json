@@ -12,22 +12,22 @@
       "edges": 108,
       "vertices": 60,
       "genus": 1,
-      "volume": 7093275.65629907,
-      "area": 328614.943562984,
+      "volume": 7093275.656237121,
+      "area": 328614.94356181956,
       "centroid": [
-        2.1417137044139673e-9,
-        -177.7000089619171,
-        1.2017460072763305e-10
+        2.1241948865659625e-9,
+        -177.7000089592997,
+        1.2107724412548146e-10
       ],
       "min": [
         -48.3915492642015,
         -403.16747984634657,
-        -224.85701503979945
+        -224.85701503979956
       ],
       "max": [
-        48.39154926590308,
-        44.27323642978771,
-        224.85701503980005
+        48.391549265901844,
+        44.273236429786834,
+        224.8570150398002
       ],
       "faceNames": [
         "Fillet 1 · Blend(Merged(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)))) ‹Mirror 1: Piece, Around(Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)))), Rank 1›",
@@ -85,22 +85,22 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 46,
+        "CurveEvaluations": 62,
         "Projections": 2
       }
     },
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 4
+        "CurveEvaluations": 8
       }
     },
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 803,
+        "CurveEvaluations": 1220,
         "Projections": 2,
-        "SurfaceEvaluations": 390
+        "SurfaceEvaluations": 742
       }
     },
     {
@@ -108,14 +108,14 @@
       "counters": {
         "BlendSections": 1397,
         "Classifications": 4,
-        "CurveEvaluations": 54008,
+        "CurveEvaluations": 69400,
         "Fits": 1,
         "LeafCopies": 17,
         "MatrixRounds": 400,
         "NewtonSolves": 3595,
         "NewtonSteps": 3189,
         "Projections": 524,
-        "SurfaceEvaluations": 30339
+        "SurfaceEvaluations": 41245
       }
     },
     {
@@ -123,20 +123,20 @@
       "counters": {
         "BandParts": 34,
         "CandidatePairs": 16,
-        "Classifications": 951,
-        "CurveEvaluations": 953196,
+        "Classifications": 929,
+        "CurveEvaluations": 995413,
         "CurveSurfaceIntersections": 155,
         "FaceIntersections": 4,
-        "IsolationParts": 14142,
-        "LeafCopies": 26,
-        "MarchingSteps": 4280,
-        "NewtonSolves": 75545,
-        "NewtonSteps": 105557,
-        "NotConverged": 554,
-        "Projections": 76218,
-        "RootSteps": 57773,
+        "IsolationParts": 14258,
+        "LeafCopies": 25,
+        "MarchingSteps": 4164,
+        "NewtonSolves": 75397,
+        "NewtonSteps": 104293,
+        "NotConverged": 492,
+        "Projections": 73545,
+        "RootSteps": 58143,
         "SubdivisionPairs": 55818,
-        "SurfaceEvaluations": 595270,
+        "SurfaceEvaluations": 634470,
         "SurfaceIntersections": 4
       }
     }

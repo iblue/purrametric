@@ -13,7 +13,7 @@
       "vertices": 0,
       "genus": 0,
       "volume": 0.0,
-      "area": 81565.61376739618,
+      "area": 81565.6137673961,
       "centroid": [
         210.62549871200207,
         0.0,
@@ -39,7 +39,7 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 4
+        "CurveEvaluations": 8
       }
     },
     {
@@ -52,7 +52,7 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 514,
+        "CurveEvaluations": 706,
         "QuadratureIntervals": 20,
         "SurfaceEvaluations": 198
       }
@@ -60,15 +60,15 @@
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 102,
-        "LeafCopies": 5,
+        "CurveEvaluations": 208,
+        "LeafCopies": 8,
         "SurfaceEvaluations": 33
       }
     },
     {
       "feature": "DeleteFace 2",
       "counters": {
-        "CurveEvaluations": 102,
+        "CurveEvaluations": 208,
         "LeafCopies": 5,
         "SurfaceEvaluations": 33
       }
@@ -76,7 +76,7 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 66,
+        "CurveEvaluations": 63,
         "SurfaceEvaluations": 33
       }
     },
@@ -84,9 +84,10 @@
       "feature": "Knit 1",
       "counters": {
         "CandidatePairs": 4,
-        "CurveEvaluations": 160,
-        "LeafCopies": 6,
+        "CurveEvaluations": 218,
+        "LeafCopies": 8,
         "Projections": 1,
+        "RootSteps": 2,
         "SurfaceEvaluations": 66
       }
     }

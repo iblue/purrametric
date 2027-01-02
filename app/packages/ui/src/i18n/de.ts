@@ -3051,6 +3051,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Ergebnis würde in sich selbst laufen: {o1} und {o2} treffen sich, wo der Körper nicht verbunden ist.',
   'error.Check.MeetingUndecided':
     'Ob sich {o1} und {o2} des Ergebnisses treffen, lässt sich nicht entscheiden. Das Ergebnis ist also nicht gesichert richtig.',
+  'error.Check.RunsThroughItself': 'Das Ergebnis würde in sich selbst laufen: {o1} berührt oder kreuzt sich selbst.',
+  'error.Check.SelfMeetingUndecided':
+    'Ob {o1} des Ergebnisses in sich selbst läuft, lässt sich nicht entscheiden. Das Ergebnis ist also nicht gesichert richtig.',
   'error.Operation.Profile.GapAtCorner': 'Das Profil hat eine Lücke an einer Ecke.',
   'error.Operation.Sweep.TooShort': 'Das Profil bewegt sich eine zu kurze Strecke ({n0} mm).',
   'error.Operation.Sweep.CrossesAxis': 'Das Profil kreuzt die Achse. Das Profil auf einer Seite der Achse halten.',

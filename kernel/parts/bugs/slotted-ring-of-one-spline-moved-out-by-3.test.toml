@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A slotted ring drawn as one closed spline and extruded by 10 mm, its wall moved outward by 3 mm, less than half of the slot: the outline comes near itself and does not meet itself."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 12896.913109081204
+area = 4661.614768971803
+centroid = [-0.9970766704236795, 0.0000000000006850735256858087, 5.0000000000005524]

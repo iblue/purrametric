@@ -528,6 +528,9 @@ impl<'a> Regeneration<'a> {
                     face: self.state.name_of(Located::Face(face)),
                     edges: edges.map(|e| self.state.name_of(Located::Edge(e))),
                 }),
+                DeepCheckError::EdgeCrossesItself { edge, .. } => violations.push(CheckError::RunsThroughItself {
+                    object: self.state.name_of(Located::Edge(edge)),
+                }),
                 DeepCheckError::MeetsItself(contact) => violations.push(self.met(contact)),
                 other => bugs.push(other),
             }
@@ -551,7 +554,8 @@ impl<'a> Regeneration<'a> {
         }
     }
 
-    /// The violation of a place where the result meets itself, with the names of the two objects.
+    /// The violation of a place where the result meets itself, with the names of the two objects, or of the one that
+    /// meets itself.
     fn met(&self, contact: SelfContact) -> CheckError {
         let (objects, decided) = match contact {
             SelfContact::Vertices([v, w]) => ([Located::Vertex(v), Located::Vertex(w)], true),
@@ -563,12 +567,26 @@ impl<'a> Regeneration<'a> {
             SelfContact::EdgesUndecided(edges, _) => (edges.map(Located::Edge), false),
             SelfContact::EdgeInFaceUndecided(e, f, _) => ([Located::Edge(e), Located::Face(f)], false),
             SelfContact::FacesUndecided(faces, _) => (faces.map(Located::Face), false),
+            SelfContact::EdgeWithItself(e, _) => return self.met_alone(Located::Edge(e), true),
+            SelfContact::FaceWithItself(f) => return self.met_alone(Located::Face(f), true),
+            SelfContact::EdgeWithItselfUndecided(e, _) => return self.met_alone(Located::Edge(e), false),
+            SelfContact::FaceWithItselfUndecided(f, _) => return self.met_alone(Located::Face(f), false),
         };
         let objects = objects.map(|object| self.state.name_of(object));
         if decided {
             CheckError::MeetsItself { objects }
         } else {
             CheckError::MeetingUndecided { objects }
+        }
+    }
+
+    /// The violation of one object that meets itself, or of which that is not `decided`, with its name.
+    fn met_alone(&self, object: Located, decided: bool) -> CheckError {
+        let object = self.state.name_of(object);
+        if decided {
+            CheckError::RunsThroughItself { object }
+        } else {
+            CheckError::SelfMeetingUndecided { object }
         }
     }
 

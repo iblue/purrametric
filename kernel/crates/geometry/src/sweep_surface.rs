@@ -1416,6 +1416,54 @@ impl SweepSurface {
         self.motion.twist
     }
 
+    /// The unit normal of the plane of the profile, to the side to which the tangent of the spine points at the start
+    /// of the motion. The plane is the one the profile lies in ([`Curve::plane`] within the linear resolution); a
+    /// straight profile lies in every plane through its line, and the one taken is the plane across the tangent of the
+    /// spine at the start of the motion made perpendicular to the line.
+    ///
+    /// # Parameters
+    /// - `u`: a parameter of the profile, at which the direction of a straight one is read.
+    ///
+    /// # Returns
+    /// Empty where the profile lies in no plane, and where the tangent of the spine lies in its plane within the
+    /// angular resolution.
+    ///
+    /// # Cost
+    /// The plane of the profile ([`Curve::plane`]) and the tangent of the spine at one place.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, Line, SweepSurface, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A circle in the plane z = 0 about a spine along z, its own normal against the spine: the normal is turned.
+    /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// let round = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, -Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let sweep = SweepSurface::new(round, spine, Vec3::X, 0.0, Twist::Rate(0.0));
+    /// assert!(sweep.forward_normal(0.0).expect("a plane across the spine").dist(Vec3::Z) < 1e-12);
+    /// ```
+    pub fn forward_normal(&self, u: f64) -> Option<Vec3> {
+        let tangent = self
+            .spine()
+            .derivative(self.at())
+            .normalized()
+            .expect("the spine of a sweep has a tangent everywhere");
+        let normal = match self.profile.plane(LINEAR_RESOLUTION) {
+            CurvePlane::In(plane) => plane.frame().z(),
+            CurvePlane::Straight => {
+                let along = self.profile.derivative(u).normalized()?;
+                tangent.perpendicular_to(along).normalized()?
+            }
+            CurvePlane::Spatial => return None,
+        };
+        // The side of the tangent against the plane over the lever 1: it only orients the plane.
+        match normal.side_within(tangent, 1.0, ANGULAR_RESOLUTION) {
+            Comparison::Greater => Some(normal),
+            Comparison::Less => Some(-normal),
+            Comparison::Within => None,
+        }
+    }
+
     /// True if the surface is proven regular over `region` and lies there on the side of its folds on which its spine
     /// lies: every point of the profile over the u range of the region, carried from the start of the motion to every
     /// v of the region, moves through the plane of the profile the way the spine moves through it
@@ -1426,9 +1474,7 @@ impl SweepSurface {
     /// whoever builds a sweep surface through its spine and needs it regular, with that orientation, over a region found
     /// later, e.g. the surface of a drafted face.
     ///
-    /// The plane of the profile is the one it lies in ([`Curve::plane`] within the linear resolution); a straight
-    /// profile lies in every plane through its line, and the one taken is the plane across the tangent of the spine at
-    /// the start of the motion made perpendicular to the line. Its normal is turned to the side the tangent points to.
+    /// The plane of the profile is that of [`SweepSurface::forward_normal`].
     ///
     /// # Parameters
     /// - `region`: the region of the parameter plane, u along the profile and v along the spine.
@@ -1462,30 +1508,9 @@ impl SweepSurface {
     /// ```
     pub fn runs_forward_over(&self, region: Box2) -> bool {
         let at = self.at();
-        let tangent = self
-            .spine()
-            .derivative(at)
-            .normalized()
-            .expect("the spine of a sweep has a tangent everywhere");
         let (u0, u1) = (region.min.x, region.max.x);
-        let normal = match self.profile.plane(LINEAR_RESOLUTION) {
-            CurvePlane::In(plane) => plane.frame().z(),
-            CurvePlane::Straight => {
-                let Some(along) = self.profile.derivative(u0).normalized() else {
-                    return false;
-                };
-                let Some(across) = tangent.perpendicular_to(along).normalized() else {
-                    return false;
-                };
-                across
-            }
-            CurvePlane::Spatial => return false,
-        };
-        // The side of the tangent against the plane over the lever 1: it only orients the plane, the proof decides.
-        let normal = match normal.side_within(tangent, 1.0, ANGULAR_RESOLUTION) {
-            Comparison::Greater => normal,
-            Comparison::Less => -normal,
-            Comparison::Within => return false,
+        let Some(normal) = self.forward_normal(u0) else {
+            return false;
         };
         let curves = [CarriedCurve {
             curve: self.profile.clone(),

@@ -1860,6 +1860,8 @@ impl Coded for CheckFailure {
                 CheckError::LoopsCross { .. } => "LoopsCross",
                 CheckError::MeetsItself { .. } => "MeetsItself",
                 CheckError::MeetingUndecided { .. } => "MeetingUndecided",
+                CheckError::RunsThroughItself { .. } => "RunsThroughItself",
+                CheckError::SelfMeetingUndecided { .. } => "SelfMeetingUndecided",
             });
         }
         data.objects([&self.body]);
@@ -1873,6 +1875,9 @@ impl Coded for CheckFailure {
                 }
                 CheckError::MeetsItself { objects } | CheckError::MeetingUndecided { objects } => {
                     data.objects(objects);
+                }
+                CheckError::RunsThroughItself { object } | CheckError::SelfMeetingUndecided { object } => {
+                    data.objects([object]);
                 }
             }
         }

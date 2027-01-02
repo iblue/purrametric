@@ -51,23 +51,17 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 375,
-        "MatrixRounds": 8,
-        "NewtonSolves": 48,
-        "NewtonSteps": 4,
-        "Projections": 98
+        "CurveEvaluations": 9,
+        "MatrixRounds": 8
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 21339,
+        "CurveEvaluations": 22695,
         "Fits": 1,
         "MatrixRounds": 2209,
-        "NewtonSolves": 48,
-        "NewtonSteps": 4,
-        "Projections": 98,
-        "QuadratureIntervals": 455,
+        "QuadratureIntervals": 479,
         "SurfaceEvaluations": 10477
       }
     },
@@ -76,15 +70,16 @@
       "counters": {
         "BlendSections": 1066,
         "Classifications": 8,
-        "CurveEvaluations": 47012,
+        "CurveEvaluations": 48745,
         "Fits": 1,
         "LeafCopies": 10,
         "MatrixRounds": 1652,
         "NewtonSolves": 2561,
         "NewtonSteps": 1766,
         "Projections": 418,
+        "QuadratureIntervals": 24,
         "RootSteps": 16,
-        "SurfaceEvaluations": 34085
+        "SurfaceEvaluations": 34713
       }
     },
     {
@@ -93,21 +88,22 @@
         "BandParts": 3045,
         "CandidatePairs": 25,
         "Classifications": 304,
-        "CurveEvaluations": 448617,
+        "CurveEvaluations": 451710,
         "CurveSurfaceIntersections": 56,
         "FaceIntersections": 8,
         "Fits": 16,
         "IsolationParts": 8211,
-        "LeafCopies": 18,
+        "LeafCopies": 17,
         "MarchingSteps": 615,
         "MatrixRounds": 10902,
-        "NewtonSolves": 43829,
-        "NewtonSteps": 46539,
+        "NewtonSolves": 43909,
+        "NewtonSteps": 46696,
         "NotConverged": 136,
-        "Projections": 160476,
+        "Projections": 160516,
+        "QuadratureIntervals": 118,
         "RootSteps": 75397,
         "SubdivisionPairs": 66976,
-        "SurfaceEvaluations": 726111,
+        "SurfaceEvaluations": 727907,
         "SurfaceIntersections": 8
       }
     }

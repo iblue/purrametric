@@ -17,7 +17,7 @@
 use std::collections::BTreeSet;
 
 use pm_geometric_algorithms::{CurveOverlap, GeometricAlgorithmsSurface, Hints, IntersectionError};
-use pm_geometry::CurveEval;
+use pm_geometry::{CurveEval, Surface};
 use pm_numerics::{Box3, BoxTree, Comparison, LINEAR_RESOLUTION, Vec3};
 use pm_oriented_geometry::{OrientedEdgeRef, OrientedFaceRef};
 use pm_topology::{BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexId, VertexRef, World};
@@ -25,6 +25,7 @@ use pm_trace::{Module, map_slots};
 
 use crate::enclosed_face::EnclosedFace;
 use crate::lower::departs_from_shared_vertex;
+use crate::swept_face;
 use crate::{FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef, FaceAlgorithmsVertexRef};
 
 /// A place where a body meets itself although its topology does not join it there.
@@ -46,12 +47,20 @@ pub enum SelfContact {
     EdgeInFace(EdgeId, FaceId, Vec3),
     /// Two faces without a common edge or vertex meet along a curve.
     Faces([FaceId; 2]),
+    /// An edge touches, crosses or runs along itself, at the point.
+    EdgeWithItself(EdgeId, Vec3),
+    /// A face on a sweep surface, or on an offset surface on a sweep by a screw, touches or runs through itself.
+    FaceWithItself(FaceId),
     /// Whether two edges meet is not decided.
     EdgesUndecided([EdgeId; 2], IntersectionError),
     /// Whether an edge meets a face is not decided.
     EdgeInFaceUndecided(EdgeId, FaceId, IntersectionError),
     /// Whether two faces meet is not decided.
     FacesUndecided([FaceId; 2], IntersectionError),
+    /// Whether an edge meets itself is not decided.
+    EdgeWithItselfUndecided(EdgeId, IntersectionError),
+    /// Whether a face meets itself is not decided.
+    FaceWithItselfUndecided(FaceId, IntersectionError),
 }
 
 impl SelfContact {
@@ -69,15 +78,19 @@ impl SelfContact {
             | SelfContact::VertexInFace(..)
             | SelfContact::Edges(..)
             | SelfContact::EdgeInFace(..)
-            | SelfContact::Faces(_) => false,
+            | SelfContact::Faces(_)
+            | SelfContact::EdgeWithItself(..)
+            | SelfContact::FaceWithItself(..) => false,
             SelfContact::EdgesUndecided(..)
             | SelfContact::EdgeInFaceUndecided(..)
-            | SelfContact::FacesUndecided(..) => true,
+            | SelfContact::FacesUndecided(..)
+            | SelfContact::EdgeWithItselfUndecided(..)
+            | SelfContact::FaceWithItselfUndecided(..) => true,
         }
     }
 }
 
-/// A pair of objects of the body whose boxes meet and that the topology does not join.
+/// A pair of objects of the body whose boxes meet and that the topology does not join, or one object against itself.
 ///
 /// # Cost
 /// 24 bytes, `Copy`.
@@ -95,6 +108,10 @@ enum Question {
     EdgeInFace(FaceId, EdgeId),
     /// Two faces without a common edge or vertex, the first with the smaller ID.
     Faces(FaceId, FaceId),
+    /// An edge against itself: one without a closed form, which could not meet itself.
+    EdgeWithItself(EdgeId),
+    /// A face against itself: one on a sweep surface or an offset surface.
+    FaceWithItself(FaceId),
 }
 
 /// See [`crate::FaceAlgorithmsBodyRef::self_contacts_of`].
@@ -262,11 +279,16 @@ fn questions(body: BodyRef<'_>, asked: &BTreeSet<FaceId>) -> Vec<Question> {
     }
     // The loops of one face: a vertex of one on an edge of another. In a solid the pairs of the faces beside have it as
     // well, in a sheet of one face nothing else does.
-    for (boundary, _) in boundaries
+    for (boundary, face) in boundaries
         .iter()
         .zip(&faces)
         .filter(|(_, face)| asked.contains(&face.id()))
     {
+        if matches!(face.surface(), Surface::Sweep(_) | Surface::Offset(_)) {
+            questions.insert(Question::FaceWithItself(face.id()));
+        }
+        let curved = boundary.edges.iter().filter(|e| !e.curve().is_analytic());
+        questions.extend(curved.map(|e| Question::EdgeWithItself(e.id())));
         for (i, v) in boundary.vertices.iter().enumerate() {
             for (e, _) in boundary.edges_in(boundary.vertex_boxes.bounds_of(i)) {
                 if e.vertices().all(|end| end.id() != v.id()) {
@@ -385,6 +407,21 @@ fn ask<'w>(world: &'w World, question: Question, enclosed: &mut Option<EnclosedF
         Question::Faces(a, b) => match world.face(a).intersect(world.face(b), &Hints::default()) {
             Ok(met) => (!met.pieces.is_empty()).then_some(SelfContact::Faces([a, b])),
             Err(why) => Some(SelfContact::FacesUndecided([a, b], why)),
+        },
+        Question::EdgeWithItself(e) => {
+            let edge = world.edge(e);
+            match edge.self_crossings() {
+                Ok(met) => {
+                    let along = met.overlaps.first().map(|o| edge.curve().eval((o.t0 + o.t1) / 2.0));
+                    let at = met.points.first().map(|p| p.position).or(along);
+                    at.map(|at| SelfContact::EdgeWithItself(e, at))
+                }
+                Err(why) => Some(SelfContact::EdgeWithItselfUndecided(e, why)),
+            }
+        }
+        Question::FaceWithItself(f) => match swept_face::meets_itself(world.face(f)) {
+            Ok(meets) => meets.then_some(SelfContact::FaceWithItself(f)),
+            Err(why) => Some(SelfContact::FaceWithItselfUndecided(f, why)),
         },
     }
 }

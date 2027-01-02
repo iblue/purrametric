@@ -11,13 +11,15 @@ use pm_geometric_algorithms::{
     UncertainRegion, Verify,
 };
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame,
-    KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface, OffsetSurface, PCurve, PCurveEval,
-    ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse,
+    ExtrusionSurface, Frame, KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface,
+    OffsetSurface, PCurve, PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval,
+    SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3, atan, cos, part_bound, sin, sqrt,
+    Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Transform, Vec2, Vec3, atan, cos, part_bound,
+    sin, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -5485,9 +5487,9 @@ fn contacts(world: &World, body: BodyId) -> Vec<SelfContact> {
 }
 
 /// How many of `contacts` are of each kind: two vertices, vertex on edge, vertex in face, two edges, edge in face, two
-/// faces, undecided.
-fn kinds(contacts: &[SelfContact]) -> [usize; 7] {
-    let mut count = [0; 7];
+/// faces, undecided, an edge with itself, a face with itself.
+fn kinds(contacts: &[SelfContact]) -> [usize; 9] {
+    let mut count = [0; 9];
     for contact in contacts {
         count[match contact {
             SelfContact::Vertices(_) => 0,
@@ -5498,7 +5500,11 @@ fn kinds(contacts: &[SelfContact]) -> [usize; 7] {
             SelfContact::Faces(_) => 5,
             SelfContact::EdgesUndecided(..)
             | SelfContact::EdgeInFaceUndecided(..)
-            | SelfContact::FacesUndecided(..) => 6,
+            | SelfContact::FacesUndecided(..)
+            | SelfContact::EdgeWithItselfUndecided(..)
+            | SelfContact::FaceWithItselfUndecided(..) => 6,
+            SelfContact::EdgeWithItself(..) => 7,
+            SelfContact::FaceWithItself(..) => 8,
         }] += 1;
     }
     count
@@ -5515,6 +5521,154 @@ fn a_body_whose_parts_are_joined_or_apart_does_not_meet_itself() {
     let beside = cuboid(&mut world, 2, Vec3::new(1.1, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
     put_into(&mut world, body, beside);
     assert_eq!(contacts(&world, body), vec![]);
+}
+
+/// The closed cubic over [0, 13] in the plane z = 0 that starts and ends at (-9, 0) and is mirrored at y = 0: a
+/// dumbbell whose waist at x = 0 is twice `half_waist` wide, and which crosses itself where that is negative.
+fn dumbbell(half_waist: f64) -> Curve {
+    let upper = [
+        (-9.0, 3.0),
+        (-6.0, 4.0),
+        (-3.0, 1.0),
+        (0.0, -0.5),
+        (3.0, 1.0),
+        (6.0, 4.0),
+        (9.0, 3.0),
+    ];
+    let end = Vec3::new(-9.0, 0.0, 0.0);
+    let mut points = vec![end];
+    points.extend(upper.iter().map(|&(x, y)| Vec3::new(x, y + half_waist, 0.0)));
+    points.extend(upper.iter().rev().map(|&(x, y)| Vec3::new(x, -y - half_waist, 0.0)));
+    points.push(end);
+    let mut knots = vec![0.0; 4];
+    knots.extend((1..13).map(f64::from));
+    knots.extend([13.0; 4]);
+    let knots = Arc::new(KnotVector::new(3, knots, false).expect("knots of 13 pieces"));
+    let weights = vec![1.0; points.len()];
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(knots, points, weights).expect("a regular curve"),
+    ))
+}
+
+/// The wall of the height 3 over [`dumbbell`] as a sheet: its lower and its upper edge, each closed at one vertex, and
+/// the seam between the two vertices, along which the face is joined to itself. The edges in this order.
+fn wall(world: &mut World, half_waist: f64) -> (BodyId, [EdgeId; 3]) {
+    let body = world.add_body(BodyKind::Sheet, Name::numbered(None, Token::Body, 1));
+    let shell = world.add_shell(body);
+    let profile = dumbbell(half_waist);
+    let low = profile.eval(0.0);
+    let high = low + Vec3::Z * 3.0;
+    let raised = profile.transformed(&Transform::from_translation(Vec3::Z * 3.0));
+    let (bottom, top) = (world.add_vertex(low, None, None), world.add_vertex(high, None, None));
+    let edges = [
+        world.add_edge(profile.clone(), 0.0, 13.0, Some(bottom), Some(bottom), None, None),
+        world.add_edge(raised, 0.0, 13.0, Some(top), Some(top), None, None),
+        world.add_edge(
+            Curve::Line(Line::new(low, Vec3::Z)),
+            0.0,
+            3.0,
+            Some(bottom),
+            Some(top),
+            None,
+            None,
+        ),
+    ];
+    let lane = |edge, direction, from: (f64, f64), along: (f64, f64)| LaneSpec {
+        edge,
+        direction,
+        pcurve: PCurve::Line2(Line2::new(Vec2::new(from.0, from.1), Vec2::new(along.0, along.1))),
+    };
+    let lanes = vec![
+        lane(edges[0], Direction::Along, (0.0, 0.0), (1.0, 0.0)),
+        lane(edges[2], Direction::Along, (13.0, 0.0), (0.0, 1.0)),
+        lane(edges[1], Direction::Against, (0.0, 3.0), (1.0, 0.0)),
+        lane(edges[2], Direction::Against, (0.0, 0.0), (0.0, 1.0)),
+    ];
+    let surface = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+    let name = Name::numbered(None, Token::Face, 2);
+    world.add_face(shell, surface, Facing::Outward, name, None, vec![LoopSpec { lanes }]);
+    (body, edges)
+}
+
+#[test]
+fn a_closed_wall_meets_itself_only_where_its_waist_closes() {
+    let mut world = World::new();
+    // Joined to itself at the seam and closed at its vertices, which is no contact.
+    let (apart, _) = wall(&mut world, 0.1);
+    assert_eq!(contacts(&world, apart), vec![]);
+    // Touching itself at x = 0, and crossing itself.
+    for half_waist in [0.0, -0.5] {
+        let (body, edges) = wall(&mut world, half_waist);
+        let found = contacts(&world, body);
+        assert_eq!(kinds(&found), [0, 0, 0, 0, 0, 0, 0, 2, 0], "{found:?}");
+        for contact in &found {
+            if let SelfContact::EdgeWithItself(edge, at) = contact {
+                assert!(edges[..2].contains(edge) && at.y.abs() < 1e-3, "{contact:?}");
+            }
+        }
+    }
+}
+
+/// The wall of a tube of the radius `radius` about `spine` over its parameters from 0 to `to`, as a sheet between the
+/// circles at its ends, with the frame about the direction `direction`.
+fn tube_wall(world: &mut World, spine: Curve, direction: Vec3, to: f64, radius: f64) -> BodyId {
+    let body = world.add_body(BodyKind::Sheet, Name::numbered(None, Token::Body, 1));
+    let shell = world.add_shell(body);
+    let along = spine.derivative(0.0).normalized().expect("a tangent");
+    let ring = Frame::new(spine.eval(0.0), along, direction).expect("the direction is not the tangent");
+    let circle = Curve::Circle(Circle::new(ring, radius));
+    let sweep = SweepSurface::new(circle.clone(), spine, direction, 0.0, Twist::Rate(0.0));
+    let loops = [(0.0, Direction::Along), (to, Direction::Against)].map(|(v, direction)| {
+        let at_end = circle.transformed(&sweep.motion().transform(v));
+        let edge = world.add_edge(at_end, 0.0, TAU, None, None, None, None);
+        let pcurve = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
+        LoopSpec {
+            lanes: vec![LaneSpec {
+                edge,
+                direction,
+                pcurve,
+            }],
+        }
+    });
+    let name = Name::numbered(None, Token::Face, 2);
+    let surface = Surface::Sweep(Arc::new(sweep));
+    world.add_face(shell, surface, Facing::Outward, name, None, loops.into());
+    body
+}
+
+#[test]
+fn the_wall_of_a_coil_meets_itself_where_its_turns_do() {
+    // Three turns of the radius 30 and the pitch 20: the turns of a tube of the radius r are 20 · cos(lead) − 2 r
+    // apart, 19.89 − 2 r with the lead atan(20 / (2π · 30)).
+    let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let helix = Curve::Surface(Arc::new(SurfaceCurve::helix(&axis, 30.0, 60.0, 3.0, false, 0.0)));
+    for (radius, meets) in [(5.0, 0), (9.9, 0), (10.0, 1), (12.0, 1)] {
+        let mut world = World::new();
+        let body = tube_wall(&mut world, helix.clone(), Vec3::Z, 1.0, radius);
+        let found = contacts(&world, body);
+        assert_eq!(kinds(&found), [0, 0, 0, 0, 0, 0, 0, 0, meets], "{radius}: {found:?}");
+    }
+    // Less than a turn has nothing beside it, whatever its radius.
+    let mut world = World::new();
+    let body = tube_wall(&mut world, helix, Vec3::Z, 0.25, 12.0);
+    assert_eq!(contacts(&world, body), vec![]);
+}
+
+#[test]
+fn an_edge_meets_itself_within_twice_its_tolerance_and_not_at_its_vertex() {
+    let mut world = World::new();
+    let mut places = |half_waist: f64| {
+        let (_, [edge, _, _]) = wall(&mut world, half_waist);
+        let met = world.edge(edge).self_crossings().expect("decided");
+        met.points.iter().map(|p| p.position).collect::<Vec<Vec3>>()
+    };
+    assert_eq!(places(0.1), vec![]);
+    // The touch lies at a knot of both halves, so that several pieces of the curve may tell it.
+    let touch = places(0.0);
+    assert!(!touch.is_empty());
+    assert!(touch.iter().all(|p| p.dist(Vec3::ZERO) < 0.1), "{touch:?}");
+    // The upper half below the lower one between two places.
+    assert_eq!(places(-0.5).len(), 2);
 }
 
 #[test]
@@ -5534,7 +5688,7 @@ fn a_face_run_through_by_a_bar_is_met_by_the_edges_of_the_bar() {
         .count();
     assert_eq!(pierced, 4, "{found:?}");
     // The four long faces of the bar cut the side as well; nothing else meets.
-    assert_eq!(kinds(&found), [0, 0, 0, 0, 4, 4, 0], "{found:?}");
+    assert_eq!(kinds(&found), [0, 0, 0, 0, 4, 4, 0, 0, 0], "{found:?}");
     // Asked of the end of the bar outside, which nothing meets, there is no contact but those of its edges.
     let of_the_end = world.body(body).self_contacts_of(&[far_end]);
     assert_eq!(of_the_end, vec![]);
@@ -5589,7 +5743,7 @@ fn two_boxes_that_meet_along_an_edge_or_at_a_corner_meet_at_their_vertices() {
     let beyond = cuboid(&mut corner, 2, Vec3::new(-1.0, -1.0, -1.0), Vec3::ZERO);
     put_into(&mut corner, body, beyond);
     let found = contacts(&corner, body);
-    assert_eq!(kinds(&found), [1, 0, 0, 0, 0, 0, 0], "{found:?}");
+    assert_eq!(kinds(&found), [1, 0, 0, 0, 0, 0, 0, 0, 0], "{found:?}");
 }
 
 #[test]
@@ -5604,7 +5758,7 @@ fn a_loop_through_a_vertex_of_another_loop_crosses_it_and_one_that_only_touches_
         contacts(&world, body)
     };
     let across = loops_of(&[(0.0, 2.0), (-1.0, 1.0), (1.0, 1.0)]);
-    assert_eq!(kinds(&across), [0, 1, 0, 0, 0, 0, 0], "{across:?}");
+    assert_eq!(kinds(&across), [0, 1, 0, 0, 0, 0, 0, 0, 0], "{across:?}");
     assert_eq!(loops_of(&[(0.0, 2.0), (1.0, 3.0), (1.0, 1.0)]), vec![]);
 }
 

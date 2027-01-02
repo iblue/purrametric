@@ -205,7 +205,8 @@ pub enum SkinError {
     /// that the face keeps no region, and the faces beside it do not close the gap it leaves ([`gap`]): a face of two
     /// loops that are not rings. Or the face does not bound its region as before ([`unwound`]): its loops wind around
     /// its surface otherwise along a direction no pole closes (the side of a column whose start lies in a ball, left
-    /// open below where the ball is taken away), or another number of them turns counterclockwise.
+    /// open below where the ball is taken away), or another number of them turns counterclockwise. Or an edge of a loop
+    /// crosses itself, as the outline of a slot does whose wall moves by more than half its width.
     LoopsPass(FaceId),
     /// The offsets of the two faces of the sharp edge do not meet near it, their intersection cannot be found or holds
     /// only to more than the bound of the tolerances of the world, or a curve the edge has to run on along ends

@@ -59,7 +59,7 @@ use std::sync::Arc;
 use pm_cache::Cache;
 use pm_geometry::{
     Circle, Continuation, Curve, CurveContinuation, CurveDerivatives, CurveEval, DomainLimit, Frame, Line, Line2,
-    NormalCone, PCurve, PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, covers_period, periods_meeting,
+    NormalCone, PCurve, PCurveEval, Plane, Wave, WaveZeros, Winding, clamp_periodic, covers_period, periods_meeting,
     representative_in, unroll,
 };
 use pm_numerics::{
@@ -324,6 +324,20 @@ fn runs_forward(half_angle: f64) -> bool {
     ) == Ordering::Less
 }
 
+/// The half angle of the cones of the pieces into which a curve is cut for the question whether it meets itself
+/// ([`self_crossings`]): half of [`FORWARD_HALF_ANGLE`], so that two neighbours on a curve without a corner between
+/// them run forward together and need no intersection.
+const PIECE_HALF_ANGLE: f64 = FORWARD_HALF_ANGLE / 2.0;
+
+/// Whether a piece of curve with the tangent cone `cone` is straight enough to stay whole ([`PIECE_HALF_ANGLE`]).
+fn stays_whole(cone: &NormalCone) -> bool {
+    compare_exact(
+        cone.half_angle(),
+        PIECE_HALF_ANGLE,
+        "the half angle of a cone grown outward against a bound of choice: at a tie either would do",
+    ) != Ordering::Greater
+}
+
 /// Whether two neighbouring pieces of a curve with the tangent cones `a` and `b` run forward together along one
 /// direction ([`runs_forward`]): so does the smallest cone that holds both, of the larger of their half angles and half
 /// the largest angle between a direction of one and one of the other ([`NormalCone::angles_to`]). The two then meet
@@ -433,14 +447,24 @@ impl Turning<'_> {
     }
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::self_crossings`]: none for a line, a circle or an ellipse, which never meet
-/// themselves within a period; every other curve is cut at its spans and then where it turns ([`cut_of_turn`]) until
-/// every piece runs forward along the axis of its tangent cone ([`runs_forward`], [`CurveEval::tangent_cone`]) and so
-/// does not meet itself, and every two pieces whose boxes meet are intersected, in the plane with the normal `normal`
-/// where one is given. The joint of two neighbouring pieces is where they meet, no point of the curve meeting itself,
-/// and is left out; so is the joint of the ends of a `closed` curve, and what the sides of a turn sharper than
-/// the tolerance have in common beside its corner ([`Turning`]). Two neighbours that run forward together
-/// ([`run_forward_together`]) meet only at their joint and are not intersected.
+/// Whether a helix never comes back within `tol` of itself: two places of it at most half a turn apart lie the farther
+/// from each other the longer the curve between them, and two farther apart differ in height by half the rise of a turn
+/// or more.
+fn turns_part(helix: &Winding, tol: f64) -> bool {
+    classify(PI * (helix.rise / helix.rate).abs(), tol) == Comparison::Greater
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::self_crossings`]: what a range longer than the period of the curve runs
+/// through again; within a period none for a line, a circle or an ellipse, which never meet
+/// themselves within a period, and for a helix whose turns lie apart ([`turns_part`]); every other curve is cut at its
+/// spans and then where it turns ([`cut_of_turn`]) until every piece runs forward along the axis of its tangent cone
+/// ([`runs_forward`], [`CurveEval::tangent_cone`]) and so does not meet itself, with its neighbour neither but at a
+/// corner ([`PIECE_HALF_ANGLE`]). Spans along which it turns less are joined into one piece. Every two pieces whose
+/// boxes meet are intersected, in the plane with the normal `normal` where one is given. The joint of two neighbouring
+/// pieces is where they meet, no point of the curve meeting itself, and is left out; so is the joint of the ends of a
+/// `closed` curve, and what the sides of a turn sharper than the tolerance have in common beside its corner
+/// ([`Turning`]). Two neighbours that run forward together ([`run_forward_together`]) meet only at their joint and are
+/// not intersected.
 pub(crate) fn self_crossings(
     curve: &Curve,
     (t0, t1): (f64, f64),
@@ -448,20 +472,37 @@ pub(crate) fn self_crossings(
     tol: f64,
     normal: Option<Vec3>,
 ) -> Result<CurveIntersection, IntersectionError> {
+    if let Some(period) = curve.period()
+        && compare_parameters(t1 - t0, period) == Comparison::Greater
+    {
+        let again = CurveOverlap {
+            t0,
+            t1: t1 - period,
+            s0: t0 + period,
+            s1: t1,
+            same_direction: true,
+            deviation: 0.0,
+        };
+        return Ok(CurveIntersection {
+            overlaps: vec![again],
+            ..CurveIntersection::default()
+        });
+    }
     match curve {
         Curve::Line(_) => return Ok(CurveIntersection::default()),
-        Curve::Circle(_) | Curve::Ellipse(_) => {
-            let period = curve.period().expect("a circle and an ellipse are periodic");
-            assert!(
-                compare_parameters(t1 - t0, period) != Comparison::Greater,
-                "a periodic curve meets itself only beyond its period, over [{t0}, {t1}] of period {period}"
-            );
+        Curve::Circle(_) | Curve::Ellipse(_) => return Ok(CurveIntersection::default()),
+        Curve::Surface(wound) if wound.winding().is_some_and(|helix| turns_part(&helix, tol)) => {
             return Ok(CurveIntersection::default());
         }
         Curve::Nurbs(_) | Curve::Surface(_) => {}
     }
-    // The pieces, as the parameters between them, and their tangent cones: the spans, each cut while it does not run
-    // forward. The stack takes the lower part first, so the pieces of a span come in order.
+    // A whole curve that runs forward needs no pieces.
+    if runs_forward(curve.hull_tangent_cone(t0, t1).half_angle()) {
+        return Ok(CurveIntersection::default());
+    }
+    // The pieces, as the parameters between them, and their tangent cones: the spans, each cut while it turns too far
+    // and joined to the piece before it while both together do not. The stack takes the lower part first, so the pieces
+    // of a span come in order.
     let mut pieces: Vec<f64> = Vec::new();
     let mut cones: Vec<NormalCone> = Vec::new();
     for span in curve.spans(t0, t1).windows(2) {
@@ -469,8 +510,7 @@ pub(crate) fn self_crossings(
         while let Some((lo, hi, depth)) = stack.pop() {
             let cone = curve.tangent_cone(lo, hi);
             // A piece within the tolerance of its start does not meet itself, whatever its tangents.
-            let is_cut =
-                !runs_forward(cone.half_angle()) && depth < SIMPLE_PIECE_CUTS && is_longer_than(curve, lo, hi, tol);
+            let is_cut = !stays_whole(&cone) && depth < SIMPLE_PIECE_CUTS && is_longer_than(curve, lo, hi, tol);
             let cut = is_cut
                 .then(|| cut_of_turn(curve, lo, hi))
                 // A turn within the parameter resolution of an end is cut there.
@@ -481,8 +521,14 @@ pub(crate) fn self_crossings(
                     stack.push((lo, cut, depth + 1));
                 }
                 None => {
-                    pieces.push(lo);
-                    cones.push(cone);
+                    let joined = cones.last().map(|before| before.merged(&cone)).filter(stays_whole);
+                    match (joined, cones.last_mut()) {
+                        (Some(joined), Some(before)) => *before = joined,
+                        _ => {
+                            pieces.push(lo);
+                            cones.push(cone);
+                        }
+                    }
                 }
             }
         }
@@ -6303,6 +6349,27 @@ mod tests {
     }
 
     #[test]
+    fn a_helix_meets_itself_nowhere_and_neither_does_the_curve_fitted_to_it() {
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        // On a cylinder and on a cone that narrows; the closed form against the general case, a curve without one.
+        for taper in [0.0, -0.1] {
+            let helix = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::helix(
+                &axis, 20.0, 6.0, 3.0, false, taper,
+            )));
+            let (fitted, _) = pm_geometry::NurbsCurve::fit(
+                vec![0.0, 0.5, 1.0],
+                |t| Ok(helix.eval(t)),
+                |_, fitted, exact| fitted.dist(exact),
+            )
+            .expect("a helix fits");
+            for curve in [helix, Curve::Nurbs(Arc::new(fitted))] {
+                let found = curve.self_crossings((0.0, 1.0), false, TOL, None);
+                assert_eq!(found, Ok(CurveIntersection::default()), "{taper}: {curve}");
+            }
+        }
+    }
+
+    #[test]
     fn a_curve_that_runs_back_along_itself_within_the_tolerance_lies_on_itself_as_far_as_its_end() {
         // The sides of the turn are at most 0.49 times as far apart as the apex lies aside.
         for aside in [4e-11, 1e-9, 1e-6, 1e-5, 2e-5] {
@@ -6321,8 +6388,14 @@ mod tests {
                     ..
                 } = x.overlaps[0];
                 assert!(!same_direction);
-                for (found, expected) in [(t0, 0.0), (t1, 2.0 / 7.0), (s0, 4.0 / 7.0), (s1, 2.0 / 7.0)] {
+                for (found, expected) in [(t0, 0.0), (s0, 4.0 / 7.0)] {
                     assert!((found - expected).abs() < 1e-6, "{aside}: {x:?}");
+                }
+                // The curve nearly stands in the turn, where a length below the tolerance is a long way in the
+                // parameter.
+                let turn = fold(aside).eval(2.0 / 7.0);
+                for found in [t1, s1] {
+                    assert!(fold(aside).eval(found).dist(turn) < TOL, "{aside}: {x:?}");
                 }
             }
         }
@@ -6534,9 +6607,18 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "meets itself only beyond its period")]
-    fn a_circle_over_more_than_its_period_is_a_violated_precondition() {
+    fn a_range_longer_than_the_period_lies_on_itself_over_what_it_runs_through_again() {
         let circle = Curve::Circle(Circle::new(frame(), 2.0));
-        let _ = circle.self_crossings((0.0, TAU + 0.5), false, TOL, Some(frame().z()));
+        let whole = circle.self_crossings((0.5, 0.5 + TAU), true, TOL, Some(frame().z()));
+        assert_eq!(whole, Ok(CurveIntersection::default()));
+        let x = circle
+            .self_crossings((0.5, TAU + 1.0), false, TOL, Some(frame().z()))
+            .expect("known without a search");
+        assert!(x.points.is_empty());
+        let [again] = x.overlaps[..] else {
+            panic!("{x:?}");
+        };
+        assert!((again.t0, again.s1) == (0.5, TAU + 1.0) && again.same_direction);
+        assert!((again.t1 - 1.0).abs() < 1e-12 && (again.s0 - 0.5 - TAU).abs() < 1e-12);
     }
 }

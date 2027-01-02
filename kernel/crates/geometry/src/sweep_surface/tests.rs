@@ -2054,6 +2054,30 @@ fn region_of(u: (f64, f64), v: (f64, f64)) -> Box2 {
 }
 
 #[test]
+fn the_forward_normal_is_that_of_the_plane_of_the_profile_to_the_side_of_the_path() {
+    let sweep = |profile| SweepSurface::new(profile, line_spine(), Vec3::Z, 0.0, Twist::Rate(0.0));
+    let along = Vec3::new(0.6, 0.8, 0.0);
+    // A circle in the plane across x, its own normal with the path or against it.
+    for side in [1.0, -1.0] {
+        let frame = Frame::new(Vec3::ZERO, Vec3::X * side, Vec3::Z).expect("not parallel");
+        let normal = sweep(Curve::Circle(Circle::new(frame, 0.5))).forward_normal(0.0);
+        assert!(normal.expect("a plane across the path").dist(Vec3::X) < 1e-12);
+    }
+    // A line lies in many planes: the one taken is turned as little as can be from the one across the path.
+    let line = |direction| sweep(Curve::Line(Line::new(Vec3::ZERO, direction))).forward_normal(0.0);
+    assert!(line(Vec3::Z).expect("across the path").dist(along) < 1e-12);
+    assert!(line(Vec3::Y).expect("across the path in part").dist(Vec3::X) < 1e-12);
+    // Along the path, a plane that holds the path, and a profile in no plane.
+    assert_eq!(line(along), None);
+    let flat = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    assert_eq!(sweep(Curve::Circle(Circle::new(flat, 0.5))).forward_normal(0.0), None);
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots of one span");
+    let points = vec![Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 1.0)];
+    let twisted = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular");
+    assert_eq!(sweep(Curve::Nurbs(Arc::new(twisted))).forward_normal(0.0), None);
+}
+
+#[test]
 fn a_sweep_runs_forward_short_of_the_centre_of_curvature_and_not_through_or_beyond_it() {
     let sweep = across_a_circle();
     assert!(sweep.runs_forward_over(region_of((0.0, 1.5), (-1.0, 1.0))));

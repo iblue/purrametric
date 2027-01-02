@@ -670,7 +670,7 @@ fn passes_axis(curve: &Curve, (t0, t1): (f64, f64), axis: &Line, tol: f64) -> bo
 /// True if the circle lies in the normal plane of the spine at `at` with its centre on the spine there: its tilt
 /// against the tangent times its radius (the most a point of it leaves the normal plane) and the distance of its centre
 /// from the spine together within `tol`.
-fn is_normal_ring(circle: &Circle, spine: &Curve, at: f64, tol: f64) -> bool {
+pub(crate) fn is_normal_ring(circle: &Circle, spine: &Curve, at: f64, tol: f64) -> bool {
     let tangent = spine
         .derivative(at)
         .normalized()
@@ -685,7 +685,7 @@ fn is_normal_ring(circle: &Circle, spine: &Curve, at: f64, tol: f64) -> bool {
 
 /// The sign of a number that is not zero by construction (e.g. ±1 from unit vectors, or the change of a parameter
 /// over a segment), as ±1.
-fn signum_of_unit(x: f64) -> f64 {
+pub(crate) fn signum_of_unit(x: f64) -> f64 {
     match compare_exact(
         x,
         0.0,

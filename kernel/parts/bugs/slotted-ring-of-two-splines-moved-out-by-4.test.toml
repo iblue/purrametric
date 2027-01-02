@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A slotted ring drawn as two splines and extruded by 10 mm, its walls moved outward by 4 mm, more than half of the slot: refused, as that of one spline is."
+
+[fails]
+feature = "MoveFace 1"
+error = "Operation.Offset.LoopsPass"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 7142.297884917296
+area = 3351.3435406698945
+centroid = [-1.7729124034663695, 0.0, 5.0]
