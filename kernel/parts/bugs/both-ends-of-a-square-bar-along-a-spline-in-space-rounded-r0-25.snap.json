@@ -1,0 +1,99 @@
+{
+  "test": "bugs/both-ends-of-a-square-bar-along-a-spline-in-space-rounded-r0-25",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 32,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 123.1192931562525,
+      "area": 252.85643574153406,
+      "centroid": [
+        0.7251044674266455,
+        15.189625355917222,
+        1.0583263246857828
+      ],
+      "min": [
+        -2.968130523877354,
+        -2.592991540476266,
+        -2.8283631736100365
+      ],
+      "max": [
+        5.730940727851356,
+        32.601936808255495,
+        4.987063129191623
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, SpatialSketch 1 / InterpolatingSpline 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, SpatialSketch 1 / InterpolatingSpline 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, SpatialSketch 1 / InterpolatingSpline 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, SpatialSketch 1 / InterpolatingSpline 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, SpatialSketch 1 / InterpolatingSpline 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, SpatialSketch 1 / InterpolatingSpline 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, SpatialSketch 1 / InterpolatingSpline 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, SpatialSketch 1 / InterpolatingSpline 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, SpatialSketch 1 / InterpolatingSpline 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, SpatialSketch 1 / InterpolatingSpline 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 3, SpatialSketch 1 / InterpolatingSpline 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 4, SpatialSketch 1 / InterpolatingSpline 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 60
+      }
+    },
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {
+        "MatrixRounds": 3
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 5,
+        "CurveEvaluations": 8396,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 3,
+        "NewtonSolves": 104,
+        "Projections": 312,
+        "QuadratureIntervals": 20,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 2309
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 320,
+        "Classifications": 208,
+        "CurveEvaluations": 124222,
+        "CurveSurfaceIntersections": 121,
+        "Fits": 45,
+        "IsolationParts": 3790,
+        "LeafCopies": 42,
+        "MarchingSteps": 2107,
+        "MatrixRounds": 106,
+        "NewtonSolves": 15141,
+        "NewtonSteps": 15339,
+        "NotConverged": 2,
+        "Projections": 7473,
+        "RootSteps": 5497,
+        "SurfaceEvaluations": 123687,
+        "SurfaceIntersections": 28
+      }
+    }
+  ]
+}
