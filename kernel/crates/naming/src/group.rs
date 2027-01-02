@@ -9,6 +9,8 @@
 //!   split further in the same feature today.
 //! - **The location is normalized** to the bounding box of each group, so that a group that moves or grows as a whole
 //!   is matched the same way.
+//! - **Members that were joined** since then, e.g. two edges along one curve that are one edge today, all lie in the
+//!   member of today that reaches over exactly all of them.
 //! - **Safety margins:** a piece that lies almost as close to two pieces of back then is unclear, and the feature
 //!   fails. A visible error is better than a silent swap.
 
@@ -65,6 +67,8 @@ struct GroupIndex {
 pub enum Choice {
     /// Clearly this member.
     Member(u32),
+    /// All of these in one, at least two of them: it reaches over exactly all of them, and none of them alone does.
+    Joined(Vec<u32>),
     /// Not clear among these candidates.
     Unclear(Vec<u32>),
     /// None: for stored numbers, no equal number.
@@ -76,6 +80,8 @@ pub enum Choice {
 pub enum Correspondence {
     /// It does.
     Yes,
+    /// It is that member joined with others of its group.
+    Joined,
     /// It does not.
     No,
     /// It cannot be decided reliably.
@@ -264,7 +270,11 @@ impl SplitGroup {
     /// 2. **Neighbourhood:** the members with the best Jaccard similarity of the evidence, within
     ///    1/[`crate::NAME_MATCH_MARGIN_PARTS`] of the best; if the best is above 0 and only one member is that close, it is the one.
     ///    If the best is 0, every member stays a candidate.
-    /// 3. **Location**, among the remaining candidates: the nearest by normalized box distance, if it is at most
+    /// 3. **Joined:** where the box of the member is the hull of the boxes of all the remaining candidates and that of
+    ///    none of them alone, it is all of them in one ([`SplitGroup::is_hull_of`]). Where one candidate reaches around
+    ///    all the others, e.g. of two circles about one centre, the member may be that one alone, and its location
+    ///    decides.
+    /// 4. **Location**, among the remaining candidates: the nearest by normalized box distance, if it is at most
     ///    [`NAME_ANCHOR_MAX`] away and at most [`NAME_ANCHOR_RATIO`] times as far as the second nearest. Otherwise
     ///    unclear among the candidates.
     ///
@@ -322,6 +332,9 @@ impl SplitGroup {
         if shares && tied.len() == 1 {
             return Choice::Member(tied[0]);
         }
+        if self.is_hull_of(&tied, now, j) && !tied.iter().any(|&i| self.is_hull_of(&[i], now, j)) {
+            return Choice::Joined(tied);
+        }
         let mut nearest: Option<(u32, f64)> = None;
         let mut second = f64::INFINITY;
         for &i in &tied {
@@ -375,8 +388,24 @@ impl SplitGroup {
     }
 
     /// Does member `j` of `now` correspond to member `i` of `self`? Yes if their keys are equal and trusted;
-    /// otherwise by [`SplitGroup::choose`]: `Member(i)` → yes, another member → no, unclear with `i` among the
-    /// candidates → unclear, otherwise no.
+    /// otherwise by [`SplitGroup::choose`]: `Member(i)` → yes, another member → no, joined with `i` among the members →
+    /// joined, unclear with `i` among the candidates → unclear, otherwise no.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Correspondence, Evidence, SplitGroup};
+    /// use pm_numerics::{Box3, Vec3};
+    ///
+    /// let along_x = |from: f64, to: f64| Box3::new(Vec3::new(from, 0.0, 0.0), Vec3::new(to, 1.0, 1.0));
+    /// let none = || Evidence::Around(Vec::new());
+    /// let halves = SplitGroup::ranked(vec![none(), none()], vec![along_x(0.0, 2.0), along_x(2.0, 5.0)]);
+    /// // One edge over both halves, and the second half alone.
+    /// let whole = SplitGroup::single(along_x(0.0, 5.0));
+    /// assert_eq!(halves.correspond(1, &whole, 0), Correspondence::Joined);
+    /// let second = SplitGroup::single(along_x(2.0, 5.0));
+    /// assert_eq!(halves.correspond(1, &second, 0), Correspondence::Yes);
+    /// assert_eq!(halves.correspond(0, &second, 0), Correspondence::No);
+    /// ```
     ///
     /// # Preconditions
     /// `i` is a member of `self`, `j` of `now`.
@@ -386,6 +415,7 @@ impl SplitGroup {
         }
         match self.choose(now, j) {
             Choice::Member(m) if m == i => Correspondence::Yes,
+            Choice::Joined(members) if members.contains(&i) => Correspondence::Joined,
             Choice::Unclear(candidates) if candidates.contains(&i) => Correspondence::Unclear,
             _ => Correspondence::No,
         }
@@ -395,9 +425,14 @@ impl SplitGroup {
     /// group normalized to the bounding box of its members (origin at its minimum, divided by its diagonal, at least
     /// the linear resolution). If `now` has a single member, both are normalized to the box of `self`.
     fn distance(&self, i: u32, now: &SplitGroup, j: u32) -> f64 {
+        self.apart(&self.boxes[i as usize], now, j)
+    }
+
+    /// [`SplitGroup::distance`] with the box `a` in the place of that of a member of `self`.
+    fn apart(&self, a: &Box3, now: &SplitGroup, j: u32) -> f64 {
         let (own, other) = self.frames(now);
         let normalize = |p: Vec3, (origin, scale): (Vec3, f64)| (p - origin) * (1.0 / scale);
-        let (a, b) = (&self.boxes[i as usize], &now.boxes[j as usize]);
+        let b = &now.boxes[j as usize];
         let pairs = [
             (normalize(a.min, own), normalize(b.min, other)),
             (normalize(a.max, own), normalize(b.max, other)),
@@ -407,6 +442,24 @@ impl SplitGroup {
             0.0,
             "the largest of the differences bounds all; a tie changes nothing",
         )
+    }
+
+    /// Whether the box of member `j` of `now` is the hull of the boxes of `members` of `self`, both normalized as
+    /// [`SplitGroup::distance`] does: each of its six numbers within [`NAME_RANK_BOX_SLACK`] of the diagonal of the
+    /// hull, by which the boxes of curves differ that lie alike, and the resolution of a distance.
+    ///
+    /// # Cost
+    /// O(members).
+    fn is_hull_of(&self, members: &[u32], now: &SplitGroup, j: u32) -> bool {
+        let hull = members
+            .iter()
+            .fold(Box3::empty(), |hull, &i| hull.union(&self.boxes[i as usize]));
+        let ((_, scale), _) = self.frames(now);
+        let slack = NAME_RANK_BOX_SLACK * hull.diagonal() / scale + self.distance_resolution(now);
+        match classify(self.apart(&hull, now, j), slack) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        }
     }
 
     /// The frames [`SplitGroup::distance`] normalizes the boxes of `self` and of `now` to: each that of its own group,
@@ -647,6 +700,39 @@ mod tests {
         let now = SplitGroup::single(cube(1.0));
         assert_eq!(then.choose(&now, 0), Choice::Unclear(vec![0, 1]));
         assert_eq!(then.correspond(0, &now, 0), Correspondence::Unclear);
+    }
+
+    #[test]
+    fn members_are_joined_in_the_one_over_exactly_all_of_them() {
+        let then = SplitGroup::new(vec![key(vec![], 1), key(vec![], 2)], vec![cube(0.0), cube(3.0)]);
+        let hull = cube(0.0).union(&cube(3.0));
+        let joined = |whole: Box3| then.choose(&SplitGroup::single(whole), 0);
+        assert_eq!(joined(hull), Choice::Joined(vec![0, 1]));
+        // Within the slack of a box, and beyond it.
+        let grown = |by: f64| hull.expanded(by * NAME_RANK_BOX_SLACK * hull.diagonal());
+        assert_eq!(joined(grown(0.5)), Choice::Joined(vec![0, 1]));
+        assert_eq!(joined(grown(2.0)), Choice::Unclear(vec![0, 1]));
+        assert_eq!(joined(cube(3.0)), Choice::Member(1), "a member alone");
+        // A member around all the others has the box of the whole itself.
+        let around = SplitGroup::new(vec![key(vec![], 1), key(vec![], 2)], vec![hull, cube(1.0)]);
+        assert_eq!(around.choose(&SplitGroup::single(hull), 0), Choice::Member(0));
+    }
+
+    #[test]
+    fn of_members_with_different_neighbourhoods_only_the_similar_ones_are_joined() {
+        // Two pieces beside one face and a third elsewhere; today the two are one piece, moved with the group.
+        let then = SplitGroup::new(
+            vec![key(vec![n(1), n(2)], 0), key(vec![n(1), n(3)], 0), key(vec![n(4)], 0)],
+            vec![cube(0.0), cube(1.0), cube(5.0)],
+        );
+        let now = SplitGroup::new(
+            vec![key(vec![n(1)], 0), key(vec![n(4)], 0)],
+            vec![cube(100.0).union(&cube(101.0)), cube(105.0)],
+        );
+        assert_eq!(then.choose(&now, 0), Choice::Joined(vec![0, 1]));
+        assert_eq!(then.correspond(1, &now, 0), Correspondence::Joined);
+        assert_eq!(then.correspond(2, &now, 0), Correspondence::No);
+        assert_eq!(then.choose(&now, 1), Choice::Member(2));
     }
 
     #[test]
