@@ -5,8 +5,8 @@ description = "A block with two cuts, a round r = 0.5 that keeps the edge beside
 name = "Extrude 1 · Body()"
 shells = 1
 faces = 14
-edges = 37
-vertices = 25
+edges = 36
+vertices = 24
 genus = 0
 volume = 726906.1149669507
 area = 70103.27728757882

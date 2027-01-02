@@ -519,6 +519,47 @@ fn the_box_of_an_occurrence_bounds_its_bodies_or_its_members_under_the_motion() 
 }
 
 #[test]
+fn the_box_of_an_assembly_is_kept_until_something_it_places_changes() {
+    let mut sub = AssemblyDocument::new("Sub".into());
+    insert(&mut sub, block(20.0, 10.0, 5.0), "Block", Pose::IDENTITY);
+    let mut document = AssemblyDocument::new("Top".into());
+    let at = Pose::translation(Vec3::new(50.0, 0.0, 0.0));
+    let nested = document
+        .insert_component(Incoming::Document(sub), at, &canonical)
+        .expect("inserted");
+    document
+        .add_mirror(vec![nested.clone()], MirrorPlane::Base(BasePlane::Right))
+        .expect("a mirror");
+    document.regenerate();
+    let sub = document.component(&nested).expect("there").definition;
+    let image = document
+        .mirror_of(sub)
+        .expect("the mirror needs the image of the sub-assembly");
+    let max_z = |document: &AssemblyDocument, id| document.definition_box(id).max.z;
+    assert!((max_z(&document, sub) - 5.0).abs() < 1e-6);
+    // The box of the image from that of the original, against the union of the boxes of its members.
+    let computed = document.occurrence_box(image, &Transform::IDENTITY);
+    let kept = document.definition_box(image);
+    assert!(kept.min.dist(computed.min) < 1e-9 && kept.max.dist(computed.max) < 1e-9);
+
+    // A move in the root solves the root alone: the solution of the sub-assembly stays, and its box with it.
+    let solved = |document: &AssemblyDocument| document.entry(sub).and_then(|e| e.solved.clone()).expect("solved");
+    let before = solved(&document);
+    document
+        .move_by_mates(&nested, Pose::translation(Vec3::new(60.0, 0.0, 0.0)))
+        .expect("moves");
+    document.regenerate();
+    assert!(Arc::ptr_eq(&before, &solved(&document)));
+
+    // Another part in the sub-assembly: the box is that of the new one, of the original and of the image.
+    let part = document.definition(sub).assembly().expect("an assembly").components()[0].definition;
+    document.set_part(part, block(20.0, 10.0, 8.0)).expect("a part");
+    document.regenerate();
+    assert!((max_z(&document, sub) - 8.0).abs() < 1e-6);
+    assert!((max_z(&document, image) - 8.0).abs() < 1e-6);
+}
+
+#[test]
 fn instances_of_a_component_pattern_lie_at_the_instance_motions_after_their_seed() {
     let mut document = AssemblyDocument::new("Top".into());
     let seed_pose = turned(FRAC_PI_6, Vec3::new(0.0, 50.0, 0.0));

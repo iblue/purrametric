@@ -95,6 +95,7 @@ impl Relation {
     fn from_correspondence(c: Correspondence) -> Relation {
         match c {
             Correspondence::Yes => Relation::Same,
+            Correspondence::Joined => Relation::Contains,
             Correspondence::No => Relation::Disjoint,
             Correspondence::Unclear => Relation::Unclear,
         }
@@ -336,7 +337,7 @@ impl<L: Locator> Relater<'_, L> {
     /// [`SplitGroup::correspond`] as a relation, noting whether matching decided it.
     fn correspond(&mut self, then: &SplitGroup, i: u32, now: &SplitGroup, j: u32) -> Relation {
         let c = then.correspond(i, now, j);
-        if c == Correspondence::Yes && !then.same_trusted_key(i, now, j) {
+        if matches!(c, Correspondence::Yes | Correspondence::Joined) && !then.same_trusted_key(i, now, j) {
             self.matched = true;
         }
         Relation::from_correspondence(c)
@@ -562,6 +563,29 @@ mod tests {
         );
         assert_eq!(second.relate(&base, &At(0.0)).relation, Relation::Disjoint);
         assert_eq!(second.relate(&base, &Nowhere).relation, Relation::Unclear);
+    }
+
+    #[test]
+    fn a_twin_lies_in_the_object_its_group_became() {
+        /// A state whose object reaches over both boxes of `group(2)`.
+        struct Joined;
+        impl Locator for Joined {
+            fn bounding_box(&self, _: &Name, _: &Name) -> Option<Box3> {
+                Some(Box3::new(Vec3::ZERO, Vec3::new(11.0, 1.0, 1.0)))
+            }
+        }
+        let base = face(Token::Blend);
+        let g = group(2);
+        for member in 0..2 {
+            let r = twin(&base, 3, FIRST_NUMBER + member, &g).relate(&base, &Joined);
+            assert_eq!(
+                r,
+                Related {
+                    relation: Relation::Contains,
+                    matched: true
+                }
+            );
+        }
     }
 
     #[test]

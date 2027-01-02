@@ -3,9 +3,9 @@ description = 'Bug report 2026-11-08-013158 ("Fillet not building"): the last fi
 [[bodies]]
 name = "Extrude 4 · Body()"
 shells = 1
-faces = 11
-edges = 25
-vertices = 16
+faces = 10
+edges = 22
+vertices = 14
 genus = 0
 volume = 1056977.87115549
 area = 66794.47175867314

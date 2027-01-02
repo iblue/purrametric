@@ -1,6 +1,6 @@
 //! Tests of the sweep along splines whose tangents turn far, in space and in a plane, open and closed, alone and joined
-//! to lines and arcs: the volume and the area against the closed form or a numeric integral, and the paths that bring
-//! the profile back to itself.
+//! to lines and arcs: the volume and the area against the closed form or a numeric integral, the paths that bring the
+//! profile back to itself, and the rounds of the ends.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
@@ -10,11 +10,12 @@ use pm_face_algorithms::prelude::*;
 use pm_geometry::{ChainPiece, CubicEnds, Curve, CurveChain, CurveEval, NurbsCurve, Surface, centripetal_nodes};
 use pm_naming::Token;
 use pm_numerics::{SplitMix64, Transform, Vec3, cos, part_bounds, sin, sqrt};
-use pm_topology::{Direction, World};
+use pm_topology::{Direction, FaceRef, World};
 
+use crate::blend_tests::fillet;
 use crate::prelude::*;
 use crate::sweep_tests::{arc, assert_volume, by_cell, checked, polygon, straight};
-use crate::tests::{circle, name, sheet};
+use crate::tests::{circle, name, name_edges_and_vertices, sheet};
 use crate::{ProfileLoop, SweepError, SweepOrientation, SweepPath};
 
 /// The spline through `points` as a sketch draws it, from its first point to its last one, closed where `closed` says
@@ -682,4 +683,57 @@ fn many_random_paths_are_swept_or_refused_rightly() {
     }
     println!("{swept} of {} swept, {} failed", to - from, failed.len());
     assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn the_ends_of_a_square_bar_along_a_spline_are_rounded_with_every_radius() {
+    let points = [
+        Vec3::ZERO,
+        Vec3::new(1.0, -0.5, 10.0),
+        Vec3::new(0.0, -2.0, 20.0),
+        Vec3::new(3.0, -1.0, 30.0),
+    ];
+    let path = path(vec![spline(&points, false, Some(Vec3::Z))], false);
+    let whole = 4.0 * length(&path);
+    let square = polygon(&[
+        Vec3::new(-1.0, -1.0, 0.0),
+        Vec3::new(1.0, -1.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(-1.0, 1.0, 0.0),
+    ]);
+    let mut bar = World::new();
+    let profile = sheet(&mut bar, std::slice::from_ref(&square));
+    let solid = bar.sweep(profile, &path, name(Token::Body, 2), by_cell).expect("swept");
+    bar.remove_body(profile);
+    name_edges_and_vertices(&mut bar);
+    for r in [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5] {
+        // What the rounds take from the end of a straight bar. The square lies evenly about the path, so a bend
+        // changes that only in the second order of half its side over the radius of curvature, at least 16.
+        let straight = 2.0 * r * r * (4.0 - PI) - 4.0 * r * r * r * (5.0 / 3.0 - FRAC_PI_2);
+        let bent = straight / (16.0 * 16.0);
+        for end in [points[0], points[3]] {
+            let what = format!("r = {r} at {end:?}");
+            let mut world = bar.clone();
+            let is_at_the_end = |f: &FaceRef<'_>| f.edges().all(|e| e.vertices().all(|v| v.point().dist(end) < 2.0));
+            let cap = world.body(solid).faces().find(is_at_the_end).expect("a cap");
+            let rim: Vec<_> = cap.edges().map(|e| e.id()).collect();
+            fillet(&mut world, solid, &[(rim, r)]).unwrap_or_else(|why| panic!("{what}: {why:?}"));
+            name_edges_and_vertices(&mut world);
+            assert_eq!(world.deep_check(None), vec![], "{what}");
+            let rounded = world.body(solid);
+            let volume = rounded.mass_properties(1e-10).expect("converges").volume;
+            let taken = whole - volume;
+            assert!((taken - straight).abs() <= bent, "{what}: {taken} against {straight}");
+            // At its last point the spline has no curvature. There both rounds cross each long edge less than 10⁻³ mm
+            // apart, and one corner holds both crossings.
+            if end == points[3] {
+                let counts = [
+                    rounded.faces().count(),
+                    rounded.edges().count(),
+                    rounded.vertices().count(),
+                ];
+                assert_eq!(counts, [10, 20, 12], "{what}");
+            }
+        }
+    }
 }

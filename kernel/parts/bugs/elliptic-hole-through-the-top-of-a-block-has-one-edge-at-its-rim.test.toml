@@ -1,0 +1,13 @@
+# The counts are what this part is about: one Edge at the rim on the top.
+description = "A cut whose elliptic rim on the top runs over the start of the range of its Curve: one Edge there, no Vertex where the range starts."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 148246.64986579682
+area = 19840.110481464308
+centroid = [15.5, -0.018132459038985978, -1.7504761495553753]

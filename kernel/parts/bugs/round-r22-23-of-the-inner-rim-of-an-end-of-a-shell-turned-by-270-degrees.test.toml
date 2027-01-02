@@ -1,0 +1,16 @@
+description = "Half a disc turned by 270° about its straight side and hollowed by 5 mm with both flat ends open, the inner rim of one end rounded by 22.23 mm. The round takes that end, and the other one grows up to it past the poles of the rounded sphere, which no curve of its parameter plane passes."
+
+# Computed without the kernel: the round is half a ring about the axis across its end, and its ball touches the sphere of
+# the rim and the other rim. Volume and area follow from integrals over the cross section in the plane of that axis.
+# Four Faces; the two corners at the poles of the inner sphere split its rim at the other end into three Edges.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 8
+vertices = 6
+genus = 0
+volume = 82713.762
+area = 35021.602
+centroid = [0.0, -7.95345, 7.20395]

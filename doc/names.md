@@ -25,6 +25,19 @@ Two Bodies can share a geometric boundary. For example, a cut through a circular
 
 The ordinary path scans the m keys once. Only an unresolved group across Bodies needs another ranking. Gathering the Body neighbourhoods scans the Faces of the World per member. Sorting and comparing up to F Face names per Body costs O(m F log F) time and O(m F) temporary space in addition to ranking. The index and the stored link format are unchanged.
 
+## Members that were joined
+
+Several objects of one name are a group, and a reference holds the group of its time: the key and the box of each member. Where a later version of a part, or of the kernel, makes one object of them, e.g. one Edge of two that lay along one Curve and met where its range starts, a reference to one of them has to find the whole. `SplitGroup::choose` asks for the neighbourhood first; among the members it does not tell apart, the box decides:
+
+| The box of the member today is | It is |
+|---|---|
+| the hull of the boxes of all the candidates, and that of none of them alone | all of them in one (`Choice::Joined`); each of them lies in it (`Relation::Contains`) |
+| the hull, and one candidate reaches around all the others (two circles about one centre, a long arc beside a short one within its box) | that one candidate. A reference to another one is lost: the object can be the one that was left over as well as the joined one, and nothing stored tells which |
+| nearest to one candidate by a clear margin | that candidate |
+| anything else | unclear, and the feature fails |
+
+The numbers of two boxes count as equal within 1/500 of the diagonal of the hull, as they do for the order of a group: the box of a Curve is a bound on it and moves with its nodes.
+
 ## The direction of an Edge
 
 An Edge runs along its Curve, and later features read which way: an unequal chamfer takes its first width on the right of the first Edge of its set and its second on the left. The name says which Edge a feature means, so the direction has to stay with the name. An operation that builds an Edge anew does not see to that by itself: the Edge between two moved Faces is a new intersection, which runs the way it was constructed.

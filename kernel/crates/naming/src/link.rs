@@ -144,7 +144,8 @@ impl PartialEq for Link {
 impl Eq for Link {}
 
 /// The kind of a link. What a missing link means differs: without a `Piece` link a name is the undivided whole, which
-/// contains every piece; for `Twin` there never was a whole, and a single survivor may be any of the former twins.
+/// contains every piece; for `Twin` there never was a whole, and a single survivor may be any of the former twins, or all
+/// of them in one where they were joined.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum LinkKind {

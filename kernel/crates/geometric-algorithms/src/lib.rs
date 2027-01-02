@@ -654,17 +654,23 @@ pub trait GeometricAlgorithmsCurve {
 
     /// The curve of this curve on `surface` over `range` = [t0, t1] that continues `pcurve`, a curve of it on the
     /// surface that holds at `at` (the curve of a lane, at the end of its edge from which the range reaches beyond it):
-    /// `pcurve` itself where it lies within `tol` of the curve over the whole range as [`Self::deviation_on_surface`]
-    /// measures it (an exact curve, which is defined beyond its edge), otherwise the fit of [`Self::pcurve_on`] over
-    /// the range (a fitted curve holds only over the range it was fitted over, and the data of an intersection end
-    /// where they end, before the range of a curve continued beyond them), moved by whole periods of the surface
-    /// to where `pcurve` lies at `at`. With its deviation as [`Self::deviation_on_surface`] measures it.
+    /// `pcurve` itself where it lies in the domain of the surface ([`pm_geometry::Surface::holds_pcurve`]) and within
+    /// `tol` of the curve over the whole range as [`Self::deviation_on_surface`] measures it (an exact curve, which is
+    /// defined beyond its edge), otherwise the fit of [`Self::pcurve_on`] over the range (a fitted curve holds only
+    /// over the range it was fitted over, and the data of an intersection end where they end, before the range of a
+    /// curve continued beyond them), moved by whole periods of the surface to where `pcurve` lies at `at`. With its
+    /// deviation as [`Self::deviation_on_surface`] measures it.
+    ///
+    /// The result lies in the domain of the surface. Where `at` is a pole and the range lies beyond it, `pcurve` runs on
+    /// out of the domain (a meridian beyond v = π/2), and the curve leaves the pole on the other side of it, half a
+    /// turn on: the curve of a great circle there is the exact meridian, that of any other curve fitted.
     ///
     /// # Preconditions
     /// Those of [`Self::pcurve_on`] for an open range; t0 ≤ `at` ≤ t1; `tol` ≥ 0.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if the fit does not reach its accuracy.
+    /// [`IntersectionError::NotConverged`] if the fit does not reach its accuracy, and where the range runs past a pole
+    /// of the surface or beyond another end of it: no one curve of the parameter plane passes a pole.
     ///
     /// # Cost
     /// The measure of [`Self::deviation_on_surface`]; where it exceeds `tol`, the fit of [`Self::pcurve_on`] and the
@@ -677,6 +683,35 @@ pub trait GeometricAlgorithmsCurve {
         at: f64,
         tol: f64,
     ) -> Result<(PCurve, f64), IntersectionError>;
+
+    /// The parameters strictly inside (t0, t1) at which the curve, which lies on `surface`, runs through a pole of it
+    /// ([`pm_geometry::SurfaceEval::poles`]: of a sphere, the apex of a cone), ascending: where the nearest point of the
+    /// curve to the pole lies within `tol` of it, and no end of the range does. There the curve has to be split, since
+    /// no one curve of the parameter plane passes a pole.
+    ///
+    /// # Preconditions
+    /// Those of [`Self::project`]; `tol` ≥ 0. The range is no longer than one period of the curve: of two passages
+    /// through one pole only the nearer is found.
+    ///
+    /// # Cost
+    /// None on a surface without poles; otherwise a projection per pole.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Sphere, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 10.0));
+    /// // The great circle from +x over the north pole.
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel"), 10.0));
+    /// let passed = circle.poles_passed(&sphere, 0.0, 3.0, 1e-5);
+    /// assert!(passed.len() == 1 && (passed[0] - FRAC_PI_2).abs() < 1e-9);
+    /// assert!(circle.poles_passed(&sphere, 0.0, FRAC_PI_2, 1e-5).is_empty(), "it ends there");
+    /// ```
+    fn poles_passed(&self, surface: &Surface, t0: f64, t1: f64, tol: f64) -> Vec<f64>;
 
     /// The box in the parameter plane of `surface` (one with an inverse, as for [`Self::pcurve_on`]) of its points
     /// within `reach` of the curve over [t0, t1]: the box of the curve unrolled along it as [`Self::pcurve_on`] unrolls
@@ -3226,6 +3261,10 @@ impl GeometricAlgorithmsCurve for Curve {
         tol: f64,
     ) -> Result<(PCurve, f64), IntersectionError> {
         create::continued_pcurve(self, surface, pcurve, range, at, tol)
+    }
+
+    fn poles_passed(&self, surface: &Surface, t0: f64, t1: f64, tol: f64) -> Vec<f64> {
+        create::poles_passed(self, surface, (t0, t1), tol)
     }
 
     fn uv_box_on(&self, surface: &Surface, t0: f64, t1: f64, reach: f64) -> Result<Box2, IntersectionError> {

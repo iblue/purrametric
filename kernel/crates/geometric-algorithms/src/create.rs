@@ -21,11 +21,12 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Minimum, Placement, Range, SolveError, Transform, Vec2, Vec3,
-    atan2, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, part_bound,
-    part_bounds, same_parameter, sin_cos, smaller_exact,
+    atan2, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, floored_tolerance,
+    larger_exact, part_bound, part_bounds, same_parameter, sin_cos, smaller_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
+use crate::surface_axial::meridian_lift;
 use crate::surface_distance::OntoSurface;
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
 use crate::{check, surface_distance};
@@ -2633,10 +2634,17 @@ pub(crate) fn continued_pcurve(
         compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") != Ordering::Less,
         "a tolerance is not negative, got {tol}"
     );
+    // How far a curve of the parameter plane may run beyond an end of the surface: a pole is a point within the linear
+    // resolution.
+    let reach = floored_tolerance(tol);
     // A curve in the parameter plane whose data end before the range (that of an intersection edge, whose curve in
-    // space was continued beyond them) holds nothing there: it is fitted over the range.
+    // space was continued beyond them) holds nothing there, and one that runs on past a pole names points outside the
+    // domain of the surface: both are made anew over the range.
     let domain = pcurve.domain(t0, t1);
-    let defined = domain.range.is_some() && domain.start.is_none() && domain.end.is_none();
+    let defined = domain.range.is_some()
+        && domain.start.is_none()
+        && domain.end.is_none()
+        && surface.holds_pcurve(pcurve, (t0, t1), reach);
     if defined {
         let deviation = check::deviation_on_surface(curve, surface, pcurve, t0, t1);
         // The deviation of the curve held against the tolerance: within it the curve stays.
@@ -2645,10 +2653,49 @@ pub(crate) fn continued_pcurve(
             Comparison::Greater => {}
         }
     }
-    let (fitted, _) = pcurve_on(curve, surface, t0, t1, false)?;
-    let moved = fitted.shifted(periods_to(surface, fitted.eval(at), pcurve.eval(at)));
+    // A great circle through the poles of a sphere is a meridian from pole to pole, exactly.
+    let meridian = match (curve, surface) {
+        (Curve::Circle(circle), Surface::Sphere(sphere)) => {
+            meridian_lift(sphere, circle).and_then(|(lift, _)| lift.exact(t0, t1))
+        }
+        _ => None,
+    };
+    let made = match meridian {
+        Some(meridian) => meridian,
+        None => pcurve_on(curve, surface, t0, t1, false)?.0,
+    };
+    let moved = made.shifted(periods_to(surface, made.eval(at), pcurve.eval(at)));
+    if !surface.holds_pcurve(&moved, (t0, t1), reach) {
+        // The range runs past a pole: no one curve of the parameter plane passes it.
+        return Err(IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)));
+    }
     let deviation = check::deviation_on_surface(curve, surface, &moved, t0, t1);
     Ok((moved, deviation))
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::poles_passed`].
+pub(crate) fn poles_passed(curve: &Curve, surface: &Surface, (t0, t1): (f64, f64), tol: f64) -> Vec<f64> {
+    let poles = surface.poles();
+    if poles.is_empty() {
+        return Vec::new();
+    }
+    let ends = [curve.eval(t0), curve.eval(t1)];
+    // Every place of the line of a pole is the pole: one where the surface is defined.
+    let defined = surface.defined_region().map_or(Vec2::ZERO, |region| region.min);
+    let mut passed: Vec<f64> = poles
+        .into_iter()
+        .filter_map(|pole| {
+            let uv = defined.with_component(pole.across(), pole.at);
+            let point = surface.eval(uv.x, uv.y);
+            if ends.iter().any(|end| end.coincides(point, tol)) {
+                return None;
+            }
+            let (t, _) = crate::GeometricAlgorithmsCurve::project(curve, point, t0, t1);
+            curve.eval(t).coincides(point, tol).then_some(t)
+        })
+        .collect();
+    passed.sort_by(|a, b| compare_exact(*a, *b, "places on one curve, in its order"));
+    passed
 }
 
 /// The curve of `curve` in the parameter plane of `cylinder`, exactly, where it is an oblique plane section of the
@@ -3626,6 +3673,114 @@ mod tests {
             (continued.eval(0.5) - turned.eval(0.5)).length() <= LINEAR_RESOLUTION,
             "in the turn of the given curve"
         );
+    }
+
+    /// The sphere of radius 10 about the origin with its poles on the z axis.
+    fn polar_sphere() -> Surface {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        Surface::Sphere(Sphere::new(frame, 10.0))
+    }
+
+    /// The great circle of [`polar_sphere`] from +x over the north pole, with its curve on the sphere up to there: the
+    /// meridian u = 0 with v = t.
+    fn over_the_pole() -> (Curve, PCurve) {
+        let frame = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel");
+        let meridian = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+        (Curve::Circle(Circle::new(frame, 10.0)), meridian)
+    }
+
+    #[test]
+    fn a_meridian_continued_from_a_pole_leaves_it_half_a_turn_on() {
+        let sphere = polar_sphere();
+        let (circle, meridian) = over_the_pole();
+        let range = (FRAC_PI_2, FRAC_PI_2 + 0.5);
+        // The curve as given lies on the circle there too, but beyond the domain of the sphere.
+        assert!(circle.deviation_on_surface(&sphere, &meridian, range.0, range.1) < 1e-12);
+        assert!(!sphere.holds_pcurve(&meridian, range, LINEAR_RESOLUTION));
+        let (continued, deviation) = circle
+            .continued_pcurve(&sphere, &meridian, range, FRAC_PI_2, LINEAR_RESOLUTION)
+            .expect("the meridian on the other side");
+        assert!(matches!(continued, PCurve::Line2(_)) && deviation < 1e-12);
+        assert!(sphere.holds_pcurve(&continued, range, LINEAR_RESOLUTION));
+        follows(&circle, &sphere, &continued, range.0, range.1);
+        // The fit, the general case, gives the same curve up to whole turns.
+        let (fitted, _) = circle
+            .pcurve_on(&sphere, range.0, range.1, false)
+            .expect("a smooth curve");
+        for k in 1..=4 {
+            let t = part_bound(range.0, range.1, 4, k);
+            let apart = continued.eval(t) - fitted.eval(t);
+            let turns = (apart.x / TAU).round() * TAU;
+            assert!((apart - Vec2::new(turns, 0.0)).length() <= LINEAR_RESOLUTION, "at {t}");
+        }
+    }
+
+    #[test]
+    fn a_circle_beside_the_centre_is_fitted_again_beyond_a_pole() {
+        // The circle in which a plane through the north pole that leans against the axis cuts the sphere: no meridian.
+        let sphere = polar_sphere();
+        let normal = Vec3::new(0.0, -0.8, 0.6);
+        let pole = Vec3::Z * 10.0;
+        let centre = normal * pole.dot(normal);
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(centre, normal, pole - centre).expect("not parallel"),
+            pole.dist(centre),
+        ));
+        let (up_to, _) = circle.pcurve_on(&sphere, -0.5, 0.0, false).expect("a smooth curve");
+        let (continued, deviation) = circle
+            .continued_pcurve(&sphere, &up_to, (0.0, 0.5), 0.0, LINEAR_RESOLUTION)
+            .expect("a smooth curve from the pole");
+        assert!(deviation <= LINEAR_RESOLUTION);
+        assert!(sphere.holds_pcurve(&continued, (0.0, 0.5), LINEAR_RESOLUTION));
+        follows(&circle, &sphere, &continued, 0.0, 0.5);
+    }
+
+    #[test]
+    fn no_curve_of_the_parameter_plane_continues_past_a_pole_or_an_apex() {
+        let (circle, meridian) = over_the_pole();
+        let past = circle.continued_pcurve(&polar_sphere(), &meridian, (1.0, 2.0), 1.0, LINEAR_RESOLUTION);
+        assert!(matches!(past, Err(IntersectionError::NotConverged(_))), "{past:?}");
+        // A ruling of a cone that runs on beyond its apex, onto the other half of the cone, which is not this surface.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cone = Surface::Cone(pm_geometry::Cone::new(frame, 1.0, 0.5));
+        let apex = cone.poles()[0].at;
+        let ruling = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+        let direction = cone.derivatives(0.0, 0.0, 1).at(0, 1);
+        let line = Curve::Line(Line::new(cone.eval(0.0, 0.0), direction));
+        for range in [(apex - 1.0, apex + 1.0), (apex - 1.0, apex)] {
+            let past = line.continued_pcurve(&cone, &ruling, range, range.1, LINEAR_RESOLUTION);
+            assert!(
+                matches!(past, Err(IntersectionError::NotConverged(_))),
+                "{range:?}: {past:?}"
+            );
+        }
+        assert_eq!(
+            line.poles_passed(&cone, apex - 1.0, apex + 1.0, LINEAR_RESOLUTION)
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_curve_passes_the_poles_inside_its_range_in_its_order() {
+        let sphere = polar_sphere();
+        let (circle, _) = over_the_pole();
+        let passed = circle.poles_passed(&sphere, 0.0, 6.0, LINEAR_RESOLUTION);
+        assert_eq!(passed.len(), 2, "{passed:?}");
+        assert!((passed[0] - FRAC_PI_2).abs() < 1e-9 && (passed[1] - 3.0 * FRAC_PI_2).abs() < 1e-9);
+        // An end at a pole is no passage; a circle beside the poles and a surface without poles have none.
+        assert!(
+            circle
+                .poles_passed(&sphere, FRAC_PI_2, 2.0, LINEAR_RESOLUTION)
+                .is_empty()
+        );
+        let equator = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            10.0,
+        ));
+        assert!(equator.poles_passed(&sphere, 0.0, 6.0, LINEAR_RESOLUTION).is_empty());
+        let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("frame")));
+        assert!(circle.poles_passed(&plane, 0.0, 6.0, LINEAR_RESOLUTION).is_empty());
     }
 
     /// The quarter of the cylinder of radius 2 about z between the x and the y axis, z from −3 to 0, as a rational

@@ -33,18 +33,21 @@
 //! of a cycle needs its surface out to the ring of the other cycle ([`held_across`]). The triangulation taken is the
 //! one in which no face is turned over: the path of every face around the vertex, from the edge that arrives over the
 //! new edges to the edge that leaves, each of the two from the place of its other end, does not cross itself; for an
-//! inner face the closed path of its new edges. A vertex with none of that kind, or with several (faces that form a
-//! saddle), is not split.
+//! inner face the closed path of its new edges. Of several of that kind the one in which no path folds back: a new edge
+//! that runs back beside a side of a face leaves a sliver of the face between the two and turns its path twice by a
+//! half turn ([`FOLDED_TURN`]). A vertex with none of that kind, or with several (faces that form a saddle), is not
+//! split.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{AtDistance, BranchEnds, BranchGuess, Contact, MeetingPoint, PROJECTION_TARGET};
 use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
-    larger_tolerance, part_bound, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Comparison, MAX_LOCAL_TOL, Vec2, Vec3, classify, compare_exact, compare_parameters,
+    first_order_reach, floored_tolerance, larger_exact, larger_tolerance, part_bound, smaller_exact,
 };
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, LaneRef, LoopId, VertexId};
 
@@ -63,8 +66,15 @@ use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan, at_po
 use super::vertex::{VertexPoints, place};
 use super::{EDGE_PLACES, SkinError};
 
-/// A split of a vertex: the pairs of new neighbours whose edge has a length, and the plan of the vertex.
-type Split = (BTreeSet<(usize, usize)>, VertexPlan);
+/// A split of a vertex.
+struct Split {
+    /// The pairs of new neighbours whose edge has a length.
+    joined: BTreeSet<(usize, usize)>,
+    /// The plan of the vertex.
+    plan: VertexPlan,
+    /// By how much the paths of its faces turn at its points, in rad (the angles between the pieces of [`Closure::path`] that follow each other).
+    turning: f64,
+}
 
 /// The new edges a face keeps at a split vertex, per pair of new neighbours: the places of the two points it runs
 /// between, and its range between them.
@@ -75,6 +85,13 @@ type Kept = BTreeMap<(usize, usize), ([usize; 2], (f64, f64))>;
 /// that at one vertex come from no operation on a part; the number of triangulations grows by a factor of about four
 /// per face.
 const SPLIT_FACES_MAX: usize = 8;
+
+/// How much more the paths of the faces of a split turn on the whole than those of another for it to be the folded one
+/// of the two ([`Closure::split`]), in rad: a half turn. A new edge that runs back beside a side of a face turns the
+/// path of that face by a half turn at its one end and back at the other, and a new edge lies in two faces: a folded
+/// split turns by two half turns more than the one that is not, and two that differ by nothing but the faces they join,
+/// as at a saddle, by about none. Half way between the two.
+const FOLDED_TURN: f64 = PI;
 
 /// The range of a straight new edge ([`Closure::straight`]): its curve runs from the one point at 0 to the other at 1,
 /// by the length of the line between their feet in the parameter plane.
@@ -1104,6 +1121,36 @@ struct Diagonal {
     tol: f64,
 }
 
+/// A piece of the path of a face around a split vertex ([`Closure::path`]): a side or a new edge of it.
+struct Piece<'e> {
+    curve: &'e Curve,
+    /// The part of the curve the piece runs over, ascending.
+    range: (f64, f64),
+    tol: f64,
+    /// Whether the path runs along the curve towards larger parameters.
+    ascends: bool,
+}
+
+impl Piece<'_> {
+    /// The direction in which the path enters the piece or, with `leaves`, leaves it, of the length of the tangent of
+    /// its curve there.
+    fn direction(&self, leaves: bool) -> Vec3 {
+        let t = if self.ascends == leaves {
+            self.range.1
+        } else {
+            self.range.0
+        };
+        let tangent = self.curve.derivative(t);
+        if self.ascends { tangent } else { -tangent }
+    }
+
+    /// By how much the path turns from this piece into `next`, which follows it: the angle between its directions, in
+    /// [0, π].
+    fn turn_into(&self, next: &Piece<'_>) -> f64 {
+        self.direction(true).angle(next.direction(false))
+    }
+}
+
 /// What a point of a triangle lies on: a side, by its number, or a new edge, by its two faces, the lower first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Along {
@@ -1285,26 +1332,39 @@ impl Closure<'_> {
     }
 
     /// The split of the vertex ([`split_vertex_plan`]): the one triangulation of `triangulations` that turns no face
-    /// over and joins every two faces that are one face of the image. None where there is none or more than one.
+    /// over and joins every two faces that are one face of the image. Of several of that kind the one in which the
+    /// paths of the faces turn least, where each other one turns by [`FOLDED_TURN`] more: there a new edge runs back
+    /// beside a side of a face, which leaves a sliver of that face between the two, as at the end of a crease between
+    /// two nearly tangent faces that its offset moves along the edge it ends on. None where there is none, or several
+    /// that turn alike.
     fn split(&self, triangulations: &[Vec<Tri>]) -> Option<VertexPlan> {
         let k = self.layout.faces.len();
-        // Triangulations that differ in edges of no length are one split.
-        let mut found: Option<Split> = None;
+        let mut found: Vec<Split> = Vec::new();
         for triangles in triangulations {
             let joined = |i: usize, j: usize| triangles.iter().any(|t| t.faces.contains(&i) && t.faces.contains(&j));
             if (0..k).any(|i| (i + 1..k).any(|j| self.is_one(i, j) && !joined(i, j))) {
                 continue;
             }
-            let Some((diagonals, plan)) = self.by(triangles) else {
+            let Some(split) = self.by(triangles) else {
                 continue;
             };
-            match &found {
-                Some((same, _)) if *same == diagonals => {}
-                Some(_) => return None,
-                None => found = Some((diagonals, plan)),
+            // Triangulations that differ in edges of no length are one split.
+            if found.iter().all(|other| other.joined != split.joined) {
+                found.push(split);
             }
         }
-        found.map(|(_, plan)| plan)
+        let folds_beside = |other: &Split, split: &Split| match classify(
+            other.turning - split.turning - FOLDED_TURN,
+            ANGULAR_RESOLUTION,
+        ) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
+        let least = (0..found.len()).find(|&n| {
+            let mut others = (0..found.len()).filter(|&m| m != n);
+            others.all(|m| folds_beside(&found[m], &found[n]))
+        })?;
+        Some(found.swap_remove(least).plan)
     }
 
     /// The face `i`.
@@ -1420,7 +1480,7 @@ impl Closure<'_> {
                         (t, diagonal.curve.eval(t).dist(triple.point), diagonal.tol)
                     }
                 };
-                match classify(off, tol + triple.tol) {
+                match classify(off, self.reach_across(pair, found, tol + triple.tol)?) {
                     Comparison::Less | Comparison::Within => {}
                     Comparison::Greater => return None,
                 }
@@ -1430,6 +1490,23 @@ impl Closure<'_> {
             triples.push(triple);
         }
         self.assembled(triangles, triples, diagonals)
+    }
+
+    /// How far the point `at` of three faces may lie from the edge between the two faces `pair` of them, where the point
+    /// and the edge are known to `tol` on the offsets of the two: as far as the offsets stay within `tol` of each other
+    /// across the edge ([`first_order_reach`]), at most the largest local tolerance. Where they cross at a right angle
+    /// that is `tol`; where they are nearly tangent, the point and the edge both lie on the two offsets and still apart
+    /// from each other across the edge. None where the point has no foot on one of the two.
+    ///
+    /// # Cost
+    /// Two normals.
+    fn reach_across(&self, (i, j): (usize, usize), at: &TriplePoint, tol: f64) -> Option<f64> {
+        let [a, b] = [(i, self.uv_on(i, at)?), (j, self.uv_on(j, at)?)].map(|(k, uv)| self.normal(k, uv));
+        Some(smaller_exact(
+            first_order_reach(a.cross(b).length(), tol),
+            larger_tolerance(tol, MAX_LOCAL_TOL),
+            "a reach and the bound it is held to, of which the smaller one applies",
+        ))
     }
 
     /// The new edge between the faces `pair` through the points `ends` of the two triangles at its ends: the branch of
@@ -1615,7 +1692,7 @@ impl Closure<'_> {
         triangles: &[Tri],
         triples: Vec<Triple>,
         diagonals: BTreeMap<(usize, usize), Diagonal>,
-    ) -> Option<(BTreeSet<(usize, usize)>, VertexPlan)> {
+    ) -> Option<Split> {
         let sides = &self.layout.sides;
         let mut points = Vec::new();
         let place_of: Vec<usize> = triples.iter().map(|t| place(&mut points, t.point, t.tol)).collect();
@@ -1647,10 +1724,15 @@ impl Closure<'_> {
             };
             kept.insert(pair, ([lo.0, hi.0], (lo.1, hi.1)));
         }
-        if (0..self.layout.faces.len()).any(|i| self.turned_over(i, triangles, &ends, &kept, &diagonals)) {
-            return None;
+        let mut turning = 0.0;
+        for i in 0..self.layout.faces.len() {
+            let path = self.path(i, triangles, &ends, &place_of, &kept, &diagonals)?;
+            if self.turned_over(i, &path) {
+                return None;
+            }
+            turning += path.windows(2).map(|pair| pair[0].turn_into(&pair[1])).sum::<f64>();
         }
-        let pairs = kept.keys().copied().collect();
+        let joined = kept.keys().copied().collect();
         let corners = kept
             .into_iter()
             .map(|((i, j), (ends, range))| {
@@ -1673,7 +1755,7 @@ impl Closure<'_> {
             mitres: Vec::new(),
             free_end: None,
         };
-        Some((pairs, plan))
+        Some(Split { joined, plan, turning })
     }
 
     /// The walk of the face `i` around the vertex through `triangles`: from the triangle at its side that arrives,
@@ -1718,45 +1800,63 @@ impl Closure<'_> {
         None
     }
 
-    /// Whether the path of the face `i` around the vertex crosses itself: its edge that arrives, up to `ends` of it,
-    /// the new edges `kept` of the face in the order of its walk ([`Closure::walk`]), and its edge that leaves; for an
-    /// inner face, the closed path of its new edges. Two pieces that follow each other share a point, and so do the
-    /// edge that arrives and the one that leaves where both come from one other vertex or are the two halves of one
-    /// edge whose both ends lie at the vertex, and the last and the first new edge of an inner face; any other two that
-    /// meet cross. A face the triangles do not lead around is turned over as well.
-    fn turned_over(
-        &self,
+    /// The path of the face `i` around the vertex: its edge that arrives, up to `ends` of it, the new edges `kept` of
+    /// the face in the order of its walk ([`Closure::walk`]), and its edge that leaves; for an inner face, the closed
+    /// path of its new edges. `place_of` is the place of the point of each triangle. None where the triangles do not
+    /// lead around the face.
+    fn path<'e>(
+        &'e self,
         i: usize,
         triangles: &[Tri],
         ends: &[f64],
+        place_of: &[usize],
         kept: &Kept,
-        diagonals: &BTreeMap<(usize, usize), Diagonal>,
-    ) -> bool {
-        let sides = &self.layout.sides;
-        let of_side = |j: usize| {
+        diagonals: &'e BTreeMap<(usize, usize), Diagonal>,
+    ) -> Option<Vec<Piece<'e>>> {
+        let of_side = |j: usize, arrives: bool| {
             let side = &self.sides[j];
-            (&side.edge.curve, side.part(ends[j]), side.edge.tol)
+            let range = side.part(ends[j]);
+            let ends_above =
+                compare_exact(range.1, ends[j], "the end of a range and one of the two it is made of").is_eq();
+            Piece {
+                curve: &side.edge.curve,
+                range,
+                tol: side.edge.tol,
+                ascends: ends_above == arrives,
+            }
         };
-        let Some(steps) = self.walk(i, triangles) else {
-            return true;
-        };
-        let arriving = sides.iter().position(|&(_, after)| after == i);
-        let leaving = sides.iter().position(|&(before, _)| before == i);
+        let steps = self.walk(i, triangles)?;
         let mut path = Vec::with_capacity(steps.len() + 1);
-        if let Some(a) = arriving {
-            path.push(of_side(a));
+        if let Some(a) = self.layout.sides.iter().position(|&(_, after)| after == i) {
+            path.push(of_side(a, true));
         }
-        for (_, along) in steps {
+        for (from, along) in steps {
             match along {
-                Along::Side(l) => path.push(of_side(l)),
+                Along::Side(l) => path.push(of_side(l, false)),
                 Along::New(pair) => {
-                    if let Some(&(_, range)) = kept.get(&pair) {
+                    if let Some(&([low, _], range)) = kept.get(&pair) {
                         let diagonal = &diagonals[&pair];
-                        path.push((&diagonal.curve, range, diagonal.tol));
+                        path.push(Piece {
+                            curve: &diagonal.curve,
+                            range,
+                            tol: diagonal.tol,
+                            ascends: low == place_of[from],
+                        });
                     }
                 }
             }
         }
+        Some(path)
+    }
+
+    /// Whether the path `path` of the face `i` around the vertex ([`Closure::path`]) crosses itself. Two pieces that
+    /// follow each other share a point, and so do the edge that arrives and the one that leaves where both come from
+    /// one other vertex or are the two halves of one edge whose both ends lie at the vertex, and the last and the first
+    /// new edge of an inner face; any other two that meet cross.
+    fn turned_over(&self, i: usize, path: &[Piece<'_>]) -> bool {
+        let sides = &self.layout.sides;
+        let arriving = sides.iter().position(|&(_, after)| after == i);
+        let leaving = sides.iter().position(|&(before, _)| before == i);
         // The two edges of a face with one other vertex follow each other there, so do the two halves of one edge whose
         // both ends lie at the vertex, at its middle, and the last and the first new edge of an inner face: the path is
         // the whole loop.
@@ -1773,8 +1873,9 @@ impl Closure<'_> {
                 if closes && m == 0 && n + 1 == path.len() {
                     return false;
                 }
-                let ((a, over_a, tol_a), (b, over_b, tol_b)) = (path[m], path[n]);
-                !matches!(a.closest_approach(over_a, b, over_b, tol_a + tol_b), Ok(None))
+                let (a, b) = (&path[m], &path[n]);
+                let met = a.curve.closest_approach(a.range, b.curve, b.range, a.tol + b.tol);
+                !matches!(met, Ok(None))
             })
         })
     }
@@ -1873,6 +1974,29 @@ mod tests {
             far,
         };
         assert_eq!(side.part(above), (below, above));
+    }
+
+    #[test]
+    fn a_path_turns_by_the_angle_between_its_pieces_whichever_way_their_curves_run() {
+        use pm_geometry::Line;
+
+        let along = |direction: Vec3| Curve::Line(Line::new(Vec3::ZERO, direction));
+        let piece = |curve, ascends| Piece {
+            curve,
+            range: (1.0, 2.0),
+            tol: 0.0,
+            ascends,
+        };
+        let (x, y) = (along(Vec3::X), along(Vec3::Y));
+        let turn = |a: bool, b: bool| piece(&x, a).turn_into(&piece(&y, b));
+        for (a, b) in [(true, true), (true, false), (false, true), (false, false)] {
+            assert!((turn(a, b) - PI / 2.0).abs() < 1e-15, "a right angle either way");
+        }
+        assert_eq!(piece(&x, true).turn_into(&piece(&x, true)), 0.0, "straight on");
+        assert!(
+            (piece(&x, true).turn_into(&piece(&x, false)) - PI).abs() < 1e-15,
+            "straight back"
+        );
     }
 
     #[test]

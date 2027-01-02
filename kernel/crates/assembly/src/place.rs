@@ -6,12 +6,13 @@
 //! moved) changes the revision of a definition the assembly reaches, so the next regeneration solves the assembly
 //! again from its stored poses and stores the poses the solve finds; where the mates already hold, nothing moves.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pm_naming::{Name, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Box3, Transform, Vec3};
 
 use crate::definition::{Content, DefinitionId};
+use crate::derive::right_reflection;
 use crate::document::AssemblyDocument;
 use crate::error::{AssemblyError, MateError};
 use crate::mate::{Alignment, Mate, MateCode, MateKind, MateKinds, MateReference, Side};
@@ -27,6 +28,8 @@ use crate::solve::{Anchor, ComponentState, MateSolution, SolveRequest};
 pub(crate) struct Solved {
     revisions: Vec<(DefinitionId, u64)>,
     solution: MateSolution,
+    /// The box of the assembly in its own coordinates at these revisions, once it was asked for.
+    bounds: OnceLock<Box3>,
 }
 
 /// The fields of a mate that an add or an edit gives: the kind with its references and parameters, the alignment and
@@ -299,11 +302,7 @@ impl AssemblyDocument {
             .filter(|&id| self.definition(id).assembly().is_some())
             .collect();
         for id in assemblies {
-            let current = self
-                .entry(id)
-                .and_then(|e| e.solved.as_ref())
-                .is_some_and(|s| s.revisions == self.revisions(id));
-            if current {
+            if self.current_solution(id).is_some() {
                 continue;
             }
             let mates = self.definition(id).assembly().expect("filtered above").mates().to_vec();
@@ -343,12 +342,48 @@ impl AssemblyDocument {
         let solved = Solved {
             revisions: self.revisions(id),
             solution,
+            bounds: OnceLock::new(),
         };
         let at = self
             .table
             .binary_search_by_key(&id, |e| e.id)
             .expect("an id of the table");
         Arc::make_mut(&mut self.table)[at].solved = Some(Arc::new(solved));
+    }
+
+    /// The last solution of the assembly `id` where it holds for the revisions of what the assembly reaches now; none
+    /// where a definition changed since, before the first regeneration, and for a part or a mirror image.
+    ///
+    /// # Cost
+    /// That of [`AssemblyDocument::reached`].
+    fn current_solution(&self, id: DefinitionId) -> Option<&Solved> {
+        self.entry(id)
+            .and_then(|e| e.solved.as_deref())
+            .filter(|s| s.revisions == self.revisions(id))
+    }
+
+    /// The box of the definition `id` in its own coordinates: [`AssemblyDocument::occurrence_box`] without a motion.
+    ///
+    /// # Preconditions
+    /// As for [`AssemblyDocument::occurrence_box`].
+    ///
+    /// # Cost
+    /// For a part, and for an assembly placed by its mates, that of [`AssemblyDocument::occurrence_box`] once per
+    /// build or solve; after that O(1) for a part and that of [`AssemblyDocument::reached`] for an assembly. For the
+    /// mirror image of an assembly that of the assembly.
+    pub(crate) fn definition_box(&self, id: DefinitionId) -> Box3 {
+        if let Some(built) = self.built(id) {
+            return built.bounds();
+        }
+        // The image in the plane x = 0 of a box along the axes is the box of the images.
+        if let Content::Mirror { of } = self.definition(id).content {
+            return self.definition_box(of).transformed(&right_reflection());
+        }
+        let computed = || self.occurrence_box(id, &Transform::IDENTITY);
+        match self.current_solution(id) {
+            Some(solved) => *solved.bounds.get_or_init(computed),
+            None => computed(),
+        }
     }
 
     /// The revisions of `id` and of every definition it reaches, sorted by id.

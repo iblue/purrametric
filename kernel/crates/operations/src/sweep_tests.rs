@@ -13,11 +13,13 @@ use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, Line,
 use pm_naming::{Name, Token};
 use pm_numerics::{Transform, Vec3, sin, tan};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckScope, Closedness, Direction, EdgeId, World};
+use pm_topology::{BodyId, CheckScope, Closedness, Direction, EdgeId, FaceId, World};
 
+use crate::boolean_tests::name_all;
+use crate::local_sweep_tests::keep;
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, circle, entity, name, name_edges_and_vertices, segment, sheet};
-use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepOrientation, SweepPath};
+use crate::{FaceImage, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepOrientation, SweepPath};
 
 /// The axis of the revolutions: the y axis, in the ground plane of the profiles.
 pub(crate) fn y_axis() -> Line {
@@ -797,6 +799,89 @@ fn a_line_a_bend_and_a_line_with_twist_are_not_smooth_at_the_joints() {
     );
     let (_, _, smooth, _) = sweep_checked(&[square()], &path).expect("a path without twist");
     assert_eq!(smooth, 8, "without twist the copies between two segments are smooth");
+}
+
+#[test]
+fn a_wall_of_a_twisted_strip_moves_where_its_faces_are_nearly_tangent_at_the_joint_of_the_path() {
+    // A strip 2 thick and 72 high whose edge runs along the path, a line and a bend: there the two faces of its wall are
+    // tangent at the joint, and away from it they kink by the twist times the curvature. The moved faces cross at so
+    // small an angle that their new edge ends on the strip a good way beside the joint, and the vertex becomes two.
+    const THICKNESS: f64 = 2.0;
+    const HEIGHT: f64 = 72.0;
+    // How much the area of the wall exceeds the height times the length at most, as it leans along the path by the
+    // twist times the distance from it: less than a hundredth.
+    const LEANS: f64 = 0.01;
+    let joint = Vec3::new(0.0, 0.0, 144.0);
+    let bend = arc(Vec3::new(86.75, 0.0, 144.0), Vec3::Y, joint, 1.0);
+    let path = with_twist(&in_xz(vec![straight(Vec3::ZERO, joint), bend], false), -0.00238);
+    let strip = |from: f64| {
+        polygon(&[
+            Vec3::new(from, 0.0, 0.0),
+            Vec3::new(THICKNESS, 0.0, 0.0),
+            Vec3::new(THICKNESS, HEIGHT, 0.0),
+            Vec3::new(from, HEIGHT, 0.0),
+        ])
+    };
+    let volume = |world: &World, body: BodyId| world.body(body).mass_properties(1e-5).expect("converges").volume;
+    let swept = |world: &mut World, from: f64| {
+        let profile = sheet(world, &[strip(from)]);
+        let solid = world
+            .sweep(profile, &path, name(Token::Body, 2), by_cell)
+            .expect("a twisted strip");
+        world.remove_body(profile);
+        solid
+    };
+    for distance in [-1.0, 1.0, 2.0, 3.0, 4.0, 6.0] {
+        let mut world = World::new();
+        let solid = swept(&mut world, 0.0);
+        let still = volume(&world, solid);
+        name_all(&mut world);
+        // The corners of the wall where the path starts, at its joint and where it ends.
+        let corners: Vec<Vec3> = [(0, 0), (1, 0), (1, 1)]
+            .into_iter()
+            .flat_map(|(segment, end)| {
+                let piece = &path.chain.pieces()[segment];
+                let place = path
+                    .place_at(segment, [piece.t0, piece.t1][end])
+                    .expect("a place on the path");
+                [Vec3::ZERO, Vec3::new(0.0, HEIGHT, 0.0)].map(|p| place.apply_point(p))
+            })
+            .collect();
+        let on_wall = |face: FaceId| {
+            let mut ends = world
+                .face(face)
+                .edges()
+                .flat_map(|edge| [edge.start(), edge.end()])
+                .flatten();
+            ends.all(|vertex| corners.iter().any(|c| c.dist(vertex.point()) < 1e-6))
+        };
+        let wall: Vec<FaceId> = world
+            .body(solid)
+            .faces()
+            .map(|f| f.id())
+            .filter(|&f| on_wall(f))
+            .collect();
+        assert_eq!(wall.len(), 2, "the wall has a face per segment");
+        let moved = world
+            .offset_solid(
+                solid,
+                |face| FaceImage::offset(if wall.contains(&face) { distance } else { 0.0 }),
+                keep,
+            )
+            .unwrap_or_else(|error| panic!("moved by {distance}: {error:?}"));
+        let [moved] = moved[..] else {
+            panic!("one solid, got {moved:?}");
+        };
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(moved)), vec![], "moved by {distance}");
+        let mut other = World::new();
+        let thicker = swept(&mut other, -distance);
+        let (found, expected) = (volume(&world, moved) - still, volume(&other, thicker) - still);
+        assert!(
+            (found - expected).abs() < LEANS * expected.abs(),
+            "moved by {distance}: {found} against {expected}"
+        );
+    }
 }
 
 #[test]

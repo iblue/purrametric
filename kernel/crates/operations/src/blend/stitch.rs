@@ -2107,7 +2107,8 @@ fn imprint_supports(
         let SheetCurveKind::Extension(e) = c.kind else {
             continue;
         };
-        let ends = [c.start, c.end].map(|k| k.expect("a continuation ends at its vertex and at its point"));
+        // A continuation that passes a pole has a part on either side: the contact curve ends the last one.
+        let ends = sheet.ends_of_continuation(i);
         let ends_at = |d: &super::sheet::SheetCurve| ends.iter().any(|k| [d.start, d.end].contains(&Some(*k)));
         let x = world.edge(e);
         if traced.inner.iter().any(|(_, k)| ends.contains(k)) {
@@ -2422,7 +2423,9 @@ fn merge_regions_of_one_piece(world: &mut World, faces: &mut Vec<(usize, FaceId)
 /// where the lanes of the piece lie now, which the sewing may have moved), whatever it took at its other end before
 /// (an edge continued at both ends); otherwise its curve goes on as it is, and the curves of its lanes are continued
 /// over the grown range ([`GeometricAlgorithmsCurve::continued_pcurve`]): a fitted one holds only over the piece.
-/// The two Edges stay apart unless the join is regular and its PCurves are verified over the entire grown range.
+/// The two Edges stay apart unless the join is regular and its PCurves are verified over the entire grown range. They
+/// stay apart at a pole of the Surface of one of the Faces ([`pm_topology::VertexRef::lies_on_a_pole`]), which no PCurve
+/// passes: the Vertex there splits the run of Edges.
 ///
 /// # Preconditions
 /// `beyond_data` is the extension of `x` the curve of `extension` comes from, if any.
@@ -2450,7 +2453,7 @@ pub(super) fn merge_extension(
     let Some((v, piece)) = found else {
         return Ok(());
     };
-    if world.vertex(v).edges().count() != 2 {
+    if world.vertex(v).edges().count() != 2 || world.vertex(v).lies_on_a_pole() {
         return Ok(());
     }
     let edge = world.edge(piece);

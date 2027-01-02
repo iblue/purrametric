@@ -14505,7 +14505,9 @@ impl<'w> Builder<'w> {
 
     /// The continuation `c` of an edge beyond its vertex at `c.s_v` as a curve of the sheet
     /// ([`SheetCurveKind::Extension`]), from the corner on that vertex to a corner at the far end, which it returns:
-    /// the point `Beyond` where the face beyond the edge, or both faces of the edge, grow up to the sheet.
+    /// the point `Beyond` where the face beyond the edge, or both faces of the edge, grow up to the sheet. Where it
+    /// passes a pole of the surface of a face of the edge, it is one curve of the sheet up to the pole and one from
+    /// there on, with a corner between them: no curve of the parameter plane passes the pole.
     ///
     /// # Preconditions
     /// `c.s_v` is an end of the range of the edge, at a vertex.
@@ -14525,21 +14527,43 @@ impl<'w> Builder<'w> {
             "parameters on the curve of one edge, the crossing beyond the vertex by more than the parameter \
              resolution",
         ) == Ordering::Greater;
+        let tol = floored_tolerance(e.tolerance());
         let (t0, t1, start, end) = if ascending {
             (c.s_v, c.s, at_v, corner)
         } else {
             (c.s, c.s_v, corner, at_v)
         };
-        self.curves.push(SheetCurve {
-            curve: c.curve.clone(),
-            t0,
-            t1,
-            start: Some(start),
-            end: Some(end),
-            tol: floored_tolerance(e.tolerance()),
-            kind: SheetCurveKind::Extension(e.id()),
-            beyond_data: c.beyond_data.clone(),
-        });
+        // The corners in the order of the curve, with one at every pole of the faces of the edge the continuation
+        // passes. A continuation across the end of the data of a traced curve passes none: tracing ends at a pole.
+        let mut stops = vec![(t0, start)];
+        if c.beyond_data.is_none() {
+            let mut passed: Vec<f64> = e
+                .faces()
+                .flat_map(|f| c.curve.poles_passed(f.surface(), t0, t1, tol))
+                .collect();
+            passed.sort_by(|a, b| compare_exact(*a, *b, "places on one curve, in its order"));
+            for t in passed {
+                let pole = self.corners.add(c.curve.eval(t), tol, CornerOn::Nothing);
+                // A pole both surfaces share is one corner.
+                if stops.iter().all(|&(_, known)| known != pole) && pole != end {
+                    stops.push((t, pole));
+                }
+            }
+        }
+        stops.push((t1, end));
+        for pair in stops.windows(2) {
+            let [(t0, start), (t1, end)] = [pair[0], pair[1]];
+            self.curves.push(SheetCurve {
+                curve: c.curve.clone(),
+                t0,
+                t1,
+                start: Some(start),
+                end: Some(end),
+                tol,
+                kind: SheetCurveKind::Extension(e.id()),
+                beyond_data: c.beyond_data.clone(),
+            });
+        }
         corner
     }
 
