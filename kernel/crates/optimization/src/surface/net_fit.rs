@@ -12,12 +12,14 @@ mod tests;
 use super::{Boundary, Domain, distance::Sdf};
 use crate::grid::Grid;
 use fitter::Fitter;
-use limit::{Limit, SIDES};
+pub(crate) use limit::Quadrature;
+use limit::{Rows, SIDES};
 use pm_numerics::{Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, clamp_exact, classify, compare_with_tolerance};
 use pm_subd::{Cage, CageBuilder, Sharpness, SubdError};
 use pm_topology::FaceId;
 use std::array;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// One limit sample of a closed cage, supplied by the normal fit.
 /// The area is its share of incident quads in mm². A protected rim may
@@ -151,10 +153,13 @@ impl Model {
 
 impl Boundary {
     /// Full-cage quadrature including the images of every reflected control.
-    pub(crate) fn samples(&self, domain: &Domain) -> Option<Vec<Sample>> {
+    ///
+    /// # Preconditions
+    /// `quadrature` belongs to a cage of the same structure.
+    pub(crate) fn samples(&self, domain: &Domain, quadrature: &Quadrature) -> Option<Vec<Sample>> {
         let grid = &domain.grid;
         let model = Model::new(self, grid)?;
-        let fit = Fitter::new(&model, domain, limit::LEVEL)?;
+        let fit = Fitter::new(&model, domain, quadrature.rows.clone());
         Some(
             fit.geometry(&model)
                 .into_iter()
@@ -169,10 +174,13 @@ impl Boundary {
 
     /// Fit a prescribed scalar normal displacement in mm at every sample.
     /// A failed fit leaves the original cage unchanged.
-    pub(crate) fn displaced(&self, domain: &Domain, distances: &[f64]) -> Option<Self> {
+    ///
+    /// # Preconditions
+    /// `quadrature` belongs to a cage of the same structure.
+    pub(crate) fn displaced(&self, domain: &Domain, quadrature: &Quadrature, distances: &[f64]) -> Option<Self> {
         let grid = &domain.grid;
         let mut model = Model::new(self, grid)?;
-        let fit = Fitter::new(&model, domain, limit::LEVEL)?;
+        let fit = Fitter::new(&model, domain, quadrature.rows.clone());
         fit.displace(&mut model, grid, distances)?;
         model.result(grid)
     }
@@ -190,9 +198,11 @@ impl Boundary {
         let grid = &domain.grid;
         let mut model = Model::new(self, grid)?;
         model.wrap(grid, target);
-        Fitter::new(&model, domain, limit::LEVEL)?.fit(&mut model, grid, target, false)?;
+        let rows = Arc::new(Rows::new(&model.cage, limit::LEVEL)?);
+        Fitter::new(&model, domain, rows).fit(&mut model, grid, target, false)?;
         let mut model = Model::new(&model.result(grid)?.subdivided(), grid)?;
-        let score = Fitter::new(&model, domain, limit::LEVEL - 1)?.fit(&mut model, grid, target, true)?;
+        let rows = Arc::new(Rows::new(&model.cage, limit::LEVEL - 1)?);
+        let score = Fitter::new(&model, domain, rows).fit(&mut model, grid, target, true)?;
         Some((model.result(grid)?, score))
     }
 

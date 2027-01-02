@@ -4,8 +4,8 @@
 
 use super::chunks::Chunks;
 use super::incidence::Incidence;
-use super::shared::{Scalars, Sums};
 use super::{Basis, CORNERS, Cell, Element, Failure, array, positive};
+use crate::shared::{Scalars, Sums};
 use pm_numerics::{Comparison, EQUILIBRIUM_RESIDUAL, classify, sqrt};
 use pm_trace::Member;
 use std::ops::Range;

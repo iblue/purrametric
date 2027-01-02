@@ -170,6 +170,8 @@ The result of a free volume is a smooth subdivision net. The fit aims at an even
 
 The volume of the net is corrected along its normals on the measured, trimmed Body, at most six times per net.
 
+A correction moves controls and keeps the faces and tags of the net. The weights that give the samples of the limit surface from the controls are therefore made once per net, and so are the sums that give its volume. The linear solve of each step of the fit runs on up to four threads and has the bits of a solve on one.
+
 ### Smooth prints
 
 A print on a Cartesian grid first gets the same smooth net, unless a mirror plane lies across the build direction. Its layout is a set of supported cells, and rounding it would bend a wall at the limit angle beyond that angle. Therefore every rounded layout is made to support itself before the fit.

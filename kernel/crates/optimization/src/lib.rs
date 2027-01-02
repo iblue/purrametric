@@ -17,6 +17,7 @@ mod domain;
 mod field;
 mod interfaces;
 mod masks;
+mod shared;
 mod solve;
 mod structure;
 mod surface;

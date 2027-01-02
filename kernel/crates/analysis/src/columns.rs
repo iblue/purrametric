@@ -215,8 +215,7 @@ impl<'w> Columns<'w> {
         let curve = pcurve.bounding_box(lo, hi);
         let region = Box2::new(curve.min + shift, curve.max + shift);
         let region = region.union(&Box2::from_point(Vec2::new(region.min.x, base)));
-        let mut joints = self.face.surface().joints_in(region, EVERY_JOINT_ORDER);
-        joints.retain(|joint| joint.is_inside(region));
+        let joints = self.face.surface().joints_inside(region, EVERY_JOINT_ORDER);
         let mut cuts = pcurve.spans(lo, hi);
         cuts.extend(pcurve.parameter_crossings((lo, hi), shift, &joints)?);
         cuts.extend_from_slice(ts);

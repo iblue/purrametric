@@ -12,6 +12,7 @@ use crate::{
     surface::{
         Boundary,
         distance::{Sdf, Seeds},
+        net_fit::Quadrature,
     },
 };
 use pm_numerics::{
@@ -243,7 +244,7 @@ impl Boundary {
     /// The volume beyond a stock contact cannot carry load. Estimate it
     /// on the ray grid before computing a normal step on the closed net.
     /// The exact CAD trim supplies the last correction.
-    fn match_stock(&mut self, p: &Problem, volume: f64) -> Option<()> {
+    fn match_stock(&mut self, p: &Problem, quadrature: &Quadrature, volume: f64) -> Option<()> {
         const RAYS: usize = 3;
         let grid = &p.domain.grid;
         let quads = self.quads(coverage::COVERAGE_LEVEL)?;
@@ -254,13 +255,17 @@ impl Boundary {
             .filter(|&(i, _)| p.domain.inside[i] && !p.domain.excluded[i])
             .map(|(i, f)| p.system.volume(i) * f)
             .sum::<f64>();
-        let extra = larger_exact(self.volume()? - inside, 0.0, "nonnegative material beyond the trim");
-        self.match_volume(&p.domain, volume + extra)
+        let extra = larger_exact(
+            quadrature.volume(&self.cage) - inside,
+            0.0,
+            "nonnegative material beyond the trim",
+        );
+        self.match_volume(&p.domain, quadrature, volume + extra)
     }
 
     /// Estimate area once per offset direction. Fit a normal probe and
     /// use a safeguarded secant in that direction to invert volume.
-    fn match_volume(&mut self, domain: &Domain, volume: f64) -> Option<()> {
+    fn match_volume(&mut self, domain: &Domain, quadrature: &Quadrature, volume: f64) -> Option<()> {
         const PROBES: usize = 6;
         const SECANTS: usize = 8;
         // Limit a probe to two reference millimetres. A twentieth of a
@@ -270,7 +275,7 @@ impl Boundary {
         // Extrapolate by at most four times the probe or reverse it once.
         const EXTENT: f64 = 4.0;
         let scale = domain.grid.net_scale();
-        let mut current = self.volume()?;
+        let mut current = quadrature.volume(&self.cage);
         let tolerance = MEASURE_ACCURACY * volume;
         for _ in 0..PROBES {
             let direction = match compare_with_tolerance(volume, current, 100.0 * tolerance) {
@@ -278,7 +283,7 @@ impl Boundary {
                 Comparison::Greater => 1.0,
                 Comparison::Within => break,
             };
-            let samples = self.samples(domain)?;
+            let samples = self.samples(domain, quadrature)?;
             let area = samples.iter().filter(|s| !s.rim).map(|s| s.area).sum::<f64>();
             if !positive(area) {
                 break;
@@ -291,7 +296,7 @@ impl Boundary {
                     "lower and upper probe lengths",
                 );
             let distances: Vec<_> = samples.iter().map(|s| if s.rim { 0.0 } else { probe }).collect();
-            let shifted = self.displaced(domain, &distances)?;
+            let shifted = self.displaced(domain, quadrature, &distances)?;
             let mix = |t: f64| {
                 let mut builder = CageBuilder::new(&self.cage);
                 for ((id, v), (_, w)) in self.cage.vertices().zip(shifted.cage.vertices()) {
@@ -320,7 +325,7 @@ impl Boundary {
                 Boundary::edited(&builder.finish().cage)
             };
             let (mut a, mut b) = (0.0, 1.0);
-            let (mut va, mut vb) = (current, shifted.volume()?);
+            let (mut va, mut vb) = (current, quadrature.volume(&shifted.cage));
             for _ in 0..SECANTS {
                 if matches!(classify(vb - volume, 10.0 * tolerance), Comparison::Within)
                     || matches!(classify(vb - va, tolerance), Comparison::Within)
@@ -335,7 +340,7 @@ impl Boundary {
                 );
                 (a, va) = (b, vb);
                 b = next;
-                vb = mix(b).volume()?;
+                vb = quadrature.volume(&mix(b).cage);
             }
             if !matches!(
                 compare_with_tolerance((vb - volume).abs(), (current - volume).abs(), tolerance),
@@ -360,9 +365,12 @@ impl Job {
         let Some(mut net) = fitting.net.take() else {
             return !fitting.propose(p);
         };
-        let trial = net
-            .match_stock(p, fitting.volume)
-            .and_then(|()| self.adjust(&mut net, limit))
+        // All steps below move the controls of the net and keep its structure.
+        let trial = Quadrature::new(&net.cage)
+            .and_then(|quadrature| {
+                net.match_stock(p, &quadrature, fitting.volume)?;
+                self.adjust(&mut net, &quadrature, limit)
+            })
             .filter(|candidate| candidate.solid.separate())
             .and_then(|candidate| {
                 let (response, progress) = self.evaluate(&candidate).ok()?;
@@ -394,7 +402,7 @@ impl Job {
 
     /// Trim a net at the prescribed mass and integrate the solid. None if no
     /// correction gives a regular solid with all its contacts.
-    fn adjust(&self, selected: &mut Boundary, limit: f64) -> Option<Candidate> {
+    fn adjust(&self, selected: &mut Boundary, quadrature: &Quadrature, limit: f64) -> Option<Candidate> {
         // Bound the number of costly Boolean intersections per trial.
         const CORRECTIONS: usize = 6;
         let p = &self.problem;
@@ -431,8 +439,8 @@ impl Job {
                     break;
                 }
             }
-            let nominal = selected.volume()? + (amount - mass) / domain.kg_per_volume;
-            if !positive(nominal) || selected.match_volume(domain, nominal).is_none() {
+            let nominal = quadrature.volume(&selected.cage) + (amount - mass) / domain.kg_per_volume;
+            if !positive(nominal) || selected.match_volume(domain, quadrature, nominal).is_none() {
                 break;
             }
         }

@@ -76,7 +76,8 @@
 //!
 //! [`Mesh::refine`] is one step of the rules of Catmull and Clark with creases, generic over the point type
 //! ([`RefinePoint`]): the same code refines positions, and stencils ([`Stencil`]) that say which cage vertices a
-//! refined point is a weighted sum of.
+//! refined point is a weighted sum of. A [`Recipe`] notes the sums of a computation with points once, e.g. of several
+//! steps of the refinement, and computes them again for other positions without the connectivity.
 //!
 //! # Preconditions
 //!
@@ -113,6 +114,7 @@ mod obj;
 mod objective;
 mod ops;
 mod query;
+mod recipe;
 mod refine;
 use pm_geometry::subd::sharpness;
 mod sites;
@@ -252,6 +254,7 @@ pub use ops::cuboid::BoxParameters;
 pub use ops::plane::PlaneParameters;
 pub use ops::{Anchor, FACES_PER_DIRECTION_MAX, Placement};
 pub use query::{Evaluation, Location};
+pub use recipe::{Recipe, Recorded};
 pub use refine::{FaceParent, Mesh, PointOrigin, Refined, Restricted};
 pub use sharpness::{EdgePointRule, FACE_SIDES_MAX, SHARPNESS_MAX, Sharpness, VALENCE_MAX};
 pub use source::{GeometrySource, NoGeometry, SeenSource};

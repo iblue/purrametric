@@ -5,7 +5,6 @@
 mod chunks;
 mod cycle;
 mod incidence;
-mod shared;
 mod sites;
 mod sparse;
 mod tree;
@@ -13,11 +12,11 @@ pub(crate) use sites::Sites;
 
 use super::{CORNERS, Cell, Failure, Grid, Response, Structure, Vec3, array, positive};
 use crate::element::Element;
+use crate::shared::{Sums, Triples, dot};
 use cycle::{Cycle, Link};
 use incidence::Incidence;
 use pm_numerics::{Comparison, MEASURE_ACCURACY, compare_with_tolerance, larger_exact, sqrt};
 use pm_trace::Member;
-use shared::{Sums, Triples, dot};
 use sparse::Assembly;
 use std::collections::BTreeMap;
 use std::ops::Range;

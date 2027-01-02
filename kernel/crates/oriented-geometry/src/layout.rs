@@ -307,7 +307,8 @@ fn surely_inside_a_loop(surface: &Surface, l: LoopRef<'_>) -> bool {
 /// loop needs no test: if no other surrounds the face, it does. Where the window about the loop does not decide that,
 /// the area of the last loop comes first and the whole domain after: both are pure, so the order does not change the
 /// answer, but the area costs a few rules of quadrature per lane, the whole domain of a blend surface the fits of all
-/// its chunks.
+/// its chunks. On a surface whose domain is a proof over its extension even for a window
+/// ([`Surface::proves_its_domain`]) the area comes before the window too.
 pub(crate) fn outer_loop(face: FaceRef<'_>) -> Option<usize> {
     let loops: Vec<LoopRef<'_>> = face.loops().collect();
     if loops.iter().any(|l| l.winding() != (0, 0)) {
@@ -317,6 +318,9 @@ pub(crate) fn outer_loop(face: FaceRef<'_>) -> Option<usize> {
     let surface = face.surface();
     let last_surrounds = || surrounds_face(loops[last]) == Some(true);
     (0..last).find(|&i| surrounds_face(loops[i]) == Some(true)).or_else(|| {
+        if surface.proves_its_domain() && last_surrounds() {
+            return Some(last);
+        }
         let inside = match lies_inside_a_loop(surface, window(surface, loops[last])) {
             Some(inside) => inside || last_surrounds(),
             None => last_surrounds() || lies_inside_a_loop(surface, Box2::unbounded()) == Some(true),
@@ -450,12 +454,19 @@ fn placed(face: FaceRef<'_>) -> UvLayout {
         };
     }
     // Without a period the loops need no placing; where the face lies inside its outer loop, whose box holds the
-    // others (a plane), the range is their union without asking which loop that is.
-    if !surface.is_periodic() && surely_inside_a_loop(surface, loops[0]) {
-        return UvLayout {
-            range: union(&boxes),
-            shifts,
+    // others (a plane), the range is their union without asking which loop that is. Where a loop surrounds the face and
+    // its box holds the others, the union is the range on every surface, so the area spares the proof of the domain.
+    if !surface.is_periodic() {
+        let range = union(&boxes);
+        let inside_by_area = || {
+            loops
+                .iter()
+                .position(|&l| surrounds_face(l) == Some(true))
+                .is_some_and(|k| boxes[k].contains_box(&range))
         };
+        if (surface.proves_its_domain() && inside_by_area()) || surely_inside_a_loop(surface, loops[0]) {
+            return UvLayout { range, shifts };
+        }
     }
     let period = |d: usize| if d == 0 { periods.0 } else { periods.1 };
     // The range of the surface along `d`, for a face that reaches the end of the domain there (a pole): the domain over

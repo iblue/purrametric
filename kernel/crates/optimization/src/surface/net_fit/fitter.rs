@@ -6,7 +6,9 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, ConjugateGradient, EQUILIBRIUM_RESIDUAL, exp, larger_exact, largest_exact, ln,
     smaller_exact, sqrt, total_order_key,
 };
-use pm_subd::Stencil;
+use pm_trace::{Counter, Member, Trace};
+
+use crate::shared::Triples;
 
 /// A whole-grid smoothing step starts at 55% and falls towards 10%
 /// over the first twenty-five surface projections.
@@ -42,6 +44,14 @@ const REGULARIZATION: f64 = 0.02;
 /// in squared residual, whichever comes first.
 const ROUNDS: usize = 40;
 const RESIDUAL_SQUARED: f64 = 10.0 * EQUILIBRIUM_RESIDUAL;
+/// Samples or controls that a thread takes at a time in a product. They take some microseconds.
+const GRAIN: usize = 128;
+/// Samples for each further thread of a solve: a product with them takes some fifty
+/// microseconds, several times what the threads need to meet.
+const SAMPLES_PER_THREAD: usize = 1024;
+/// The most threads of a solve. Each one also repeats the work on the controls alone, which
+/// more threads do not shorten.
+const THREADS: usize = 4;
 /// The normal at a sample must form a positive dot product with adjacent
 /// quads. Below 0.4 the deviation score also penalizes a near-fold.
 const SOFT_FOLD: f64 = 0.4;
@@ -139,7 +149,9 @@ impl Penalty {
 /// The limit samples are independent of positions. Their fixed supports
 /// and incident face loops survive all movements of the same cage.
 pub(super) struct Fitter {
-    limit: Limit<Stencil>,
+    rows: Arc<Rows>,
+    /// The threads of a linear solve. The result does not depend on their number.
+    pub(super) threads: usize,
     /// Consecutive facets of one quad.
     facets: usize,
     fixed: Vec<[bool; 3]>,
@@ -267,8 +279,10 @@ impl Sample {
 }
 
 impl Fitter {
-    pub(super) fn new(model: &Model, domain: &Domain, level: usize) -> Option<Self> {
-        let limit = Limit::new(&model.cage, level, Stencil::unit)?;
+    /// # Preconditions
+    /// `rows` belongs to a cage of the structure of the model.
+    pub(super) fn new(model: &Model, domain: &Domain, rows: Arc<Rows>) -> Self {
+        let limit = &rows.limit;
         let mut fixed = Vec::with_capacity(limit.points.len());
         let mut rim = Vec::with_capacity(limit.points.len());
         let mut crease = Vec::with_capacity(limit.points.len());
@@ -306,21 +320,23 @@ impl Fitter {
             })
             .collect();
         let band = domain.grid.net_scale() * BACKING_BAND;
-        Some(Self {
+        Self {
             facets: limit.faces.len() / model.faces.len(),
-            limit,
+            threads: (1 + limit.points.len() / SAMPLES_PER_THREAD).min(THREADS),
+            rows,
             fixed,
             rim,
             crease,
             backing,
             band,
-        })
+        }
     }
 
     /// A quad shares its area equally between its four corners. At a
     /// constraint the free normal is tangent to every fixed coordinate plane.
     pub(super) fn geometry(&self, model: &Model) -> Vec<Sample> {
         let mut samples: Vec<_> = self
+            .rows
             .limit
             .points
             .iter()
@@ -332,7 +348,7 @@ impl Fitter {
                 rim,
             })
             .collect();
-        for q in &self.limit.faces {
+        for q in &self.rows.limit.faces {
             let area = Vec3::area_vector(q.map(|i| samples[i].point));
             let share = area.length() / SIDES as f64;
             for &i in q {
@@ -364,7 +380,7 @@ impl Fitter {
     pub(super) fn folds(&self, samples: &[Sample]) -> (usize, usize) {
         let mut hard = 0;
         let mut soft = 0;
-        for q in &self.limit.faces {
+        for q in &self.rows.limit.faces {
             let opening = self.opening(samples, q);
             if !crate::positive(opening) {
                 hard += 1;
@@ -392,7 +408,7 @@ impl Fitter {
             for _ in 0..UNFOLD_ROUNDS {
                 let samples = self.geometry(model);
                 // Every refinement replaces a quad by four in place.
-                let mut quads: BTreeSet<_> = (self.limit.faces.iter().enumerate())
+                let mut quads: BTreeSet<_> = (self.rows.limit.faces.iter().enumerate())
                     .filter(|(_, q)| !crate::positive(self.opening(&samples, q)))
                     .map(|(f, _)| f / self.facets)
                     .collect();
@@ -540,7 +556,7 @@ impl Fitter {
 
     /// Move the net along its normals by the prescribed vector.
     pub(super) fn displace(&self, model: &mut Model, grid: &Grid, distances: &[f64]) -> Option<()> {
-        if distances.len() != self.limit.points.len() || distances.iter().any(|d| !d.is_finite()) {
+        if distances.len() != self.rows.limit.points.len() || distances.iter().any(|d| !d.is_finite()) {
             return None;
         }
         let samples = self.geometry(model);
@@ -588,7 +604,7 @@ impl Fitter {
         }
         let mut fair = vec![REGULARIZATION * mean; n];
         let mut rhs = vec![Vec3::ZERO; n];
-        for (s, row) in self.limit.points.iter().enumerate() {
+        for (s, row) in self.rows.limit.points.iter().enumerate() {
             let g = samples[s].normal * (weights[s] * distance[s]);
             for &(i, w) in row.terms() {
                 fair[i as usize] += weights[s] * w;
@@ -669,40 +685,57 @@ impl Fitter {
         };
         project(&mut rhs);
         let rhs = Vec3::flatten(rhs);
-        let mut x = vec![Vec3::ZERO; n];
-        let mut y = x.clone();
-        let normal = |input: &[f64], out: &mut [f64]| {
-            for (v, &a) in x.iter_mut().zip(input.as_chunks::<3>().0) {
-                *v = Vec3::from(a);
-            }
-            y.fill(Vec3::ZERO);
-            for (s, row) in self.limit.points.iter().enumerate() {
-                let normal = samples[s].normal;
-                let g = normal * (weights[s] * normal.dot(row.apply(&x)));
-                for &(v, w) in row.terms() {
-                    y[v as usize] = y[v as usize] + g * w;
+        // Every thread takes the same rounds on vectors of its own. They share the products with
+        // the samples, which are most of the work.
+        let pulls = Triples::new(samples.len());
+        let forces = Triples::new(n);
+        let solve = |member: &Member<'_>| {
+            let mut x = vec![Vec3::ZERO; n];
+            let normal = |input: &[f64], out: &mut [f64]| {
+                for (v, &a) in x.iter_mut().zip(input.as_chunks::<3>().0) {
+                    *v = Vec3::from(a);
                 }
-            }
-            smooth(&x, &mut y, 1.0);
-            bend(&x, &mut y, 1.0);
-            for i in 0..n {
-                let tangent = x[i] - normals[i] * x[i].dot(normals[i]);
-                y[i] = y[i] + x[i] * (mode.damp * mean) + tangent * (mode.tangent * mean);
-            }
-            project(&mut y);
-            for (v, &a) in out.as_chunks_mut::<3>().0.iter_mut().zip(&y) {
-                *v = a.into();
-            }
+                member.each(samples.len(), GRAIN, |range| {
+                    for s in range {
+                        let normal = samples[s].normal;
+                        let pull = normal * (weights[s] * normal.dot(self.rows.limit.points[s].apply(&x)));
+                        pulls.set(s, pull.into());
+                    }
+                });
+                member.each(n, GRAIN, |range| {
+                    for v in range {
+                        let sum = self
+                            .rows
+                            .of(v)
+                            .iter()
+                            .fold(Vec3::ZERO, |sum, &(s, w)| sum + Vec3::from(pulls.get(s as usize)) * w);
+                        forces.set(v, sum.into());
+                    }
+                });
+                let mut y: Vec<_> = (0..n).map(|v| Vec3::from(forces.get(v))).collect();
+                smooth(&x, &mut y, 1.0);
+                bend(&x, &mut y, 1.0);
+                for i in 0..n {
+                    let tangent = x[i] - normals[i] * x[i].dot(normals[i]);
+                    y[i] = y[i] + x[i] * (mode.damp * mean) + tangent * (mode.tangent * mean);
+                }
+                project(&mut y);
+                for (v, &a) in out.as_chunks_mut::<3>().0.iter_mut().zip(&y) {
+                    *v = a.into();
+                }
+            };
+            ConjugateGradient::solve_with(
+                normal,
+                &rhs,
+                &vec![0.0; rhs.len()],
+                sqrt(RESIDUAL_SQUARED),
+                |r, z| z.copy_from_slice(r),
+                mode.rounds,
+            )
         };
-        let answer = ConjugateGradient::solve_with(
-            normal,
-            &rhs,
-            &vec![0.0; rhs.len()],
-            sqrt(RESIDUAL_SQUARED),
-            |r, z| z.copy_from_slice(r),
-            mode.rounds,
-        )
-        .ok()?;
+        let answer = pm_trace::team(self.threads, solve).ok()?;
+        // The members of a team work unrecorded.
+        Trace::count(Counter::ConjugateGradientRounds, answer.rounds as u64);
         let travel = MAX_MOVE * scale;
         if answer.x.iter().any(|v| !v.is_finite()) {
             return None;

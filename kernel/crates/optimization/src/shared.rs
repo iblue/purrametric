@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 const PART: usize = 1024;
 
 /// A number with a cell that threads share.
-pub(super) trait Real: Copy + Default {
+pub(crate) trait Real: Copy + Default {
     type Cell: Default + Send + Sync;
 
     fn load(cell: &Self::Cell) -> Self;
@@ -48,37 +48,37 @@ impl Real for f64 {
 }
 
 /// One entry of `N` components per node, zero at first.
-pub(super) struct Shared<T: Real, const N: usize>(Vec<[T::Cell; N]>);
+pub(crate) struct Shared<T: Real, const N: usize>(Vec<[T::Cell; N]>);
 
 /// A displacement or a force per node.
-pub(super) type Triples<T> = Shared<T, 3>;
+pub(crate) type Triples<T> = Shared<T, 3>;
 /// A number per node.
-pub(super) type Scalars<T> = Shared<T, 1>;
+pub(crate) type Scalars<T> = Shared<T, 1>;
 
 impl<T: Real, const N: usize> Shared<T, N> {
-    pub(super) fn new(nodes: usize) -> Self {
+    pub(crate) fn new(nodes: usize) -> Self {
         Self((0..nodes).map(|_| array::from_fn(|_| T::Cell::default())).collect())
     }
 
-    pub(super) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
 
     #[inline]
-    pub(super) fn get(&self, i: usize) -> [T; N] {
+    pub(crate) fn get(&self, i: usize) -> [T; N] {
         let cells = &self.0[i];
         array::from_fn(|a| T::load(&cells[a]))
     }
 
     #[inline]
-    pub(super) fn set(&self, i: usize, value: [T; N]) {
+    pub(crate) fn set(&self, i: usize, value: [T; N]) {
         for (cell, v) in self.0[i].iter().zip(value) {
             v.store(cell);
         }
     }
 
     /// One step that sets every entry to the value at its index.
-    pub(super) fn fill(&self, member: &Member<'_>, value: impl Fn(usize) -> [T; N]) {
+    pub(crate) fn fill(&self, member: &Member<'_>, value: impl Fn(usize) -> [T; N]) {
         member.each(self.len(), PART, |range| {
             for i in range {
                 self.set(i, value(i));
@@ -88,7 +88,7 @@ impl<T: Real, const N: usize> Shared<T, N> {
 }
 
 /// The scalar product of two vectors, added in the order of the components.
-pub(super) fn dot(a: &Triples<f64>, b: &Triples<f64>) -> f64 {
+pub(crate) fn dot(a: &Triples<f64>, b: &Triples<f64>) -> f64 {
     (0..a.len())
         .flat_map(|i| {
             let (a, b) = (a.get(i), b.get(i));
@@ -100,11 +100,11 @@ pub(super) fn dot(a: &Triples<f64>, b: &Triples<f64>) -> f64 {
 /// Up to two sums at a time, equal on every member. One member adds each of them, so the
 /// rounding is that of a single thread.
 #[derive(Default)]
-pub(super) struct Sums([AtomicU64; 2]);
+pub(crate) struct Sums([AtomicU64; 2]);
 
 impl Sums {
     /// Steps that compute each term on one member.
-    pub(super) fn of<const N: usize>(&self, member: &Member<'_>, terms: [&dyn Fn() -> f64; N]) -> [f64; N] {
+    pub(crate) fn of<const N: usize>(&self, member: &Member<'_>, terms: [&dyn Fn() -> f64; N]) -> [f64; N] {
         const { assert!(N <= 2, "one cell per sum") };
         member.each(N, 1, |range| {
             for k in range {

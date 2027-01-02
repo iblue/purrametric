@@ -6,8 +6,8 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Circle2, Curve, Cylinder, Frame, Frame2, KnotVector, Line, Line2, Nurbs, NurbsSurface, PCurve, PCurveEval,
-    ParameterAxis, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
+    Circle, Circle2, Curve, Cylinder, Frame, Frame2, KnotVector, Line, Line2, Nurbs, NurbsSurface, OffsetSurface,
+    PCurve, PCurveEval, ParameterAxis, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, cos, sin};
@@ -683,6 +683,58 @@ fn a_patch_of_a_blend_surface_lies_inside_its_loop_without_the_fits_up_to_the_ex
     assert_eq!(range, world.face(face).loops().next().expect("the loop").uv_box());
     // No fit at all: the round is data, and its evaluation never builds, whatever window a search at the face asks.
     assert_eq!(record.expect("recorded").counters.get(Counter::Fits), 0);
+}
+
+#[test]
+fn a_face_on_a_nurbs_surface_lies_in_the_same_loop_by_its_area_as_by_the_domain() {
+    // A bicubic bowl over [0, 4]², which its extension continues.
+    let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 4.0], false).expect("valid"));
+    let points = (0..16)
+        .map(|k| (f64::from(k / 4) * 4.0 / 3.0, f64::from(k % 4) * 4.0 / 3.0))
+        .map(|(x, y)| Vec3::new(x, y, 0.05 * ((x - 2.0) * (x - 2.0) + (y - 2.0) * (y - 2.0))))
+        .collect();
+    let bowl = Surface::Nurbs(Arc::new(
+        NurbsSurface::new(knots.clone(), knots, points, Vec::new()).expect("regular"),
+    ));
+    assert!(bowl.proves_its_domain());
+    let offset = OffsetSurface::on(bowl.clone(), 0.1).expect("the bowl carries an offset surface");
+    assert!(Surface::Offset(Arc::new(offset)).proves_its_domain());
+    let domain = bowl.domain(Box2::unbounded()).range;
+    let (whole, part) = ((0.5, 3.5), (1.0, 2.0));
+    for (rectangles, outer) in [
+        (vec![(whole, true)], Some(0)),
+        (vec![(whole, true), (part, false)], Some(0)),
+        (vec![(part, false), (whole, true)], Some(1)),
+        (vec![(part, false)], None),
+    ] {
+        let mut world = World::new();
+        let loops = rectangles
+            .iter()
+            .map(|&(side, inside)| {
+                let line = |axis| {
+                    let bowl = bowl.clone();
+                    move |at: f64| bowl.parameter_line(axis, at).expect("a parameter line")
+                };
+                let (at_v, at_u) = (line(ParameterAxis::U), line(ParameterAxis::V));
+                rectangle(&mut world, &bowl, side, side, at_v, at_u, inside)
+            })
+            .collect();
+        let face = sheet_face(&mut world, bowl.clone(), loops);
+        let f = world.face(face);
+        assert_eq!(outer_by_area(&world, face), outer);
+        let layout = f.uv_layout();
+        assert_eq!(layout.shifts, vec![Vec2::ZERO; rectangles.len()]);
+        let boxes: Vec<Box2> = f.loops().map(|l| l.uv_box()).collect();
+        if let Some(outer) = outer {
+            assert_eq!(f.outer_loop(), Some(outer));
+            assert_eq!(layout.range, boxes[outer]);
+        } else {
+            // Around a hole the domain decides: a face on a surface that goes on for ever lies inside its loop.
+            let bounded = [domain.min, domain.max].iter().all(|p| p.is_finite());
+            assert_eq!(f.outer_loop(), (!bounded).then_some(0));
+            assert!(layout.range.contains_box(&boxes[0]));
+        }
+    }
 }
 
 #[test]

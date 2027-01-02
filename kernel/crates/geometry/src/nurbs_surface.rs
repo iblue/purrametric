@@ -3304,6 +3304,54 @@ mod regularity_tests {
     }
 
     #[test]
+    fn the_joints_inside_a_region_are_those_of_the_domain_and_need_no_proof_within_the_knots() {
+        let box2 = |u0, u1, v0, v1| Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+        for net in [wave(), cap(), quarter_cylinder(), tube()] {
+            let knots = net.knot_range();
+            let quarter = (knots.max - knots.min) * 0.25;
+            for (region, within) in [
+                (knots, true),
+                (Box2::new(knots.min + quarter, knots.max - quarter), true),
+                (Box2::new(knots.min - quarter, knots.max + quarter), false),
+                (
+                    box2(knots.min.x, knots.max.x, knots.min.y - quarter.y, knots.max.y),
+                    false,
+                ),
+            ] {
+                // A surface without the regular range, as its creator returns it.
+                let fresh = NurbsSurface {
+                    regular: Cache::new(),
+                    ..net.clone()
+                };
+                let fresh = Arc::new(fresh);
+                let surface = Surface::Nurbs(fresh.clone());
+                for order in [1, usize::MAX] {
+                    let lines = surface.joints_inside(region, order);
+                    if within {
+                        assert!(fresh.regular.get().is_none(), "no proof for {region:?}");
+                    }
+                    let domain = net.domain(Box2::unbounded()).range;
+                    let expected: Vec<_> = net
+                        .singularities(region)
+                        .into_iter()
+                        .filter(|line| line.joint_order().is_some_and(|of| of <= order) && line.is_inside(region))
+                        .filter(|line| {
+                            let [below, above] = line.sides();
+                            below >= domain.min.component(line.across()) && above <= domain.max.component(line.across())
+                        })
+                        .collect();
+                    assert_eq!(lines, expected, "{region:?}");
+                    let mut rim_too = surface.joints_in(region, order);
+                    rim_too.retain(|line| line.is_inside(region));
+                    assert_eq!(rim_too, expected, "{region:?}");
+                }
+            }
+        }
+        let inner = Surface::Nurbs(Arc::new(wave())).joints_inside(box2(0.0, 1.0, 0.0, 1.0), usize::MAX);
+        assert_eq!(inner.len(), 1, "the inner knot of the wave: {inner:?}");
+    }
+
+    #[test]
     fn the_first_normal_against_a_direction_is_found_where_halving_in_both_directions_finds_it() {
         // Over a span of a wave, polynomial and rational, against the normal at the middle of the side the search
         // starts from: where the surface turns by a right angle from there, on a line that runs askew.

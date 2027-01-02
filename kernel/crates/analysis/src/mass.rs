@@ -43,7 +43,7 @@ use std::f64::consts::FRAC_PI_4;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::GeometricAlgorithmsPCurve;
-use pm_geometry::{CurveEval, PCurveEval, Singularity, Surface, SurfaceDerivatives, SurfaceEval};
+use pm_geometry::{CurveEval, PCurveEval, Singularity, SurfaceDerivatives, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Box3, Integrand, MEASURE_ACCURACY, Mat3, Quadrature, QuadratureTarget, SolveError, Transform, Vec2, Vec3,
@@ -712,23 +712,10 @@ fn face_area(face: FaceRef<'_>, chord: f64, target: f64) -> Result<f64, SolveErr
     )
 }
 
-/// The joints of `surface` of every order strictly inside `region` (farther than the parameter resolution from its
-/// rim). A derivative of the Surface may jump across these lines, and with it the density of an integral
-/// or a derivative of it ([`EVERY_JOINT_ORDER`]). For the
-/// region between a side of a face and its curve: a knot of a fitted surface, a joint of an offset or of a loft.
-///
-/// # Cost
-/// That of [`Surface::joints_in`]; an allocation of the lines.
-fn joints_inside(surface: &Surface, region: Box2) -> Vec<Singularity> {
-    // A line along the rim of the region is crossed by nothing in it, e.g. that of a side along a pole.
-    let mut lines = surface.joints_in(region, EVERY_JOINT_ORDER);
-    lines.retain(|line| line.is_inside(region));
-    lines
-}
-
 /// The bounds of the cells of a column between chord and curve, which runs from `line` by `across`, between the
-/// lines `lines` it crosses ([`joints_inside`]), as shares of it, written to `bounds`: 0, the share of the column up to
-/// each line, ascending (a line the column does not cross at 0 or at 1, those of earlier lines first on a tie), and 1.
+/// lines `lines` it crosses ([`pm_geometry::Surface::joints_inside`]), as shares of it, written to `bounds`: 0, the
+/// share of the column up to each line, ascending (a line the column does not cross at 0 or at 1, those of earlier
+/// lines first on a tie), and 1.
 /// Cell i lies between bounds i and i + 1; it is empty where the column does not cross a line.
 ///
 /// # Cost
@@ -815,7 +802,7 @@ pub(crate) fn density_by_triangles<T: Integrand>(
         // Across a joint of the surface the density or a derivative of it may jump: a column between chord and curve
         // is integrated in its cells between the joints, whose bounds are where the column crosses them.
         let region = Box2::from_points([side.uv.0, side.uv.1, curve.min + side.shift, curve.max + side.shift]);
-        let lines = joints_inside(surface, region);
+        let lines = surface.joints_inside(region, EVERY_JOINT_ORDER);
         let mut bounds = Vec::with_capacity(lines.len() + 2);
         let mut between = |tau: f64, sigma: f64, cell: usize| {
             let (line, across, tangent) = match column {

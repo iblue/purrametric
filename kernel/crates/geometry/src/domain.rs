@@ -425,6 +425,42 @@ impl Domain {
 }
 
 impl Surface {
+    /// Whether the ends of the surface come from a proof over its whole extension, whatever the window asked: the
+    /// first call of [`SurfaceEval::domain`] on a NURBS surface ([`NurbsSurface::regular_range`](crate::NurbsSurface))
+    /// and on the surfaces that take its domain, a subdivision chart and an offset. It costs far more than an integral
+    /// around a face, so who can answer a question from the loops of a face asks them first.
+    ///
+    /// # Returns
+    /// False for the surfaces that know their ends or look for them within the window only.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"));
+    /// assert!(!Surface::Plane(plane).proves_its_domain());
+    /// ```
+    pub fn proves_its_domain(&self) -> bool {
+        match self {
+            Surface::Nurbs(_) | Surface::Subd(_) => true,
+            Surface::Offset(offset) => offset.base().proves_its_domain(),
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Extrusion(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
+            | Surface::Blend(_) => false,
+        }
+    }
+
     /// The window about `uv` in which a search that starts there and converges near it may run into an end of the
     /// surface, e.g. the Newton of a foot or of a corrector: [`SEARCH_WINDOW_SPANS`] spans
     /// ([`SurfaceEval::span_widths`]) about `uv` in each direction, unbounded where the spans are.

@@ -707,29 +707,76 @@ impl Surface {
     /// - `order`: the highest order, at least 1.
     ///
     /// # Cost
-    /// That of [`SurfaceEval::singularities`]; where it names a line, the domain of the surface.
+    /// That of [`SurfaceEval::singularities`]; where it names a line that the definition of the surface does not hold
+    /// with both sides, the domain of the surface.
     pub fn joints_in(&self, region: Box2, order: usize) -> Vec<Singularity> {
+        self.with_both_sides(self.joint_lines(region, order))
+    }
+
+    /// The joints of [`Surface::joints_in`] strictly inside `region`, farther than the parameter resolution from its rim
+    /// ([`Singularity::is_inside`]): those that something in the region crosses, e.g. a cell of an integral. A line along
+    /// the rim is crossed by nothing in it.
+    ///
+    /// # Parameters
+    /// - `region`: where the joints are asked for.
+    /// - `order`: the highest order, at least 1.
+    ///
+    /// # Returns
+    /// The lines in the order of [`Surface::joints_in`].
+    ///
+    /// # Cost
+    /// That of [`Surface::joints_in`] without the lines along the rim. On a NURBS surface whose knots hold the region no
+    /// domain is asked.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// assert!(plane.joints_inside(Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)), 3).is_empty());
+    /// ```
+    pub fn joints_inside(&self, region: Box2, order: usize) -> Vec<Singularity> {
+        let mut lines = self.joint_lines(region, order);
+        lines.retain(|line| line.is_inside(region));
+        self.with_both_sides(lines)
+    }
+
+    /// The joints up to `order` in `region` or within a few resolutions of its rim ([`RIM_WINDOW`]), also where the
+    /// surface ends on them.
+    fn joint_lines(&self, region: Box2, order: usize) -> Vec<Singularity> {
         let wider = |p: Vec2| Vec2::new(parameter_resolution_at(p.x), parameter_resolution_at(p.y)) * RIM_WINDOW;
-        let region = Box2::new(region.min - wider(region.min), region.max + wider(region.max));
-        let mut lines = self.singularities(region);
+        let mut lines = self.singularities(Box2::new(
+            region.min - wider(region.min),
+            region.max + wider(region.max),
+        ));
         lines.retain(|line| line.joint_order().is_some_and(|of| of <= order));
-        if lines.is_empty() {
-            return lines;
-        }
-        let domain = self.domain(Box2::unbounded()).range;
-        lines.retain(|line| {
+        lines
+    }
+
+    /// The `lines` both sides of which lie in the domain of the surface. Where the domain is a proof
+    /// ([`Surface::proves_its_domain`]), which holds at least the region of the definition, it is asked only for a line
+    /// that this region does not hold.
+    fn with_both_sides(&self, mut lines: Vec<Singularity>) -> Vec<Singularity> {
+        let holds = |range: &Box2, line: &Singularity| {
             let across = line.across();
             let [below, above] = line.sides();
             compare_exact(
                 below,
-                domain.min.component(across),
+                range.min.component(across),
                 "a side of a line, resolutions from it, against an end of the domain",
             ) != Ordering::Less
                 && compare_exact(
                     above,
-                    domain.max.component(across),
+                    range.max.component(across),
                     "a side of a line, resolutions from it, against an end of the domain",
                 ) != Ordering::Greater
+        };
+        let defined = self.proves_its_domain().then(|| self.defined_region()).flatten();
+        let mut domain = None;
+        lines.retain(|line| {
+            defined.as_ref().is_some_and(|region| holds(region, line))
+                || holds(domain.get_or_insert_with(|| self.domain(Box2::unbounded()).range), line)
         });
         lines
     }

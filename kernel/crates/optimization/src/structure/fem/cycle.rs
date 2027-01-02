@@ -2,9 +2,9 @@
 //! Each level combines two adjoint block sweeps, in the rounding of a single thread, and the Galerkin
 //! correction obtained with trilinear interpolation at independent nodes.
 
-use super::shared::Triples;
 use super::sparse::{Block, Pattern};
 use super::{Basis, Cube, Failure, Structure, array};
+use crate::shared::Triples;
 use pm_numerics::{Cholesky, MEASURE_ACCURACY, Mat3, SymmetricEnvelope, largest_exact};
 use pm_trace::{Marks, Member};
 use std::ops::Range;
